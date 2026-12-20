@@ -202,6 +202,17 @@ export function createHandler({ repository, authorize }) {
       if (url.pathname === '/api/v1/events' && request.method === 'GET') {
         return response({ ok: true, events: await repository.listEvents({ actorId: actor.userId, limit: url.searchParams.get('limit') }) });
       }
+      if (url.pathname === '/api/v1/backup/export' && request.method === 'GET') {
+        const backup = await repository.createBackupSnapshot(actor.userId);
+        return response({ ok: true, backup });
+      }
+      if (url.pathname === '/api/v1/backup/restore' && request.method === 'POST') {
+        const body = await readJson(request, 4 * 1024 * 1024);
+        const result = await repository.restoreBackupSnapshot(body.backup);
+        if (!result.ok) return response(result, 400);
+        await repository.recordEvent({ actorId: actor.userId, component: 'backup', eventType: 'backup.restored', details: result.restored });
+        return response(result);
+      }
       const deleteLinkRoute = url.pathname.match(/^\/api\/v1\/links\/([A-Za-z0-9_-]{6,80})$/);
       if (deleteLinkRoute && request.method === 'DELETE') {
         const deleted = await repository.deleteLink(deleteLinkRoute[1]);
