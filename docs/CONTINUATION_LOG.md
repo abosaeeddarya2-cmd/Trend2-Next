@@ -165,3 +165,11 @@
 - Resource budget includes six-hour suppression of unchanged-price observations: price changes are persisted immediately; unchanged snapshots are not written more than once per six hours for the same offer identity.
 - README distinguishes the visible-page manual Trendyol proof of concept from the not-yet-configured server-side/scheduled runner. The health field scannerConfigured=false remains intentionally unchanged.
 - PR #1 remains DRAFT and is not merged. `main` and legacy Trend2 are unchanged.
+
+## 2026-12-20 — Scan batch retry integrity hardening
+
+- Strengthened `scan_session_batches`: each record now stores a SHA-256 hash of the submitted item payload and a `reserved`/`completed` lifecycle state.
+- A repeated completed batch is idempotently acknowledged. A previously reserved but incomplete batch can be safely retried without incrementing the 100-product/10-batch counters again. Reusing the same session/batch ID with different content is rejected.
+- The Worker marks a batch completed only after listing/observation persistence and outbox/queue handling. A write failure leaves it retryable. Rows rejected during validation are still finalized once the batch has been fully evaluated.
+- Added tests simulating a D1 persistence failure followed by retry and a same-ID/different-content conflict.
+- This hardens server retry semantics; the Android runner still does not persist an offline batch queue across process death. Durable client-side retry remains a separate item.
