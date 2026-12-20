@@ -37,3 +37,14 @@
 - Build blocker reconfirmed: no `gradle`, no Android SDK/android.jar/build-tools, no `adb`, no cached Gradle Android dependencies; outbound DNS to Gradle and Google Android repository hosts fails. APK/AAB build and signing remain NOT RUN. No placeholder APK is included.
 - No Cloudflare deployment, live Telegram integration, real store scanner, or phone verification was performed.
 - Next exact step: push this new project to its own GitHub repository, configure the four persistent Android signing secrets, run the `Android release` workflow, install its signed APK on a test phone, configure Worker `ANDROID_UPDATE_*` variables from the published release URL/checksum, then test an in-place upgrade and verify app data/pairing preservation.
+
+
+## Android overlay usability correction — 20 Dec 2026
+
+- Reworked the Android floating panel to migrate the former 260dp narrow saved width to a 320dp default, cap width to the available viewport, bound its height above the browser controls, and permit vertical scrolling.
+- Reflowed long action labels into two columns plus a full-width scan-status action so Arabic text no longer wraps character-by-character in narrow controls.
+- Added persistent controls for keeping the screen awake while the activity is visible and requesting desktop-site mode. Desktop mode uses the current WebView Chrome version in a desktop user-agent, wide viewport and overview mode; changing it reloads the current page.
+- Reduced the bottom browser toolbar to a compact single-line HTTPS field and smaller navigation icons.
+- Added a visible store list sheet, an explicit product-image section that accurately reports the image worker is not implemented, and a persistent local browser navigation/error log capped at 100 events. These are not product-search lists or scan-result logs.
+- Added static regression checks for responsive panel geometry, persistent screen settings, desktop mode, compact browser controls, list/image entry points, and log persistence.
+- Physical-device layout, touch, desktop-site compatibility, keep-awake behavior and Android lifecycle still require verification on the user's phone. Scanner adapters and product image processing remain unimplemented; no live product history or product images are claimed.
