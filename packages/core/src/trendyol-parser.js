@@ -1,4 +1,4 @@
-const NON_PRODUCT_CONTEXT = /coupon|voucher|shipping|delivery|installment|monthly|per\s*(unit|kg|piece|adet)|multi.?buy|2\s*for|3\s*for|kupon|kargo|taksit|bedava/i;
+const NON_PRODUCT_CONTEXT = /coupon|voucher|shipping|delivery|installment|monthly|per\s*(unit|item|kg|gr|g|lt|l|ml|metre|m2|piece|adet|ad|parça)|(?:\/\s*)(unit|item|kg|gr|g|lt|l|ml|metre|m2|piece|adet|ad|parça)|multi.?buy|2\s*for|3\s*for|kupon|kargo|taksit|bedava/i;
 
 export function normalizeTrendyolDigits(value) {
   return String(value ?? '').replace(/[٠-٩۰-۹]/g, (digit) => {
