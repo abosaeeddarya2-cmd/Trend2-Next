@@ -189,6 +189,7 @@ private fun Trend2Browser() {
     var scannerBusy by remember { mutableStateOf(false) }
     var scannerPaused by remember { mutableStateOf(false) }
     var scannerSessionId by remember { mutableStateOf("") }
+    var autoScanAfterNavigation by remember { mutableStateOf(false) }
     var linkCursorMessage by remember { mutableStateOf("مؤشر الروابط المحفوظة: لم يبدأ بعد.") }
     var linkCursorBusy by remember { mutableStateOf(false) }
     var pendingBackupEnvelope by remember { mutableStateOf("") }
@@ -219,6 +220,19 @@ private fun Trend2Browser() {
     val pendingScannerUploads = remember { AtomicInteger(0) }
     fun recordBrowserEvent(message: String) {
         browserLogs = saveBrowserLog(context, browserLogs, message)
+    }
+    suspend fun advanceSavedSearchLink(storeId: String, currentPageUrl: String): JSONObject {
+        return withContext(Dispatchers.IO) {
+            if (!serverBase.isBlank() && !deviceToken.isNullOrBlank()) {
+                val response = apiRequest(serverBase, "/api/v1/device/link-cursor/advance", "POST", deviceToken,
+                    JSONObject().put("storeId", storeId).put("currentUrl", currentPageUrl))
+                val cursor = response.getJSONObject("cursor")
+                localFirstStore.alignCursorToRemoteLink(storeId, cursor.optString("linkId"), cursor.optLong("cycleCount"))
+                cursor
+            } else {
+                localFirstStore.advanceLink(storeId, currentPageUrl) ?: error("NO_ENABLED_LINKS")
+            }
+        }
     }
     fun applyRemoteDevicePreferences(remote: JSONObject, forcePanelDimensions: Boolean = false) {
         val preferences = remote.optJSONObject("preferences") ?: JSONObject()
@@ -628,6 +642,44 @@ private fun Trend2Browser() {
                                     "، فشل السعر " + priceMiss + "، غير محفوظ " + uploadMiss + sampleText
                                 recordBrowserEvent("انتهى ماسح Trendyol: " + scannerMessage)
                                 val terminalState=if(event.optString("reason") in setOf("USER_STOP","REMOTE_STOP")) "stopped" else "completed"
+                                postDeviceScanStatus(terminalState,event,
+                                    event.optString("reason").takeIf { it !in setOf("COMPLETED","PAGE_END_CONFIRMED","PRODUCT_BUDGET_REACHED","SCROLL_BUDGET_REACHED","TIME_BUDGET_REACHED","USER_STOP","REMOTE_STOP") })
+                                if (event.optString("reason") == "PAGE_END_CONFIRMED" && uploadMiss == 0) {
+                                    val profile = stores.firstOrNull { it.id == "trendyol" }
+                                    val settings = runCatching { JSONObject(profile?.settingsJson ?: "{}") }.getOrDefault(JSONObject())
+                                    val cycleMode = settings.optString("cycleMode", "continuous")
+                                    if (cycleMode == "once" || cycleMode == "continuous") {
+                                        scope.launch {
+                                            try {
+                                                val cursor = advanceSavedSearchLink("trendyol", webView?.url ?: currentUrl)
+                                                val wrapped = cursor.optBoolean("wrapped", false)
+                                                if (cycleMode == "once" && wrapped) {
+                                                    scannerMessage += "؛ اكتملت دورة روابط البحث مرة واحدة."
+                                                    recordBrowserEvent("اكتملت دورة الروابط بنمط once")
+                                                } else {
+                                                    val target = cursor.optString("url")
+                                                    require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
+                                                    if (wrapped && cycleMode == "continuous") {
+                                                        val interval = settings.optInt("scanIntervalMinutes", 15).coerceIn(5, 10080)
+                                                        scannerMessage = "اكتملت دورة الروابط؛ استراحة " + interval + " دقيقة قبل الدورة التالية."
+                                                        recordBrowserEvent(scannerMessage)
+                                                        delay(interval * 60_000L)
+                                                    } else {
+                                                        scannerMessage = "انتهى الرابط الحالي؛ الانتقال إلى " +
+                                                            cursor.optInt("position") + " من " + cursor.optInt("total")
+                                                    }
+                                                    autoScanAfterNavigation = true
+                                                    webView?.post { webView?.loadUrl(target) }
+                                                }
+                                            } catch (nextError: Exception) {
+                                                autoScanAfterNavigation = false
+                                                scannerMessage += "؛ تعذر الانتقال للرابط التالي: " + (nextError.message ?: "خطأ")
+                                                recordBrowserEvent(scannerMessage)
+                                            }
+                                        }
+                                    }
+                                }
+                                return@launch
                                 postDeviceScanStatus(terminalState,event,
                                     event.optString("reason").takeIf { it !in setOf("COMPLETED","PAGE_END_CONFIRMED","PRODUCT_BUDGET_REACHED","SCROLL_BUDGET_REACHED","TIME_BUDGET_REACHED","USER_STOP","REMOTE_STOP") })
                             }
@@ -1168,7 +1220,7 @@ private fun Trend2Browser() {
                                                 val cursor = if (!serverBase.isBlank() && !deviceToken.isNullOrBlank()) {
                                                     val response = withContext(Dispatchers.IO) {
                                                         apiRequest(serverBase, "/api/v1/device/link-cursor/advance", "POST", deviceToken,
-                                                            JSONObject().put("storeId", selectedStore.id))
+                                                            JSONObject().put("storeId", selectedStore.id).put("currentUrl", webView?.url ?: currentUrl))
                                                     }
                                                     response.getJSONObject("cursor").also { remote ->
                                                         withContext(Dispatchers.IO) {
@@ -1177,7 +1229,7 @@ private fun Trend2Browser() {
                                                         }
                                                     }
                                                 } else {
-                                                    withContext(Dispatchers.IO) { localFirstStore.advanceLink(selectedStore.id) }
+                                                    withContext(Dispatchers.IO) { localFirstStore.advanceLink(selectedStore.id, webView?.url ?: currentUrl) }
                                                         ?: error("NO_ENABLED_LINKS")
                                                 }
                                                 val target = cursor.optString("url")
