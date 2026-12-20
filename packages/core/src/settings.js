@@ -27,8 +27,7 @@ export function validateStoreSettings(store, input) {
     } else if (field.type === 'select' && !field.options.includes(value)) errors.push(`${field.key} has unsupported value`);
     else if (field.type === 'time' && !TIME_RE.test(value)) errors.push(`${field.key} must be HH:MM`);
   }
-  if (merged.imageAfterMatch !== true) errors.push('imageAfterMatch cannot be disabled');
-  if (merged.enabled && store.readiness !== 'SCAN_READY') errors.push('store cannot be enabled before adapter, source, and route readiness is SCAN_READY');
+  // Store activation is a saved preference; scan execution still enforces SCAN_READY.
   if (merged.monitorMode === 'advertised_discount' && merged.minimumDiscountPercent <= 0) errors.push('minimumDiscountPercent must be greater than zero');
   if (merged.monitorMode === 'price_history_drop' && merged.minimumDropPercent <= 0 && merged.minimumDropAmountMinor <= 0) {
     errors.push('at least one price-drop threshold must be greater than zero');
@@ -56,7 +55,7 @@ const BASE_FIELDS = [
   { key: 'quietHoursEnd', type: 'time' },
   { key: 'maxLinks', type: 'integer', min: 1, max: 500 },
   { key: 'maxPagesPerCycle', type: 'integer', min: 1, max: 100 },
-  { key: 'imageAfterMatch', type: 'readonly_boolean' },
+  { key: 'imageAfterMatch', type: 'boolean' },
 ];
 
 export class StoreProfileRepository {
@@ -160,5 +159,5 @@ const COMMON_UI_FIELDS = [
   { key: 'quietHoursEnd', label: 'نهاية ساعات الهدوء', type: 'time' },
   { key: 'maxLinks', label: 'أقصى عدد روابط', type: 'integer', min: 1, max: 500 },
   { key: 'maxPagesPerCycle', label: 'أقصى صفحات في الدورة', type: 'integer', min: 1, max: 100 },
-  { key: 'imageAfterMatch', label: 'صورة بعد المطابقة فقط', type: 'readonly_boolean', default: true, locked: true },
+  { key: 'imageAfterMatch', label: 'صور المنتجات بعد المطابقة فقط (إيقافه يعطل تحميل الصور)', type: 'boolean', default: true },
 ];

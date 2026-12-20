@@ -17,8 +17,8 @@ export function validatePriceEvidence(raw) {
   return errors.length ? { ok: false, status: 'UNKNOWN', errors } : { ok: true, status: 'VALIDATED', evidence: { ...raw, imageUrl: raw.imageUrl ?? null } };
 }
 
-export function createImageJobAfterPersist({ evidence, qualification, persistedListingId, eventId }) {
-  if (!qualification?.qualified || !persistedListingId || !eventId) return null;
+export function createImageJobAfterPersist({ evidence, qualification, persistedListingId, eventId, imageAfterMatch = true }) {
+  if (imageAfterMatch !== true || !qualification?.qualified || !persistedListingId || !eventId) return null;
   if (!evidence?.imageUrl) return null;
   return { listingId: persistedListingId, eventId, imageUrl: evidence.imageUrl, createdAfterQualification: true };
 }

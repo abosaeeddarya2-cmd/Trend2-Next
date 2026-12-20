@@ -13,14 +13,16 @@ test('built-in registry has independent profiles and unique IDs', () => {
   assert.notEqual(repo.get('trendyol').settings, repo.get('amazon_tr').settings);
 });
 
-test('store settings validate numeric limits, supported shape, and locked image policy', () => {
+test('store settings validate numeric limits, activation preference and image policy', () => {
   const store = BUILTIN_STORES.find((x) => x.id === 'trendyol');
   const good = validateStoreSettings(store, { ...storeDefaults(store), minimumDiscountPercent: 80 });
   assert.equal(good.ok, true);
   const bad = validateStoreSettings(store, { ...storeDefaults(store), speedLevel: 11 });
   assert.equal(bad.ok, false);
   const image = validateStoreSettings(store, { ...storeDefaults(store), imageAfterMatch: false });
-  assert.equal(image.ok, false);
+  assert.equal(image.ok, true);
+  const enabled = validateStoreSettings(store, { ...storeDefaults(store), enabled: true });
+  assert.equal(enabled.ok, true);
   const unknown = validateStoreSettings(store, { rogueFlag: true });
   assert.equal(unknown.ok, false);
 });
@@ -109,6 +111,7 @@ test('image job only exists after qualification and durable persistence', () => 
   assert.equal(createImageJobAfterPersist({ evidence, qualification: { qualified: true }, persistedListingId: null, eventId: 'e1' }), null);
   assert.equal(createImageJobAfterPersist({ evidence, qualification: { qualified: false }, persistedListingId: 'l1', eventId: 'e1' }), null);
   assert.equal(createImageJobAfterPersist({ evidence, qualification: { qualified: true }, persistedListingId: 'l1', eventId: 'e1' }).createdAfterQualification, true);
+  assert.equal(createImageJobAfterPersist({ evidence, qualification: { qualified: true }, persistedListingId: 'l1', eventId: 'e1', imageAfterMatch: false }), null);
 });
 
 test('outbox is idempotent and rejects duplicate sends after receipt', () => {

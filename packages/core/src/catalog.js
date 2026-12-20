@@ -35,7 +35,7 @@ const commonFields = [
   { key: 'quietHoursEnd', label: 'نهاية ساعات الهدوء', type: 'time', default: '08:00' },
   { key: 'maxLinks', label: 'أقصى عدد روابط', type: 'integer', min: 1, max: 500, step: 1, default: 100 },
   { key: 'maxPagesPerCycle', label: 'أقصى صفحات في الدورة', type: 'integer', min: 1, max: 100, step: 1, default: 10 },
-  { key: 'imageAfterMatch', label: 'صورة بعد المطابقة فقط', type: 'readonly_boolean', default: true, locked: true },
+  { key: 'imageAfterMatch', label: 'صور المنتجات بعد المطابقة فقط (إيقافه يعطل تحميل الصور)', type: 'boolean', default: true },
 ];
 
 export const BUILTIN_STORES = Object.freeze([
