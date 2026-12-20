@@ -130,6 +130,8 @@ private fun Trend2Browser() {
     var stores by remember { mutableStateOf(loadStoreProfiles(context)) }
     var syncConflictIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showPairing by remember { mutableStateOf(false) }
+    var pairingBusy by remember { mutableStateOf(false) }
+    var pairingMessage by remember { mutableStateOf("أدخل عنوان Worker ورمزًا صالحًا من Telegram.") }
     var serverBase by remember { mutableStateOf(context.getSharedPreferences("trend2_server", 0).getString("base", "") ?: "") }
     var deviceToken by remember { mutableStateOf(DeviceTokenVault(context).load()) }
     var syncMessage by remember { mutableStateOf(if (deviceToken.isNullOrBlank()) "غير مربوط بالخادم" else "جارٍ التحقق من جلسة الجهاز") }
@@ -881,7 +883,9 @@ private fun Trend2Browser() {
         }
         if (showPairing) {
             ModalBottomSheet(onDismissRequest = { showPairing = false }, containerColor = Panel) {
-                PairingSheet(serverBase = serverBase, tokenExists = !deviceToken.isNullOrBlank(), onPair = { base, code ->
+                PairingSheet(serverBase = serverBase, tokenExists = !deviceToken.isNullOrBlank(), busy = pairingBusy, statusMessage = pairingMessage, onPair = { base, code ->
+                    pairingBusy = true
+                    pairingMessage = "جارٍ إقران الجهاز ومزامنة ملفات المتاجر…"
                     scope.launch {
                         syncMessage = "جارٍ إقران الجهاز…"
                         try {
@@ -898,11 +902,15 @@ private fun Trend2Browser() {
                                 synced.failedCount == 0 -> "تم ربط الجهاز ومزامنة المتاجر"
                                 else -> "تم الربط؛ توجد ${synced.failedCount} إعدادات محلية لم تتزامن بعد"
                             }
+                            pairingMessage = syncMessage
                             showPairing = false
-                        } catch (error: Exception) { syncMessage = "فشل الاقتران: ${error.message}" }
+                        } catch (error: Exception) {
+                            pairingMessage = "فشل الاقتران أو مزامنة المتاجر: " + (error.message ?: "خطأ اتصال")
+                            syncMessage = pairingMessage
+                        } finally { pairingBusy = false }
                     }
                 }, onUnpair = {
-                    DeviceTokenVault(context).clear(); deviceToken = null; syncMessage = "تم فصل جلسة الجهاز محليًا"; showPairing = false
+                    DeviceTokenVault(context).clear(); deviceToken = null; syncMessage = "تم فصل جلسة الجهاز محليًا"; pairingMessage = syncMessage; showPairing = false
                 })
             }
         }
@@ -1474,15 +1482,16 @@ private class DeviceTokenVault(private val context: Context) {
 }
 
 @Composable
-private fun PairingSheet(serverBase: String, tokenExists: Boolean, onPair: (String, String) -> Unit, onUnpair: () -> Unit) {
+private fun PairingSheet(serverBase: String, tokenExists: Boolean, busy: Boolean, statusMessage: String, onPair: (String, String) -> Unit, onUnpair: () -> Unit) {
     var base by remember { mutableStateOf(serverBase) }
     var code by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("ربط Trend2 بالخادم", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text("افتح Telegram Mini App واضغط «إنشاء رمز اقتران»، ثم أدخل الرمز هنا. لا تضع أي Bot Token أو API Secret داخل التطبيق.", color = Muted, style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(value = base, onValueChange = { base = it }, modifier = Modifier.fillMaxWidth(), label = { Text("عنوان Worker API HTTPS") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-        OutlinedTextField(value = code, onValueChange = { code = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(14) }, modifier = Modifier.fillMaxWidth(), label = { Text("رمز الاقتران") }, singleLine = true)
-        Button(onClick = { onPair(base, code) }, enabled = base.isNotBlank() && code.length == 14, modifier = Modifier.fillMaxWidth()) { Text("إقران الجهاز ومزامنة المتاجر") }
+        OutlinedTextField(value = code, onValueChange = { code = it.uppercase().filter { c -> c in "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" }.take(14) }, modifier = Modifier.fillMaxWidth(), label = { Text("رمز الاقتران") }, singleLine = true)
+        Button(onClick = { onPair(base, code) }, enabled = base.isNotBlank() && code.length == 14 && !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "جارٍ الإقران والمزامنة…" else "إقران الجهاز ومزامنة المتاجر") }
+        Text(statusMessage, color = if (statusMessage.startsWith("فشل")) Orange else Muted, style = MaterialTheme.typography.bodySmall)
         if (tokenExists) OutlinedButton(onClick = onUnpair, modifier = Modifier.fillMaxWidth()) { Text("فصل هذا الجهاز") }
         Text("يُحفظ رمز الجهاز مشفرًا باستخدام Android Keystore. يمكن إلغاء الجلسة من Telegram.", color = Muted, style = MaterialTheme.typography.labelSmall)
     }
