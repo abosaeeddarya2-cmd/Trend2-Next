@@ -365,4 +365,133 @@ export class D1StoreRepository {
     return true;
   }
 
+  async createBackupSnapshot(actorId) {
+    const [storeRows, linkRows, listingRows, observationRows, eventRows] = await Promise.all([
+      this.db.prepare('SELECT * FROM store_profiles ORDER BY store_id LIMIT 50').all(),
+      this.db.prepare('SELECT * FROM search_links ORDER BY store_id,sort_order LIMIT 500').all(),
+      this.db.prepare('SELECT * FROM listings ORDER BY last_seen_at DESC LIMIT 200').all(),
+      this.db.prepare('SELECT p.* FROM price_observations p JOIN listings l ON l.listing_key=p.listing_key ORDER BY p.observed_at DESC LIMIT 200').all(),
+      this.db.prepare('SELECT event_id,actor_id,component,severity,event_type,details_json,created_at FROM event_log WHERE actor_id=? ORDER BY created_at DESC LIMIT 100').bind(String(actorId)).all(),
+    ]);
+    return {
+      format: 'trend2-next-backup', schemaVersion: 1, createdAt: nowIso(),
+      stores: (storeRows.results ?? []).map((row) => ({
+        storeId: row.store_id, name: row.name, origins: parse(row.origins_json, []),
+        readiness: row.readiness, adapterId: row.adapter_id, adapterVersion: row.adapter_version,
+        supportedModes: parse(row.supported_modes_json, []), schema: parse(row.schema_json, {}),
+        settings: parse(row.settings_json, {}), archived: Boolean(row.archived),
+      })),
+      links: (linkRows.results ?? []).map((row) => ({
+        storeId: row.store_id, url: row.url, label: row.label, enabled: Boolean(row.enabled),
+        sortOrder: row.sort_order, pageType: row.page_type,
+      })),
+      listings: (listingRows.results ?? []).map((row) => ({
+        listingKey: row.listing_key, storeId: row.store_id, listingId: row.listing_id,
+        sellerKey: row.seller_key, variantKey: row.variant_key, conditionKey: row.condition_key,
+        currency: row.currency, priceBasis: row.price_basis, title: row.title,
+        url: row.canonical_url, imageUrl: row.image_url, firstSeenAt: row.first_seen_at,
+        lastSeenAt: row.last_seen_at, parserVersion: row.parser_version, evidenceHash: row.evidence_hash,
+      })),
+      observations: (observationRows.results ?? []).map((row) => ({
+        observationId: row.observation_id, listingKey: row.listing_key, observedAt: row.observed_at,
+        priceMinor: row.price_minor, currency: row.currency, priceBasis: row.price_basis,
+        confirmed: Boolean(row.confirmed), evidence: parse(row.evidence_json, {}),
+        parserVersion: row.parser_version,
+      })),
+      events: (eventRows.results ?? []).map((row) => ({
+        component: row.component, severity: row.severity, eventType: row.event_type,
+        details: parse(row.details_json, {}), createdAt: row.created_at,
+      })),
+      excluded: ['device tokens', 'pair codes', 'Telegram credentials', 'delivery outbox', 'command leases'],
+    };
+  }
+
+  async restoreBackupSnapshot(snapshot) {
+    if (!snapshot || snapshot.format !== 'trend2-next-backup' || snapshot.schemaVersion !== 1 ||
+        !Array.isArray(snapshot.stores) || !Array.isArray(snapshot.links) ||
+        !Array.isArray(snapshot.listings) || !Array.isArray(snapshot.observations) ||
+        snapshot.stores.length > 50 || snapshot.links.length > 500 ||
+        snapshot.listings.length > 200 || snapshot.observations.length > 200) {
+      return { ok: false, error: 'BACKUP_FORMAT_OR_LIMIT_INVALID' };
+    }
+    const statements = [];
+    const storeMap = new Map();
+    const existing = new Map((await this.list(true)).map((profile) => [profile.storeId, profile]));
+    for (const archived of snapshot.stores) {
+      if (!archived || typeof archived.storeId !== 'string' || !/^[a-z][a-z0-9_]{2,39}$/.test(archived.storeId)) return { ok: false, error: 'BACKUP_STORE_INVALID' };
+      const current = existing.get(archived.storeId);
+      if (!current) return { ok: false, error: 'BACKUP_STORE_UNKNOWN', storeId: archived.storeId };
+      const normalize = (items) => Array.isArray(items) ? [...items].map(String).sort().join('|') : '';
+      if (normalize(current.origins) !== normalize(archived.origins)) return { ok: false, error: 'BACKUP_STORE_ORIGIN_CONFLICT', storeId: archived.storeId };
+      const schemaRow = await this.db.prepare('SELECT schema_json FROM store_profiles WHERE store_id=?').bind(archived.storeId).first();
+      const schema = parse(schemaRow?.schema_json, {});
+      const merged = { ...current.settings, ...(archived.settings ?? {}), enabled: false };
+      const checked = validateStoreSettings(schema, merged);
+      if (!checked.ok) return { ok: false, error: 'BACKUP_SETTINGS_INVALID', storeId: archived.storeId, details: checked.errors };
+      statements.push(this.db.prepare(`UPDATE store_profiles SET settings_json=?,settings_version=settings_version+1,updated_at=? WHERE store_id=? AND settings_version=?`)
+        .bind(json(checked.value), nowIso(), archived.storeId, current.settingsVersion));
+      storeMap.set(archived.storeId, current);
+    }
+    const linkKeys = new Set();
+    for (const link of snapshot.links) {
+      if (!link || !storeMap.has(link.storeId) || typeof link.url !== 'string' || link.url.length > 2048) return { ok: false, error: 'BACKUP_LINK_INVALID' };
+      let url;
+      try { url = new URL(link.url); } catch { return { ok: false, error: 'BACKUP_LINK_INVALID' }; }
+      const profile = storeMap.get(link.storeId);
+      if (url.protocol !== 'https:' || url.username || url.password ||
+          !profile.origins.some((origin) => new URL(origin).hostname.toLowerCase() === url.hostname.toLowerCase())) {
+        return { ok: false, error: 'BACKUP_LINK_ORIGIN_INVALID' };
+      }
+      url.hash = '';
+      const normalized = url.toString();
+      const key = link.storeId + '|' + normalized;
+      if (linkKeys.has(key)) continue;
+      linkKeys.add(key);
+      const id = crypto.randomUUID();
+      statements.push(this.db.prepare(`INSERT OR IGNORE INTO search_links(link_id,store_id,url,normalized_url,label,enabled,sort_order,page_type,state,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(
+          id, link.storeId, normalized, normalized,
+          typeof link.label === 'string' && link.label.trim() ? link.label.trim().slice(0,100) : url.pathname,
+          link.enabled === false ? 0 : 1, Number.isInteger(link.sortOrder) ? Math.max(0,Math.min(500,link.sortOrder)) : 0,
+          'unknown', profile.readiness, nowIso(), nowIso()
+        ));
+    }
+    const listingKeys = new Set(snapshot.listings.map((item) => item?.listingKey).filter((x) => typeof x === 'string'));
+    for (const item of snapshot.listings) {
+      if (!item || !storeMap.has(item.storeId) || typeof item.listingKey !== 'string' || item.listingKey.length > 200 ||
+          typeof item.listingId !== 'string' || typeof item.url !== 'string') return { ok: false, error: 'BACKUP_LISTING_INVALID' };
+      let url;
+      try { url = new URL(item.url); } catch { return { ok: false, error: 'BACKUP_LISTING_URL_INVALID' }; }
+      const profile = storeMap.get(item.storeId);
+      if (url.protocol !== 'https:' || !profile.origins.some((origin) => new URL(origin).hostname.toLowerCase() === url.hostname.toLowerCase())) return { ok: false, error: 'BACKUP_LISTING_ORIGIN_INVALID' };
+      if (!/^[A-Z]{3}$/.test(String(item.currency)) || !item.firstSeenAt || !item.lastSeenAt) return { ok: false, error: 'BACKUP_LISTING_FIELDS_INVALID' };
+      statements.push(this.db.prepare(`INSERT OR IGNORE INTO listings(listing_key,store_id,listing_id,seller_key,variant_key,condition_key,currency,price_basis,title,canonical_url,image_url,first_seen_at,last_seen_at,parser_version,evidence_hash)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
+          item.listingKey, item.storeId, item.listingId.slice(0,200),
+          String(item.sellerKey ?? 'unknown').slice(0,200), String(item.variantKey ?? 'unknown').slice(0,200),
+          String(item.conditionKey ?? 'unknown').slice(0,80), item.currency, String(item.priceBasis ?? 'unknown').slice(0,80),
+          String(item.title ?? '').slice(0,500), url.toString(),
+          typeof item.imageUrl === 'string' && item.imageUrl.startsWith('https://') ? item.imageUrl.slice(0,2048) : null,
+          String(item.firstSeenAt).slice(0,40), String(item.lastSeenAt).slice(0,40),
+          String(item.parserVersion ?? 'backup').slice(0,80), String(item.evidenceHash ?? 'backup').slice(0,128)
+        ));
+    }
+    const existingListingRows = await this.db.prepare('SELECT listing_key FROM listings').all();
+    const existingListingKeys = new Set((existingListingRows.results ?? []).map((row) => row.listing_key));
+    for (const item of snapshot.observations) {
+      if (!item || typeof item.observationId !== 'string' || !listingKeys.has(item.listingKey) && !existingListingKeys.has(item.listingKey) ||
+          !Number.isSafeInteger(Number(item.priceMinor)) || Number(item.priceMinor) <= 0 || !/^[A-Z]{3}$/.test(String(item.currency)) ||
+          typeof item.observedAt !== 'string') return { ok: false, error: 'BACKUP_OBSERVATION_INVALID' };
+      statements.push(this.db.prepare(`INSERT OR IGNORE INTO price_observations(observation_id,listing_key,observed_at,price_minor,currency,price_basis,confirmed,evidence_json,parser_version)
+        VALUES(?,?,?,?,?,?,?,?,?)`).bind(
+          item.observationId.slice(0,200), item.listingKey, item.observedAt.slice(0,40),
+          Number(item.priceMinor), item.currency, String(item.priceBasis ?? 'unknown').slice(0,80),
+          item.confirmed === true ? 1 : 0, json(item.evidence ?? {}).slice(0,4000), String(item.parserVersion ?? 'backup').slice(0,80)
+        ));
+    }
+    if (statements.length > 950) return { ok: false, error: 'BACKUP_RESTORE_BATCH_TOO_LARGE' };
+    if (statements.length) await this.db.batch(statements);
+    return { ok: true, restored: { stores: snapshot.stores.length, links: linkKeys.size, listings: snapshot.listings.length, observations: snapshot.observations.length }, scanningEnabled: false };
+  }
+
 }
