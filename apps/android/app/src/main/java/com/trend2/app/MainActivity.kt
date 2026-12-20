@@ -13,6 +13,8 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -26,6 +28,8 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
@@ -35,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
@@ -97,6 +102,17 @@ private fun Trend2Browser() {
     }
     var keepScreenOn by remember { mutableStateOf(browserPrefs.getBoolean("keep_screen_on", false)) }
     var desktopMode by remember { mutableStateOf(browserPrefs.getBoolean("desktop_mode", false)) }
+    var selectedPanelTab by remember { mutableStateOf(panelPrefs.getString("activeTab", "control") ?: "control") }
+    var bulkLinkUrls by remember { mutableStateOf("") }
+    var bulkLinkLabels by remember { mutableStateOf("") }
+    var linksMessage by remember { mutableStateOf("اختر المتجر ثم أضف روابط البحث، رابطًا في كل سطر.") }
+    var remoteLinks by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var remoteListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var dashboardSummary by remember { mutableStateOf<JSONObject?>(null) }
+    var serverEvents by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var backupPassword by remember { mutableStateOf("") }
+    var backupStatus by remember { mutableStateOf("النسخ مشفر بكلمة مرور ويُحفظ على الجهاز.") }
+    var pendingBackupEnvelope by remember { mutableStateOf("") }
     var showStoresSheet by remember { mutableStateOf(false) }
     var showImagesSheet by remember { mutableStateOf(false) }
     var showLogsSheet by remember { mutableStateOf(false) }
@@ -115,6 +131,47 @@ private fun Trend2Browser() {
     val scope = rememberCoroutineScope()
     fun recordBrowserEvent(message: String) {
         browserLogs = saveBrowserLog(context, browserLogs, message)
+    }
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.trend2.backup")
+    ) { uri ->
+        val envelope = pendingBackupEnvelope
+        if (uri != null && envelope.isNotBlank()) scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(envelope.toByteArray(Charsets.UTF_8)) }
+                        ?: error("BACKUP_DESTINATION_UNAVAILABLE")
+                }
+                backupStatus = "تم حفظ النسخة المشفرة. احتفظ بكلمة المرور لاستعادتها."
+                recordBrowserEvent("تم إنشاء نسخة إعدادات مشفرة")
+            } catch (error: Exception) { backupStatus = "فشل حفظ النسخة: ${error.message}" }
+        }
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                if (backupPassword.length < 12) error("استخدم كلمة مرور لا تقل عن 12 حرفًا.")
+                backupStatus = "جارٍ قراءة الملف وفك التشفير…"
+                val raw = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: error("BACKUP_FILE_UNAVAILABLE")
+                }
+                val plaintext = withContext(Dispatchers.IO) { decryptBackupEnvelope(raw, backupPassword) }
+                val backup = JSONObject(plaintext)
+                if (serverBase.isBlank() || deviceToken.isNullOrBlank()) error("اربط الجهاز بالخادم أولًا.")
+                val result = withContext(Dispatchers.IO) {
+                    apiRequest(serverBase, "/api/v1/backup/restore", "POST", deviceToken, JSONObject().put("backup", backup))
+                }
+                backupStatus = "تمت الاستعادة: ${result.optJSONObject("restored")?.optInt("stores", 0) ?: 0} متجرًا. الفحص لا يزال متوقفًا."
+                val remote = withContext(Dispatchers.IO) { fetchRemoteStores(serverBase, deviceToken!!) }
+                val synced = withContext(Dispatchers.IO) { syncPendingStoreProfiles(context, serverBase, deviceToken!!, remote) }
+                stores = synced.profiles
+                syncConflictIds = synced.conflicts
+                recordBrowserEvent("اكتملت استعادة النسخة الاحتياطية")
+            } catch (error: Exception) { backupStatus = "تعذرت الاستعادة: ${error.message ?: "خطأ"}" }
+        }
     }
     val selectedStore = stores.firstOrNull { it.id == selectedStoreId } ?: stores.firstOrNull() ?: StoreProfile(
         id = "trendyol", name = "Trendyol", readiness = "FIXTURES_REQUIRED",
@@ -158,9 +215,10 @@ private fun Trend2Browser() {
         view.reload()
     }
 
-    LaunchedEffect(panelOffset, panelWidth, expanded) {
+    LaunchedEffect(panelOffset, panelWidth, expanded, selectedPanelTab) {
         panelPrefs.edit().putFloat("x", panelOffset.x).putFloat("y", panelOffset.y)
-            .putFloat("widthDp", panelWidth).putBoolean("expanded", expanded).apply()
+            .putFloat("widthDp", panelWidth).putBoolean("expanded", expanded)
+            .putString("activeTab", selectedPanelTab).apply()
     }
 
     LaunchedEffect(serverBase, deviceToken) {
