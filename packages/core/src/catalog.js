@@ -19,7 +19,7 @@ export const MONITOR_MODES = Object.freeze({
 const commonFields = [
   { key: 'enabled', label: 'تفعيل المتجر', type: 'boolean', default: false },
   { key: 'monitorMode', label: 'طريقة المراقبة', type: 'select', options: ['advertised_discount', 'price_history_drop'], default: 'advertised_discount' },
-  { key: 'minimumDiscountPercent', label: 'الحد الأدنى للخصم %', type: 'number', min: 0, max: 99.9, step: 0.1, default: 70, visibleWhen: { monitorMode: 'advertised_discount' } },
+  { key: 'minimumDiscountPercent', label: 'الحد الأدنى للخصم %', type: 'number', min: 0, max: 100, step: 0.1, default: 70, visibleWhen: { monitorMode: 'advertised_discount' } },
   { key: 'minimumDropPercent', label: 'الحد الأدنى لهبوط السعر %', type: 'number', min: 0, max: 99.9, step: 0.1, default: 5, visibleWhen: { monitorMode: 'price_history_drop' } },
   { key: 'minimumDropAmountMinor', label: 'أقل مبلغ هبوط (قرش)', type: 'integer', min: 0, max: 100000000, step: 1, default: 1000, visibleWhen: { monitorMode: 'price_history_drop' } },
   { key: 'historyDays', label: 'مدة التاريخ بالأيام', type: 'integer', min: 1, max: 3650, step: 1, default: 90 },
