@@ -193,7 +193,7 @@ internal class LocalFirstStore(context: Context) {
 
     fun pendingBatches(limit: Int = 2): List<JSONObject> = synchronized(lock) {
         val batches = readBatches()
-        (0 until minOf(limit.coerceIn(1, 5), batches.length())).mapNotNull {
+        (0 until minOf(limit.coerceIn(1, 10), batches.length())).mapNotNull {
             batches.optJSONObject(it)?.let { row -> JSONObject(row.toString()) }
         }
     }

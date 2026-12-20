@@ -709,6 +709,10 @@ private fun Trend2Browser() {
             linkCursorMessage = "المؤشر المحلي: " + localCursor.optInt("position") + " من " +
                 localCursor.optInt("total") + " · الدورة " + localCursor.optLong("cycleCount")
         }
+        if (selectedPanelTab == "offers") {
+            // Offline visible-page scans persist batches locally; surface those products before any server check.
+            remoteListings = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
+        }
         if (serverBase.isBlank() || deviceToken.isNullOrBlank() || deviceToken == pairingSyncToken) return@LaunchedEffect
         try {
             when (selectedPanelTab) {
@@ -1291,18 +1295,34 @@ private fun Trend2Browser() {
                                 Text("سياسة الصور ثابتة: تحميل الصورة بعد التأهل والحفظ فقط. لا يوجد ماسح أو عامل صور إنتاجي منشور.", color = Orange, style = MaterialTheme.typography.bodySmall)
                                 OutlinedButton(onClick = {
                                     scope.launch {
-                                        try { remoteListings = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStore.id) } }
-                                        catch (error: Exception) { updateMessage = "تعذر تحميل المنتجات: " + error.message }
+                                        try {
+                                            val localPending = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStore.id) }
+                                            remoteListings = if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
+                                                val remote = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStore.id) }
+                                                if (remote.isNotEmpty()) remote else localPending
+                                            } else localPending
+                                        } catch (error: Exception) { updateMessage = "تعذر تحديث النتائج: " + error.message }
                                     }
-                                }, enabled = !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) { Text("تحديث قائمة المنتجات") }
-                                if (remoteListings.isEmpty()) Text("لا توجد منتجات محفوظة حاليًا؛ لن نعرض بطاقات تجريبية.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                }, enabled = true, modifier = Modifier.fillMaxWidth()) { Text("تحديث النتائج المحلية / الخادم") }
+                                if (remoteListings.isEmpty()) Text("لا توجد نتائج محفوظة بعد. يمكنك الفحص محليًا دون ربط الخادم؛ ستظهر الدفعات هنا حتى تتم مزامنتها.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                else if (remoteListings.any { it.optBoolean("localPending", false) }) {
+                                    Text("النتائج المحلية غير مؤكدة بعد؛ ستُرسل للخادم وتخضع للتحقق عند الإقران.", color = Orange, style = MaterialTheme.typography.labelSmall)
+                                }
                                 remoteListings.forEach { item ->
                                     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)), modifier = Modifier.fillMaxWidth()) {
                                         Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
                                             val minor = item.optLong("latestPriceMinor", -1L)
                                             Text(if (minor > 0) (minor / 100.0).toString() + " " + item.optString("currency", "TRY") else "السعر غير متاح", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                            Text(if (item.optBoolean("latestConfirmed", false)) "آخر سعر مؤكد" else "لا يوجد سعر مؤكد", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                            Text(
+                                                when {
+                                                    item.optBoolean("localPending", false) -> "نتيجة محلية محفوظة · بانتظار المزامنة والتحقق"
+                                                    item.optBoolean("latestConfirmed", false) -> "آخر سعر مؤكد"
+                                                    else -> "لا يوجد سعر مؤكد"
+                                                },
+                                                color = if (item.optBoolean("localPending", false)) Orange else Muted,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
                                             TextButton(onClick = { loadAddress(webView, item.optString("url")) }) { Text("فتح صفحة المنتج") }
                                             if (item.optString("imageUrl").startsWith("https://")) TextButton(onClick = { loadAddress(webView, item.optString("imageUrl")) }) { Text("فتح الصورة الأصلية") }
                                         }
@@ -2159,6 +2179,32 @@ private fun syncLocalSavedLinks(
     }
     val remote = fetchRemoteLinks(base, token, profile.id)
     local.mergeRemoteLinks(profile.id, remote)
+}
+
+
+private fun loadLocalPendingListings(context: Context, storeId: String): List<JSONObject> {
+    val mapped = linkedMapOf<String, JSONObject>()
+    LocalFirstStore(context).pendingBatches(10).forEach { batch ->
+        val payload = batch.optJSONObject("payload") ?: return@forEach
+        if (payload.optString("storeId", "trendyol") != storeId) return@forEach
+        val items = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: return@forEach
+        for (index in 0 until items.length()) {
+            val product = items.optJSONObject(index) ?: continue
+            val listingId = product.optString("listingId")
+            if (listingId.isBlank()) continue
+            mapped[listingId] = JSONObject()
+                .put("listingId", listingId)
+                .put("title", product.optString("title", listingId))
+                .put("latestPriceMinor", product.optLong("currentPriceMinor", -1L))
+                .put("currency", product.optString("currency", "TRY"))
+                .put("latestConfirmed", false)
+                .put("localPending", true)
+                .put("url", product.optString("productUrl"))
+                .put("imageUrl", product.optString("imageUrl"))
+                .put("observedAt", product.optString("observedAt"))
+        }
+    }
+    return mapped.values.toList()
 }
 
 private fun syncPendingScanBatches(context: Context, base: String, token: String, limit: Int = 2): Int {
