@@ -1,0 +1,132 @@
+name: Trend2 Next signed Android release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Human-readable release version (for example 0.2.0)"
+        required: true
+        type: string
+      version_code:
+        description: "Positive Android versionCode; must be greater than every previous release"
+        required: true
+        type: string
+      release_notes:
+        description: "Release notes shown to users"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  signed-release:
+    name: Build and publish signed APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate release version and monotonic versionCode
+        shell: bash
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          [[ "$VERSION_NAME" =~ ^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$ ]] || { echo "Invalid version name"; exit 1; }
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] || { echo "Invalid versionCode"; exit 1; }
+          (( VERSION_CODE <= 2100000000 )) || { echo "versionCode exceeds Android limit"; exit 1; }
+          git fetch --tags --force
+          max_code=0
+          while IFS= read -r tag; do
+            code="${tag#android-v}"
+            [[ "$code" =~ ^[0-9]+$ ]] || continue
+            (( code > max_code )) && max_code="$code"
+          done < <(git tag -l 'android-v*')
+          (( VERSION_CODE > max_code )) || { echo "versionCode must be greater than latest release code $max_code"; exit 1; }
+          echo "Validated versionName=$VERSION_NAME versionCode=$VERSION_CODE"
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools"
+      - name: Install Android SDK platform and build tools
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Restore persistent release keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ secrets.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_BASE64"
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
+          test -n "$ANDROID_KEY_PASSWORD"
+          test -n "$ANDROID_SIGNING_CERT_SHA256"
+          KEYSTORE="$RUNNER_TEMP/trend2-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          test -s "$KEYSTORE"
+          mkdir -p "$HOME/.gradle"
+          {
+            printf 'RELEASE_STORE_FILE=%s\n' "$KEYSTORE"
+            printf 'RELEASE_STORE_PASSWORD=%s\n' "$ANDROID_KEYSTORE_PASSWORD"
+            printf 'RELEASE_KEY_ALIAS=%s\n' "$ANDROID_KEY_ALIAS"
+            printf 'RELEASE_KEY_PASSWORD=%s\n' "$ANDROID_KEY_PASSWORD"
+          } >> "$HOME/.gradle/gradle.properties"
+          echo "ANDROID_SIGNING_CERT_SHA256=$ANDROID_SIGNING_CERT_SHA256" >> "$GITHUB_ENV"
+      - name: Build signed release APK
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: gradle -p apps/android :app:assembleRelease --no-daemon --stacktrace -PAPP_VERSION_NAME="$VERSION_NAME" -PAPP_VERSION_CODE="$VERSION_CODE"
+      - name: Verify package identity and persistent signing certificate
+        shell: bash
+        run: |
+          APK="apps/android/app/build/outputs/apk/release/app-release.apk"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          AAPT="$SDK_ROOT/build-tools/35.0.0/aapt"
+          APKSIGNER="$SDK_ROOT/build-tools/35.0.0/apksigner"
+          test -s "$APK"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='com.trend2.app'"
+          "$APKSIGNER" verify --verbose "$APK"
+          actual="$( "$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {gsub(":", "", $2); print tolower($2); exit}' )"
+          expected="$(printf '%s' "$ANDROID_SIGNING_CERT_SHA256" | tr -d ' :\n' | tr '[:upper:]' '[:lower:]')"
+          test -n "$actual" && test "$actual" = "$expected" || { echo "Release signing certificate changed"; exit 1; }
+      - name: Generate release checksums
+        run: |
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "Trend2-Next-v${{ inputs.version_name }}-release.apk"
+          sha256sum "Trend2-Next-v${{ inputs.version_name }}-release.apk" > "Trend2-Next-v${{ inputs.version_name }}-release.apk.sha256"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          gh release create "android-v$VERSION_CODE" \
+            "Trend2-Next-v$VERSION_NAME-release.apk" \
+            "Trend2-Next-v$VERSION_NAME-release.apk.sha256" \
+            --title "Trend2 Next v$VERSION_NAME (build $VERSION_CODE)" \
+            --notes "$RELEASE_NOTES"
+      - name: Upload signed release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: trend2-next-signed-release
+          path: |
+            Trend2-Next-v${{ inputs.version_name }}-release.apk
+            Trend2-Next-v${{ inputs.version_name }}-release.apk.sha256
+          if-no-files-found: error
+          retention-days: 90
