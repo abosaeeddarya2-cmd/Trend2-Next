@@ -8,7 +8,7 @@ Commit: eb86edd641659a44dfc50c90984c564672f32dca
 Workflow run: https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/50596631760 — completed successfully.
 
 - Node + Worker unit tests: 68/68 PASS.
-- SQLite migration/constraint validation: PASS. Includes foreign keys, D1-compatible scan-session limits (100 products/10 unique batches/180 seconds), duplicate-batch idempotency, content-hash conflict checks, incomplete reservation retry and session expiry.
+- SQLite migration/constraint validation: PASS. Covers upgrade of existing D1 scan sessions, no cumulative product/batch ceiling, 10-product per-batch guard, 180-second session age, duplicate-batch idempotency, content-hash conflict checks, incomplete reservation retry and session expiry.
 - Android static scanner/integration contracts: 83/83 PASS.
 - Cross-client Control Center contracts: 77/77 PASS.
 - Operations/deployment configuration checks: PASS.
