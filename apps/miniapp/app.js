@@ -536,18 +536,38 @@ async function exportEncryptedBackup() {
     const envelope = { format: 'trend2-next-encrypted-backup', version: 1, kdf: 'PBKDF2-SHA256',
       iterations: 310000, cipher: 'AES-256-GCM', salt: bytesToBase64(salt), iv: bytesToBase64(iv),
       ciphertext: bytesToBase64(new Uint8Array(cipher)) };
-    const blob = new Blob([JSON.stringify(envelope)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(envelope)], { type: 'application/vnd.trend2.backup' });
     const filename = 'Trend2-Next-' + new Date().toISOString().slice(0,10) + '.trend2backup';
-    const file = new File([blob], filename, { type: 'application/vnd.trend2.backup' });
-    if (navigator.share && navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ files: [file], title: 'Trend2 Next encrypted backup' });
+    if (typeof tg?.downloadFile === 'function' && (!tg.isVersionAtLeast || tg.isVersionAtLeast('8.0'))) {
+      $('backup-status').textContent = 'جارٍ تجهيز رابط تنزيل Telegram الآمن…';
+      const prepared = await api('/backup/downloads', { method: 'POST', body: JSON.stringify({ envelope }) });
+      const onDownload = (event) => {
+        tg.offEvent?.('fileDownloadRequested', onDownload);
+        $('backup-status').textContent = event?.status === 'downloading'
+          ? 'بدأ Telegram تنزيل النسخة المشفرة. احتفظ بكلمة المرور لاستعادتها.'
+          : 'ألغيت عملية التنزيل؛ أنشئ نسخة جديدة عند الحاجة.';
+      };
+      tg.onEvent?.('fileDownloadRequested', onDownload);
+      tg.downloadFile({ url: prepared.url, file_name: prepared.fileName }, (accepted) => {
+        if (!accepted) {
+          tg.offEvent?.('fileDownloadRequested', onDownload);
+          $('backup-status').textContent = 'لم توافق على تنزيل النسخة. لم يتم حذف بيانات الخادم.';
+        } else {
+          $('backup-status').textContent = 'وافق Telegram على طلب التنزيل؛ جارٍ تنزيل النسخة المشفرة…';
+        }
+      });
     } else {
-      const url = URL.createObjectURL(blob); const anchor = document.createElement('a');
-      anchor.href = url; anchor.download = filename; anchor.rel = 'noopener';
-      document.body.append(anchor); anchor.click(); anchor.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      const file = new File([blob], filename, { type: 'application/vnd.trend2.backup' });
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Trend2 Next encrypted backup' });
+      } else {
+        const url = URL.createObjectURL(blob); const anchor = document.createElement('a');
+        anchor.href = url; anchor.download = filename; anchor.rel = 'noopener';
+        document.body.append(anchor); anchor.click(); anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      }
+      $('backup-status').textContent = 'تم تجهيز النسخة المشفرة للتنزيل أو المشاركة. احتفظ بكلمة المرور في مكان آمن.';
     }
-    $('backup-status').textContent = 'تم تجهيز النسخة المشفرة للتنزيل أو المشاركة. احتفظ بكلمة المرور في مكان آمن.';
   } catch (error) { $('backup-status').textContent = 'فشل إنشاء النسخة: ' + error.message; }
   finally { $('backup-export').disabled = false; }
 }
