@@ -6,6 +6,11 @@ import { BUILTIN_STORES } from '../../../packages/core/src/catalog.js';
 
 class FakeRepository extends StoreProfileRepository {
   constructor() { super(BUILTIN_STORES); this.links = new Map(); this.pairCodes = new Map(); this.devices = new Map(); this.telegramUpdates = new Map(); this.outbox = new Map(); }
+  async createBackupSnapshot(actorId) { return { format: 'trend2-next-backup', schemaVersion: 1, createdAt: new Date().toISOString(), owner: String(actorId), stores: [], links: [], listings: [], observations: [], events: [], excluded: ['device tokens','delivery outbox'] }; }
+  async restoreBackupSnapshot(snapshot) {
+    if (!snapshot || snapshot.format !== 'trend2-next-backup' || snapshot.schemaVersion !== 1) return { ok: false, error: 'BACKUP_FORMAT_OR_LIMIT_INVALID' };
+    return { ok: true, restored: { stores: snapshot.stores?.length ?? 0, links: snapshot.links?.length ?? 0, listings: snapshot.listings?.length ?? 0, observations: snapshot.observations?.length ?? 0 }, scanningEnabled: false };
+  }
   async dashboardSummary() { return { stores: 5, scanReadyStores: 0, links: 2, enabledLinks: 1, listings: 0, observations: 0, confirmedObservations: 0, outbox: {}, events: 0, scannerConfigured: false, scannerStatus: 'NOT_IMPLEMENTED', generatedAt: new Date().toISOString() }; }
   async listListings({ storeId = null } = {}) { return storeId ? [] : []; }
   async listEvents({ actorId = null } = {}) { return this.events?.filter((event) => actorId == null || event.actorId === String(actorId)) ?? []; }
@@ -113,6 +118,22 @@ test('dashboard summary, listings and event log are available only to authentica
   const rows = (await events.json()).events;
   assert.equal(rows.length, 1);
   assert.equal(rows[0].eventType, 'owner.visible');
+});
+
+test('backup export is authenticated and backup restore is validated and never enables scanning', async () => {
+  const { call, handler, repository } = setup();
+  const unauthenticated = await handler(new Request('https://worker.example/api/v1/backup/export'), {});
+  assert.equal(unauthenticated.status, 401);
+  const exported = await call('/api/v1/backup/export');
+  const data = await exported.json();
+  assert.equal(data.backup.format, 'trend2-next-backup');
+  assert.ok(data.backup.excluded.includes('device tokens'));
+  const invalid = await call('/api/v1/backup/restore', { method: 'POST', body: JSON.stringify({ backup: { format: 'wrong', schemaVersion: 1 } }) });
+  assert.equal(invalid.status, 400);
+  const restored = await call('/api/v1/backup/restore', { method: 'POST', body: JSON.stringify({ backup: data.backup }) });
+  assert.equal(restored.status, 200);
+  assert.equal((await restored.json()).scanningEnabled, false);
+  assert.equal(repository.events.at(-1).eventType, 'backup.restored');
 });
 
 test('settings API requires expected version and rejects stale writes', async () => {
