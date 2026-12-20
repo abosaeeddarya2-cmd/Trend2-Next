@@ -6,6 +6,10 @@ import { BUILTIN_STORES } from '../../../packages/core/src/catalog.js';
 
 class FakeRepository extends StoreProfileRepository {
   constructor() { super(BUILTIN_STORES); this.links = new Map(); this.pairCodes = new Map(); this.devices = new Map(); this.telegramUpdates = new Map(); this.outbox = new Map(); }
+  async dashboardSummary() { return { stores: 5, scanReadyStores: 0, links: 2, enabledLinks: 1, listings: 0, observations: 0, confirmedObservations: 0, outbox: {}, events: 0, scannerConfigured: false, scannerStatus: 'NOT_IMPLEMENTED', generatedAt: new Date().toISOString() }; }
+  async listListings({ storeId = null } = {}) { return storeId ? [] : []; }
+  async listEvents({ actorId = null } = {}) { return this.events?.filter((event) => actorId == null || event.actorId === String(actorId)) ?? []; }
+  async recordEvent(event) { this.events ??= []; this.events.push({ ...event, actorId: event.actorId == null ? null : String(event.actorId) }); return true; }
   async createPairCode(ownerTelegramId) { const code = 'ABCDEFGHJKLMNP'; this.pairCodes.set(code, String(ownerTelegramId)); return { code, expiresAt: new Date(Date.now() + 300000).toISOString() }; }
   async redeemPairCode(code, deviceName) { const owner = this.pairCodes.get(code); if (!owner) return { ok: false, error: 'PAIR_CODE_EXPIRED_OR_INVALID' }; this.pairCodes.delete(code); const token = 'a'.repeat(64); const device = { deviceId: '12345678-1234-1234-1234-123456789012', deviceName, ownerTelegramId: owner }; this.devices.set(device.deviceId, device); return { ok: true, device, token }; }
   async enqueueOutbox({ eventId, idempotencyKey, payload }) {
@@ -90,6 +94,25 @@ test('store catalog endpoint lists all five independent stores', async () => {
   assert.equal(response.status, 200);
   assert.equal(body.stores.length, 5);
   assert.ok(body.stores.every((x) => x.settings && x.settingsSchema));
+});
+
+test('dashboard summary, listings and event log are available only to authenticated owners', async () => {
+  const { call, handler, repository } = setup();
+  const unauthorized = await handler(new Request('https://worker.example/api/v1/dashboard/summary'), {});
+  assert.equal(unauthorized.status, 401);
+  const summary = await call('/api/v1/dashboard/summary');
+  const data = await summary.json();
+  assert.equal(summary.status, 200);
+  assert.equal(data.summary.scannerConfigured, false);
+  assert.equal(data.summary.listings, 0);
+  const listings = await call('/api/v1/listings?storeId=trendyol&limit=10');
+  assert.deepEqual((await listings.json()).listings, []);
+  await repository.recordEvent({ actorId: '100', component: 'test', eventType: 'owner.visible', details: { count: 1 } });
+  await repository.recordEvent({ actorId: '200', component: 'test', eventType: 'other.hidden', details: {} });
+  const events = await call('/api/v1/events?limit=20');
+  const rows = (await events.json()).events;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].eventType, 'owner.visible');
 });
 
 test('settings API requires expected version and rejects stale writes', async () => {
