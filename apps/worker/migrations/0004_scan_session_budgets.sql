@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS scan_session_batches (
   store_id TEXT NOT NULL,
   page_url TEXT NOT NULL,
   product_count INTEGER NOT NULL CHECK(product_count BETWEEN 1 AND 10),
+  payload_hash TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'reserved' CHECK(state IN ('reserved','completed')),
   created_at TEXT NOT NULL,
   PRIMARY KEY(session_id, batch_id)
 );
