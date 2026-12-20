@@ -45,6 +45,19 @@ checks = {
     "bottom_browser_toolbar_uses_compact_address_field": 'height(56.dp)' in source and "fontSize = 14.sp" in source and "pageTitle.ifBlank" not in source,
     "store_list_and_product_image_sections_are_visible": "showStoresSheet = true" in source and "ImagesGallerySheet" in source,
     "browser_logs_are_persisted_and_bounded": 'putString("browser_events"' in source and "takeLast(100)" in source and "BrowserLogsSheet" in source,
+    "android_seven_control_center_tabs_are_present": all(f'"{key}" to "{label}"' in source for key, label in [
+        ("control", "التحكم"), ("links", "الروابط"), ("offers", "العروض"),
+        ("monitor", "المراقبة"), ("more", "المزيد"), ("backup", "النسخ"), ("stores", "المتاجر")
+    ]),
+    "android_links_tab_uses_bulk_store_scoped_api": '"/api/v1/stores/" + selectedStore.id + "/links"' in source and "urls.size > 50" in source,
+    "android_links_tab_supports_reorder_toggle_and_delete": '"/api/v1/links/" + link.optString("linkId")' in source and '"/api/v1/stores/" + selectedStore.id + "/links/order"' in source,
+    "android_offers_tab_reads_real_listing_data": "fetchRemoteListings" in source and '"/api/v1/listings?' in source,
+    "android_monitor_tab_reads_dashboard_and_events": "fetchDashboardSummary" in source and "fetchServerEvents" in source,
+    "android_backup_saf_export_and_import_are_present": "ActivityResultContracts.CreateDocument" in source and "ActivityResultContracts.OpenDocument" in source,
+    "android_backup_crypto_matches_miniapp": "PBKDF2WithHmacSHA256" in source and "310_000" in source and "AES/GCM/NoPadding" in source and "trend2-next-encrypted-backup" in source,
+    "android_backup_checks_file_size_and_schema": "BACKUP_FILE_TOO_LARGE" in source and "BACKUP_DATA_INVALID" in source,
+    "android_tab_selection_is_persisted": 'putString("activeTab", selectedPanelTab)' in source,
+    "android_tab_data_comes_from_shared_worker": '"/api/v1/dashboard/summary"' in source and '"/api/v1/events?limit=' in source and '"/api/v1/stores/$storeId/links"' in source,
 }
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():
