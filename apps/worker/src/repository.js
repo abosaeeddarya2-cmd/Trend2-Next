@@ -10,6 +10,7 @@ export const DEFAULT_DEVICE_PREFERENCES = Object.freeze({
   activePanelTab: 'control',
   panelWidthDp: 320,
   panelHeightDp: 560,
+  panelUiScalePercent: 85,
   keepScreenOn: false,
   desktopMode: false,
   websiteNightMode: false,
@@ -30,7 +31,7 @@ function validateDevicePreferences(patch, current = DEFAULT_DEVICE_PREFERENCES) 
     return { ok: false, error: 'DEVICE_PREFERENCE_TAB_INVALID', field: 'activePanelTab' };
   }
   const ranges = {
-    panelWidthDp: [190, 420], panelHeightDp: [220, 900], pageZoomPercent: [50, 200], cardScalePercent: [80, 140],
+    panelWidthDp: [190, 420], panelHeightDp: [220, 900], panelUiScalePercent: [65, 100], pageZoomPercent: [50, 200], cardScalePercent: [80, 140],
   };
   for (const [key, [min, max]] of Object.entries(ranges)) {
     if (!Number.isFinite(value[key]) || !Number.isInteger(value[key]) || value[key] < min || value[key] > max) {
