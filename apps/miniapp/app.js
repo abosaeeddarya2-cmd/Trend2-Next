@@ -382,7 +382,7 @@ async function addBulkLinks() {
     $('bulk-link-status').textContent = 'تم حفظ ' + saved + ' من ' + urls.length + ' رابطًا.' +
       (failures.length ? ' تعذر حفظ ' + failures.length + ': ' + failures.slice(0,5).join(' | ') : '');
     if (saved) $('bulk-links').value = '';
-    await loadBulkLinks(); await reloadStores();
+    await loadBulkLinks(); // Store profiles did not change; keep the current tab and settings editor open.
   } finally { $('bulk-link-submit').disabled = false; }
 }
 function bytesToBase64(bytes) {
