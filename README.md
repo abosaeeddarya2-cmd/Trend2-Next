@@ -12,7 +12,7 @@ This is **not yet a production price-monitoring release**. The current branch ad
 
 The Android overlay and Telegram Mini App are being aligned around the same seven sections: Control, Links, Offers, Monitoring, More, Backup and Stores. Both clients use the shared Worker APIs for per-store links, saved listings, D1 monitoring counters, owner-scoped event history and encrypted backup export/restore. See [docs/CONTROL_CENTER_PARITY.md](docs/CONTROL_CENTER_PARITY.md) for the contract and limitations.
 
-The manual Trendyol proof of concept is deliberately separate from the server-side scan_start runner. The server health field scannerConfigured=false still means that no approved server-side/scheduled runner is configured; it does not describe the manual WebView scanner. Saved-link rotation, durable per-store cursor scheduling, Telegram remote start/pause/stop for the phone scanner, image fetching, price-history drop notifications and adapters for other retailers remain unimplemented. Keep screen on only applies while the Android activity is visible; it is not a 24/7 background guarantee.
+The manual Trendyol proof of concept is deliberately separate from the server-side scan_start runner. The server health field scannerConfigured=false still means that no approved server-side/scheduled runner is configured; it does not describe the manual WebView scanner. Saved-link rotation, durable per-store cursor scheduling, Telegram remote start/pause/stop for the phone scanner, image fetching and adapters for other retailers remain unimplemented. Confirmed price-history drop alerts are supported only in the manually started Trendyol flow, not as a scheduled or all-store service. Keep screen on only applies while the Android activity is visible; it is not a 24/7 background guarantee.
 
 ## Dynamic store administration
 
@@ -31,12 +31,14 @@ See `docs/IMPLEMENTATION_STATUS.md`, `docs/TEST_RESULTS.md`, `docs/SERVER_DEPLOY
 
 ## Verification
 
-Latest feature-branch GitHub Actions CI (#128, commit bce7c6c234616b3030601ed1982ca02a2a259c50):
-- Complete source and contract verification: PASS, including Node tests, SQLite migration smoke test, Android static contracts, operations checks and control-center checks.
-- D1 scan-session quota triggers and idempotent duplicate-batch behavior in SQLite migration verification: PASS.
-- Android Gradle debug APK build: PASS.
-- Package ID (com.trend2.app) and debug signature verification: PASS.
-- APK SHA-256 generation and artifact upload: PASS.
+Latest feature-branch GitHub Actions CI (#136, commit eb86edd641659a44dfc50c90984c564672f32dca):
+- Node + Worker tests: 68/68 PASS.
+- SQLite migration validation: PASS, including session quotas, duplicate-batch replay and session expiry.
+- Android static contracts: 83/83 PASS.
+- Cross-client Control Center contracts: 77/77 PASS.
+- Operations checks: PASS.
+- Android Gradle debug APK build: PASS (com.trend2.app, versionName 0.1.0, versionCode 1).
+- APK debug signature verification (v2): PASS; SHA-256 sidecar generated and uploaded with the APK.
 - Source ZIP and Cloudflare Worker server ZIP packaging: PASS.
 
 The feature-branch CI result verifies compilation and automated contracts only. It does not verify physical-device behavior or live services.
