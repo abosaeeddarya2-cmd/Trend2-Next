@@ -5,7 +5,7 @@ import { StoreProfileRepository } from '../../../packages/core/src/settings.js';
 import { BUILTIN_STORES } from '../../../packages/core/src/catalog.js';
 
 class FakeRepository extends StoreProfileRepository {
-  constructor() { super(BUILTIN_STORES); this.links = new Map(); this.pairCodes = new Map(); this.devices = new Map(); this.telegramUpdates = new Map(); this.outbox = new Map(); }
+  constructor() { super(BUILTIN_STORES); this.links = new Map(); this.pairCodes = new Map(); this.devices = new Map(); this.telegramUpdates = new Map(); this.outbox = new Map(); this.linkCursors = new Map(); this.deviceCommands = new Map(); this.deviceScanStatuses = new Map(); }
   async createTemporaryBackupDownload(owner, fileName, content) {
     const downloadId = '12345678-1234-4234-8234-123456789012'; const token = 'a'.repeat(64);
     this.backupDownloads ??= new Map(); this.backupDownloads.set(downloadId, { owner, fileName, content, token });
@@ -15,6 +15,38 @@ class FakeRepository extends StoreProfileRepository {
     const item = this.backupDownloads?.get(id);
     return item && item.token === token ? { fileName: item.fileName, content: item.content } : null;
   }
+  async getDeviceLinkCursor(deviceId, storeId) {
+    const links=(this.links.get(storeId)??[]).filter(x=>x.enabled);
+    const c=this.linkCursors.get(deviceId+'|'+storeId);
+    const i=c?links.findIndex(x=>x.linkId===c.lastLinkId):-1;
+    return {ok:true,storeId,position:i<0?0:i+1,total:links.length,cycleCount:c?.cycleCount??0};
+  }
+  async advanceDeviceLinkCursor(deviceId, storeId) {
+    const links=(this.links.get(storeId)??[]).filter(x=>x.enabled);
+    if(!this.get(storeId)) return {ok:false,error:'STORE_NOT_FOUND'};
+    if(!links.length) return {ok:false,error:'NO_ENABLED_LINKS'};
+    const key=deviceId+'|'+storeId,c=this.linkCursors.get(key);
+    const i=c?links.findIndex(x=>x.linkId===c.lastLinkId):-1,n=i<0?0:(i+1)%links.length,wrapped=i>=0&&n===0;
+    const cycleCount=(c?.cycleCount??0)+(wrapped?1:0),link=links[n];
+    this.linkCursors.set(key,{lastLinkId:link.linkId,cycleCount});
+    return {ok:true,storeId,linkId:link.linkId,url:link.url,label:link.label,position:n+1,total:links.length,cycleCount,wrapped};
+  }
+  async claimDeviceScanCommand(deviceId) {
+    const c=[...this.deviceCommands.values()].find(x=>x.deviceId===deviceId&&x.status==='pending');
+    if(!c)return null;c.status='claimed';return {command_id:c.commandId,store_id:c.storeId,action:c.action,expires_at:c.expiresAt};
+  }
+  async acknowledgeDeviceScanCommand(deviceId,id,status,details={}) {
+    const c=this.deviceCommands.get(id);
+    if(!c||c.deviceId!==deviceId||!['claimed','accepted'].includes(c.status))return {ok:false,error:'DEVICE_COMMAND_NOT_CLAIMED_OR_EXPIRED'};
+    if(!['accepted','completed','rejected','failed'].includes(status))return {ok:false,error:'DEVICE_COMMAND_STATUS_INVALID'};
+    c.status=status;c.details=details;return {ok:true,command:c};
+  }
+  async updateDeviceScanStatus(deviceId,owner,input) {
+    if(input.storeId!=='trendyol'||!['idle','starting','running','paused','completed','stopped','rejected','failed'].includes(input.state))return {ok:false,error:'DEVICE_SCAN_STATUS_INVALID'};
+    const row={device_id:deviceId,device_name:this.devices.get(deviceId)?.deviceName??'Android',owner_telegram_id:String(owner),...input,updated_at:new Date().toISOString()};
+    this.deviceScanStatuses.set(deviceId,row);return {ok:true};
+  }
+  async listDeviceScanStatuses(owner) { return [...this.deviceScanStatuses.values()].filter(x=>x.owner_telegram_id===String(owner)); }
   async createBackupSnapshot(actorId) { return { format: 'trend2-next-backup', schemaVersion: 1, createdAt: new Date().toISOString(), owner: String(actorId), stores: [], links: [], listings: [], observations: [], events: [], excluded: ['device tokens','delivery outbox'] }; }
   async restoreBackupSnapshot(snapshot) {
     if (!snapshot || snapshot.format !== 'trend2-next-backup' || snapshot.schemaVersion !== 1) return { ok: false, error: 'BACKUP_FORMAT_OR_LIMIT_INVALID' };
@@ -161,6 +193,38 @@ function setup() {
   const callDevice = (path, options = {}) => handler(new Request(`https://worker.example${path}`, { ...options, headers: { 'x-test-auth': 'device', ...(options.headers ?? {}) } }), {});
   return { repository, handler, call, callDevice };
 }
+
+test('device link cursor persists and wraps after the last enabled saved link', async () => {
+  const {repository,callDevice}=setup();
+  repository.links.set('trendyol',[
+    {linkId:'link-1',url:'https://www.trendyol.com/sr?q=one',label:'one',enabled:true},
+    {linkId:'link-2',url:'https://www.trendyol.com/sr?q=two',label:'two',enabled:true}
+  ]);
+  const advance=async()=>callDevice('/api/v1/device/link-cursor/advance',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({storeId:'trendyol'})});
+  assert.equal((await (await advance()).json()).cursor.position,1);
+  assert.equal((await (await advance()).json()).cursor.position,2);
+  const wrapped=(await (await advance()).json()).cursor;
+  assert.equal(wrapped.position,1);assert.equal(wrapped.cycleCount,1);assert.equal(wrapped.wrapped,true);
+  assert.equal((await (await callDevice('/api/v1/device/link-cursor?storeId=trendyol')).json()).cursor.cycleCount,1);
+});
+
+test('paired device can claim and acknowledge Telegram-directed scan commands', async () => {
+  const {repository,callDevice}=setup(),deviceId='12345678-1234-1234-1234-123456789012';
+  repository.deviceCommands.set('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',{commandId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',deviceId,storeId:'trendyol',action:'scan_pause',status:'pending',expiresAt:new Date(Date.now()+90000).toISOString()});
+  const claimed=await callDevice('/api/v1/device/scan/commands');
+  assert.equal((await claimed.json()).command.action,'scan_pause');
+  const ack=await callDevice('/api/v1/device/scan/commands/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/ack',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({status:'accepted',details:{visible:true}})});
+  assert.equal(ack.status,200);assert.equal(repository.deviceCommands.get('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa').status,'accepted');
+});
+
+test('device scan status validation rejects negative counters and is owner-readable', async () => {
+  const {call,callDevice}=setup();
+  const base={storeId:'trendyol',state:'running',scanned:24,stored:18,qualified:3,steps:2,pageUrl:'https://www.trendyol.com/sr'};
+  assert.equal((await callDevice('/api/v1/device/scan/status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(base)})).status,200);
+  assert.equal((await call('/api/v1/scan/status')).status,200);
+  const invalid=await callDevice('/api/v1/device/scan/status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...base,scanned:-1})});
+  assert.equal(invalid.status,400);
+});
 
 test('health endpoint reports missing database and integrations without hiding diagnostics', async () => {
   const { handler } = setup();

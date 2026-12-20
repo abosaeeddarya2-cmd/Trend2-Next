@@ -17,7 +17,7 @@ expected = {
     "store_profiles", "search_links", "listings", "price_observations",
     "delivery_outbox", "command_ledger", "event_log", "devices",
     "device_pair_codes", "telegram_updates", "scan_leases", "device_preferences", "backup_downloads", "backup_download_chunks",
-    "scan_sessions", "scan_session_batches",
+    "scan_sessions", "scan_session_batches", "device_link_cursors", "device_scan_commands", "device_scan_status",
 }
 missing = expected - tables
 assert not missing, f"missing tables: {sorted(missing)}"
@@ -174,5 +174,16 @@ except sqlite3.IntegrityError:
 else:
     raise AssertionError("expired scan session accepted a new batch")
 
+# Cursor, queued device commands and scan status must be per-device and cascade on revoke.
+connection.execute("INSERT INTO device_link_cursors(device_id,store_id,last_link_id,cycle_count,updated_at) VALUES(?,?,?,?,?)",
+                   ("12345678-1234-1234-1234-123456789012","trendyol","link-a",2,"2026-12-20T00:00:00Z"))
+connection.execute("INSERT INTO device_scan_commands(command_id,device_id,owner_telegram_id,store_id,action,status,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)",
+                   ("command-a","12345678-1234-1234-1234-123456789012","100","trendyol","scan_start","pending","2026-12-20T00:00:00Z","2026-12-20T00:01:30Z"))
+connection.execute("INSERT INTO device_scan_status(device_id,owner_telegram_id,store_id,state,updated_at) VALUES(?,?,?,?,?)",
+                   ("12345678-1234-1234-1234-123456789012","100","trendyol","running","2026-12-20T00:00:00Z"))
+assert connection.execute("SELECT cycle_count FROM device_link_cursors WHERE device_id=?",("12345678-1234-1234-1234-123456789012",)).fetchone()[0] == 2
+connection.execute("DELETE FROM devices WHERE device_id=?",("12345678-1234-1234-1234-123456789012",))
+for table in ("device_link_cursors","device_scan_commands","device_scan_status"):
+    assert connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
 connection.close()
-print("SQLITE_MIGRATION_PASS: schema, FK, scan-session quotas, duplicate-batch idempotency, session expiry, unique links, device preferences, fencing leases, outbox claims, uncertain state, Telegram dedupe")
+print("SQLITE_MIGRATION_PASS: schema, quotas, persisted cursor, device commands/status, FK cascade, leases, outbox, Telegram dedupe")

@@ -147,8 +147,11 @@ export class D1StoreRepository {
   }
   async listDevices(ownerTelegramId) {
     const result = await this.db.prepare(`SELECT d.device_id,d.device_name,d.status,d.expires_at,d.created_at,d.last_seen_at,
-      p.revision AS preferences_revision,p.preferences_json,p.updated_at AS preferences_updated_at
+      p.revision AS preferences_revision,p.preferences_json,p.updated_at AS preferences_updated_at,
+      s.state AS scan_state,s.scanned AS scan_scanned,s.stored AS scan_stored,s.qualified AS scan_qualified,
+      s.last_error AS scan_last_error,s.updated_at AS scan_updated_at
       FROM devices d LEFT JOIN device_preferences p ON p.device_id=d.device_id
+      LEFT JOIN device_scan_status s ON s.device_id=d.device_id
       WHERE d.owner_telegram_id=? ORDER BY d.created_at DESC`).bind(String(ownerTelegramId)).all();
     return (result.results ?? []).map((row) => ({
       device_id: row.device_id, device_name: row.device_name, status: row.status,
@@ -156,7 +159,93 @@ export class D1StoreRepository {
       preferences_revision: Number(row.preferences_revision ?? 0),
       preferences: { ...DEFAULT_DEVICE_PREFERENCES, ...parse(row.preferences_json, {}) },
       preferences_updated_at: row.preferences_updated_at ?? null,
+      scan_state: row.scan_state ?? 'idle', scan_scanned: Number(row.scan_scanned ?? 0),
+      scan_stored: Number(row.scan_stored ?? 0), scan_qualified: Number(row.scan_qualified ?? 0),
+      scan_last_error: row.scan_last_error ?? null, scan_updated_at: row.scan_updated_at ?? null,
     }));
+  }
+
+  async enqueueDeviceScanCommand(ownerTelegramId, action, storeId = 'trendyol') {
+    if (!['scan_start','scan_pause','scan_resume','scan_stop','link_next'].includes(action)) return { ok: false, error: 'DEVICE_COMMAND_ACTION_INVALID' };
+    if (typeof storeId !== 'string' || !/^[a-z][a-z0-9_]{2,39}$/.test(storeId)) return { ok: false, error: 'INVALID_STORE_ID' };
+    const store = await this.get(storeId);
+    if (!store) return { ok: false, error: 'STORE_NOT_FOUND' };
+    if (action !== 'link_next' && storeId !== 'trendyol') return { ok: false, error: 'ANDROID_SCANNER_TRENDYOL_ONLY' };
+    if (action === 'scan_start' && store.settings?.enabled !== true) return { ok: false, error: 'STORE_MONITOR_DISABLED' };
+    if (action === 'link_next') {
+      const count = await this.db.prepare('SELECT COUNT(*) AS n FROM search_links WHERE store_id=? AND enabled=1').bind(storeId).first();
+      if (Number(count?.n ?? 0) < 1) return { ok: false, error: 'NO_ENABLED_LINKS' };
+    }
+    const now = nowIso(), onlineAfter = new Date(Date.now() - 60_000).toISOString();
+    const device = await this.db.prepare(`SELECT device_id,device_name FROM devices
+      WHERE owner_telegram_id=? AND status='active' AND expires_at>? AND last_seen_at>=?
+      ORDER BY last_seen_at DESC LIMIT 1`).bind(String(ownerTelegramId),now,onlineAfter).first();
+    if (!device) return { ok: false, error: 'DEVICE_NOT_ONLINE' };
+    await this.db.prepare(`UPDATE device_scan_commands SET status='expired',finished_at=?
+      WHERE device_id=? AND status IN ('pending','claimed') AND expires_at<=?`).bind(now,device.device_id,now).run();
+    const pending = await this.db.prepare(`SELECT command_id FROM device_scan_commands
+      WHERE device_id=? AND status IN ('pending','claimed') AND expires_at>? LIMIT 1`).bind(device.device_id,now).first();
+    if (pending) return { ok: false, error: 'DEVICE_COMMAND_PENDING' };
+    const commandId = crypto.randomUUID(), expiresAt = new Date(Date.now() + 90_000).toISOString();
+    await this.db.prepare(`INSERT INTO device_scan_commands
+      (command_id,device_id,owner_telegram_id,store_id,action,status,created_at,expires_at)
+      VALUES(?,?,?,?,?,'pending',?,?)`).bind(commandId,device.device_id,String(ownerTelegramId),storeId,action,now,expiresAt).run();
+    return { ok: true, count: 1, commands: [{ commandId, deviceId: device.device_id, deviceName: device.device_name, expiresAt }] };
+  }
+  async claimDeviceScanCommand(deviceId) {
+    const now = nowIso();
+    await this.db.prepare(`UPDATE device_scan_commands SET status='expired',finished_at=?
+      WHERE device_id=? AND status IN ('pending','claimed') AND expires_at<=?`).bind(now,deviceId,now).run();
+    return await this.db.prepare(`UPDATE device_scan_commands SET status='claimed',claimed_at=?
+      WHERE command_id=(SELECT command_id FROM device_scan_commands WHERE device_id=? AND status='pending' AND expires_at>?
+        ORDER BY created_at ASC LIMIT 1) AND device_id=? AND status='pending'
+      RETURNING command_id,store_id,action,expires_at`).bind(now,deviceId,now,deviceId).first();
+  }
+  async acknowledgeDeviceScanCommand(deviceId, commandId, status, details = {}) {
+    if (!['accepted','completed','rejected','failed'].includes(status)) return { ok: false, error: 'DEVICE_COMMAND_STATUS_INVALID' };
+    const safe = details && typeof details === 'object' && !Array.isArray(details) ? details : {};
+    const now = nowIso();
+    const row = await this.db.prepare(`UPDATE device_scan_commands SET status=?,finished_at=?,result_json=?
+      WHERE command_id=? AND device_id=? AND status IN ('claimed','accepted') AND expires_at>?
+      RETURNING command_id,store_id,action,status`).bind(status,status === 'accepted' ? null : now,JSON.stringify(safe).slice(0,1500),commandId,deviceId,now).first();
+    return row ? { ok: true, command: row } : { ok: false, error: 'DEVICE_COMMAND_NOT_CLAIMED_OR_EXPIRED' };
+  }
+  async updateDeviceScanStatus(deviceId, ownerTelegramId, input) {
+    const states = new Set(['idle','starting','running','paused','completed','stopped','rejected','failed']);
+    if (!input || input.storeId !== 'trendyol' || !states.has(input.state)) return { ok: false, error: 'DEVICE_SCAN_STATUS_INVALID' };
+    const metrics = {};
+    for (const key of ['scanned','stored','qualified','steps']) {
+      const value = Number(input[key] ?? 0);
+      if (!Number.isSafeInteger(value) || value < 0 || value > 100000) return { ok: false, error: 'DEVICE_SCAN_METRIC_INVALID', field: key };
+      metrics[key] = value;
+    }
+    let pageUrl = null;
+    if (input.pageUrl) {
+      try {
+        const url = new URL(input.pageUrl);
+        if (url.protocol !== 'https:' || !['www.trendyol.com','trendyol.com'].includes(url.hostname.toLowerCase())) return { ok: false, error: 'DEVICE_SCAN_PAGE_INVALID' };
+        pageUrl = url.origin + url.pathname;
+      } catch { return { ok: false, error: 'DEVICE_SCAN_PAGE_INVALID' }; }
+    }
+    const now = nowIso(), sessionId = typeof input.sessionId === 'string' ? input.sessionId.slice(0,80) : null;
+    const lastError = typeof input.lastError === 'string' ? input.lastError.slice(0,180) : null;
+    const row = await this.db.prepare(`INSERT INTO device_scan_status
+      (device_id,owner_telegram_id,store_id,state,session_id,page_url,scanned,stored,qualified,steps,last_error,updated_at)
+      SELECT ?,?,'trendyol',?,?,?,?,?,?,?,?,? WHERE EXISTS(
+        SELECT 1 FROM devices WHERE device_id=? AND owner_telegram_id=? AND status='active' AND expires_at>?)
+      ON CONFLICT(device_id) DO UPDATE SET owner_telegram_id=excluded.owner_telegram_id,
+        store_id=excluded.store_id,state=excluded.state,session_id=excluded.session_id,page_url=excluded.page_url,
+        scanned=excluded.scanned,stored=excluded.stored,qualified=excluded.qualified,steps=excluded.steps,
+        last_error=excluded.last_error,updated_at=excluded.updated_at RETURNING device_id`)
+      .bind(deviceId,String(ownerTelegramId),input.state,sessionId,pageUrl,metrics.scanned,metrics.stored,metrics.qualified,metrics.steps,lastError,now,deviceId,String(ownerTelegramId),now).first();
+    return row ? { ok: true } : { ok: false, error: 'DEVICE_NOT_FOUND' };
+  }
+  async listDeviceScanStatuses(ownerTelegramId) {
+    const result = await this.db.prepare(`SELECT s.device_id,d.device_name,d.status AS device_status,d.last_seen_at,
+      s.store_id,s.state,s.session_id,s.page_url,s.scanned,s.stored,s.qualified,s.steps,s.last_error,s.updated_at
+      FROM device_scan_status s JOIN devices d ON d.device_id=s.device_id
+      WHERE s.owner_telegram_id=? ORDER BY s.updated_at DESC LIMIT 10`).bind(String(ownerTelegramId)).all();
+    return result.results ?? [];
   }
 
   async getDevicePreferences(deviceId) {
@@ -404,6 +493,31 @@ export class D1StoreRepository {
   async getLinks(storeId) {
     const result = await this.db.prepare('SELECT * FROM search_links WHERE store_id=? ORDER BY sort_order ASC, created_at ASC').bind(storeId).all();
     return (result.results ?? []).map((r) => ({ linkId: r.link_id, storeId: r.store_id, url: r.url, label: r.label, enabled: Boolean(r.enabled), sortOrder: r.sort_order, pageType: r.page_type, state: r.state }));
+  }
+  async getDeviceLinkCursor(deviceId, storeId) {
+    if (typeof storeId !== 'string' || !/^[a-z][a-z0-9_]{2,39}$/.test(storeId)) return { ok: false, error: 'INVALID_STORE_ID' };
+    const list = await this.db.prepare('SELECT link_id FROM search_links WHERE store_id=? AND enabled=1 ORDER BY sort_order ASC,created_at ASC').bind(storeId).all();
+    const links = list.results ?? [];
+    const cursor = await this.db.prepare('SELECT last_link_id,cycle_count,updated_at FROM device_link_cursors WHERE device_id=? AND store_id=?').bind(deviceId,storeId).first();
+    const index = cursor?.last_link_id ? links.findIndex((item) => item.link_id === cursor.last_link_id) : -1;
+    return { ok: true, storeId, position: index < 0 ? 0 : index + 1, total: links.length,
+      cycleCount: Number(cursor?.cycle_count ?? 0), lastLinkId: cursor?.last_link_id ?? null, updatedAt: cursor?.updated_at ?? null };
+  }
+  async advanceDeviceLinkCursor(deviceId, storeId) {
+    if (!await this.get(storeId)) return { ok: false, error: 'STORE_NOT_FOUND' };
+    const list = await this.db.prepare('SELECT link_id,url,label FROM search_links WHERE store_id=? AND enabled=1 ORDER BY sort_order ASC,created_at ASC').bind(storeId).all();
+    const links = list.results ?? [];
+    if (!links.length) return { ok: false, error: 'NO_ENABLED_LINKS' };
+    const cursor = await this.db.prepare('SELECT last_link_id,cycle_count FROM device_link_cursors WHERE device_id=? AND store_id=?').bind(deviceId,storeId).first();
+    const current = cursor?.last_link_id ? links.findIndex((item) => item.link_id === cursor.last_link_id) : -1;
+    const next = current < 0 ? 0 : (current + 1) % links.length;
+    const wrapped = current >= 0 && next === 0;
+    const cycleCount = Number(cursor?.cycle_count ?? 0) + (wrapped ? 1 : 0), link = links[next], now = nowIso();
+    await this.db.prepare(`INSERT INTO device_link_cursors(device_id,store_id,last_link_id,cycle_count,updated_at)
+      VALUES(?,?,?,?,?) ON CONFLICT(device_id,store_id) DO UPDATE SET
+      last_link_id=excluded.last_link_id,cycle_count=excluded.cycle_count,updated_at=excluded.updated_at`)
+      .bind(deviceId,storeId,link.link_id,cycleCount,now).run();
+    return { ok: true, storeId, linkId: link.link_id, url: link.url, label: link.label, position: next + 1, total: links.length, cycleCount, wrapped };
   }
   async addLink({ storeId, url: rawUrl, label }) {
     const store = await this.get(storeId);

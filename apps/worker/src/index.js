@@ -77,7 +77,7 @@ async function handleTelegramWebhook(request, env, repository) {
   let markup;
   try {
     if (command === '/start' || command === '/help') {
-      reply = 'مرحبًا بك في Trend2 Next. يمكنك إدارة المتاجر والإعدادات وربط جهاز Android من لوحة Mini App.\n\nالأوامر:\n/menu — فتح لوحة التحكم\n/pair — إنشاء رمز ربط للهاتف\n/status — حالة ملفات المتاجر والخدمات';
+      reply = 'مرحبًا بك في Trend2 Next. يمكنك إدارة المتاجر والإعدادات وربط جهاز Android من لوحة Mini App.\n\nالأوامر:\n/menu — فتح لوحة التحكم\n/pair — إنشاء رمز ربط للهاتف\n/status — حالة ملفات المتاجر والخدمات\n/scan_start — بدء الفحص اليدوي على الهاتف المفتوح\n/scan_pause — إيقاف مؤقت\n/scan_resume — استئناف\n/scan_stop — إيقاف\n/scan_status — حالة الفحص\n/link_next [store] — فتح رابط البحث التالي';
       if (miniAppUrl) markup = { inline_keyboard: [[{ text: 'فتح لوحة Trend2', web_app: { url: miniAppUrl } }]] };
     } else if (command === '/menu') {
       if (miniAppUrl) {
@@ -90,7 +90,33 @@ async function handleTelegramWebhook(request, env, repository) {
     } else if (command === '/status') {
       const stores = await repository.list(false);
       const ready = stores.filter((item) => item.readiness === 'SCAN_READY').length;
-      reply = `حالة Trend2 Next\nملفات المتاجر: ${stores.length}\nمحركات SCAN_READY: ${ready}\nماسح الخادم: غير مهيأ في هذا الإصدار.`;
+      const devices = await repository.listDevices(userId);
+      reply = `حالة Trend2 Next\nملفات المتاجر: ${stores.length}\nمحركات SCAN_READY: ${ready}\nأجهزة Android المقترنة: ${devices.length}\nماسح الخادم: غير مهيأ؛ الفحص اليدوي يعمل على الهاتف الظاهر فقط.`;
+    } else if (['/scan_start','/scan_pause','/scan_resume','/scan_stop','/link_next'].includes(command)) {
+      const action = command.slice(1);
+      const requestedStore = String(text.split(/\\s+/)[1] ?? 'trendyol').toLowerCase();
+      const storeId = action === 'link_next' ? requestedStore : 'trendyol';
+      const queued = await repository.enqueueDeviceScanCommand(userId, action, storeId);
+      if (!queued.ok) {
+        const errors = {
+          DEVICE_NOT_ONLINE:'لا يوجد هاتف مقترن متصل الآن. افتح تطبيق Trend2 Next واتركه ظاهرًا ثم أعد الأمر.',
+          STORE_MONITOR_DISABLED:'مراقبة Trendyol غير مفعّلة في إعدادات المتجر؛ فعّلها أولًا.',
+          NO_ENABLED_LINKS:'لا توجد روابط بحث مفعّلة لهذا المتجر.',
+          DEVICE_COMMAND_PENDING:'يوجد أمر سابق لم يُنفّذ بعد. حدّث حالة الهاتف ثم أعد المحاولة.',
+          ANDROID_SCANNER_TRENDYOL_ONLY:'الفحص اليدوي متاح حاليًا لمتجر Trendyol فقط.'
+        };
+        reply = errors[queued.error] ?? ('تعذر إرسال الأمر: ' + queued.error);
+      } else {
+        const labels = {scan_start:'بدء الفحص اليدوي',scan_pause:'إيقاف مؤقت',scan_resume:'استئناف الفحص',scan_stop:'إيقاف الفحص',link_next:'فتح رابط البحث التالي'};
+        reply = 'تم إرسال أمر «' + labels[action] + '» إلى هاتف مقترن. يجب أن يبقى تطبيق Android مفتوحًا وفي الواجهة؛ الأمر صالح 90 ثانية فقط. لا يوجد فحص خلفي أو 24/7.';
+      }
+    } else if (command === '/scan_status') {
+      const statuses = await repository.listDeviceScanStatuses(userId);
+      reply = statuses.length ? 'حالة فحص Android:\n' + statuses.map((item) =>
+        (item.device_name || 'Android') + ': ' + item.state + ' · فُحص ' + Number(item.scanned || 0) +
+        ' · حُفظ ' + Number(item.stored || 0) + ' · مؤكد ' + Number(item.qualified || 0) +
+        (item.last_error ? '\nالخطأ: ' + item.last_error : '')
+      ).join('\n') : 'لا توجد حالة فحص محفوظة. افتح التطبيق المقترن لبدء إرسال الحالة.';
     }
     const sent = await sendTelegramMessage(env, chatId, reply, markup);
     await repository.finishTelegramUpdate(updateId, { status: 'sent', messageId: sent?.message_id ?? null });
@@ -376,6 +402,38 @@ export function createHandler({ repository, authorize }) {
           if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'device', eventType: 'device.preferences.updated', details: { deviceId: actor.deviceId, revision: result.devicePreferences.revision } });
           return result.ok ? response(result) : response(result, result.status ?? 400);
         }
+      }
+      if (url.pathname === '/api/v1/device/link-cursor' || url.pathname === '/api/v1/device/link-cursor/advance') {
+        if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
+        const storeId = url.pathname.endsWith('/advance') ? (await readJson(request)).storeId : url.searchParams.get('storeId');
+        const cursor = url.pathname.endsWith('/advance')
+          ? await repository.advanceDeviceLinkCursor(actor.deviceId, storeId)
+          : await repository.getDeviceLinkCursor(actor.deviceId, storeId);
+        return cursor.ok ? response({ ok: true, cursor }) : response(cursor, cursor.error === 'STORE_NOT_FOUND' ? 404 : 400);
+      }
+      if (url.pathname === '/api/v1/device/scan/commands' && request.method === 'GET') {
+        if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
+        const command = await repository.claimDeviceScanCommand(actor.deviceId);
+        return response({ ok: true, command: command ?? null });
+      }
+      const deviceCommandAck = url.pathname.match(/^\\/api\\/v1\\/device\\/scan\\/commands\\/([0-9a-f-]{36})\\/ack$/i);
+      if (deviceCommandAck && request.method === 'POST') {
+        if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
+        const body = await readJson(request, 4096);
+        const result = await repository.acknowledgeDeviceScanCommand(actor.deviceId, deviceCommandAck[1], body.status, body.details ?? {});
+        if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'device_scan', eventType: 'device.scan.command.ack', details: { commandId: deviceCommandAck[1], status: body.status } });
+        return result.ok ? response(result) : response(result, 409);
+      }
+      if (url.pathname === '/api/v1/device/scan/status' && request.method === 'POST') {
+        if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
+        const body = await readJson(request, 4096);
+        const result = await repository.updateDeviceScanStatus(actor.deviceId, actor.userId, body);
+        if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'device_scan', eventType: 'device.scan.status.updated', details: { storeId: 'trendyol', state: body.state, scanned: Number(body.scanned ?? 0) } });
+        return result.ok ? response(result) : response(result, 400);
+      }
+      if (url.pathname === '/api/v1/scan/status' && request.method === 'GET') {
+        if (actor.actorType !== 'owner') return response({ ok: false, error: 'OWNER_AUTH_REQUIRED' }, 403);
+        return response({ ok: true, statuses: await repository.listDeviceScanStatuses(actor.userId) });
       }
       const revokeDeviceRoute = url.pathname.match(/^\/api\/v1\/devices\/([0-9a-f-]{36})$/i);
       if (revokeDeviceRoute && request.method === 'DELETE') {
