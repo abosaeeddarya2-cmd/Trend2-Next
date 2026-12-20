@@ -20,8 +20,8 @@ cd "$WORKER_DIR"
 info "Checking Cloudflare authentication"
 "$WRANGLER" whoami >/dev/null 2>&1 || fail "Not logged in. Run: wrangler login"
 
-info "Applying the Trend2 Next D1 migration to the dedicated database"
-"$WRANGLER" d1 execute trend2-next-staging --remote --file=migrations/0001_initial.sql
+info "Applying all pending Trend2 Next D1 migrations to the dedicated database"
+"$WRANGLER" d1 migrations apply trend2-next-staging --remote
 
 info "Uploading required Worker secrets. Wrangler prompts securely for each value."
 for secret in TELEGRAM_BOT_TOKEN TELEGRAM_WEBHOOK_SECRET OWNER_TELEGRAM_IDS MINI_APP_URL; do
