@@ -510,7 +510,7 @@
       var afterHeight = document.documentElement ? document.documentElement.scrollHeight : beforeHeight;
       var atBottom = (window.innerHeight + afterY) >= afterHeight - 140;
       if (atBottom && Math.abs(afterY - beforeY) < 2 && afterHeight === beforeHeight && processedThisStep === 0 &&
-          Date.now() - state.lastNewProductAt >= 2500) bottomStable++;
+          pendingRetryCount(state) === 0 && Date.now() - state.lastNewProductAt >= 2500) bottomStable++;
       else bottomStable = 0;
       if (bottomStable >= 4) { state.reason='PAGE_END_CONFIRMED'; break; }
       event('progress',progressPayload(state));
