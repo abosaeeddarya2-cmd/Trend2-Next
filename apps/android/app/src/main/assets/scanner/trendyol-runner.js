@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.5') return;
+  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.6') return;
 
   var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
   var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,.p-card-chldrn-cntnr,.prdct-cntnr-wrppr,.p-card-wrppr,[data-testid="product-card"],[data-testid*="product-card"],article';
@@ -30,6 +30,22 @@
       var code = digit.charCodeAt(0);
       return String(code >= 0x0660 && code <= 0x0669 ? code - 0x0660 : code - 0x06f0);
     }).replace(/\u00a0/g, ' ');
+  }
+  function normalizeDiscountPercent(raw) {
+    var value = Number(raw);
+    if (!Number.isFinite(value)) return 70;
+    if (value > 100 && value <= 1000) value = value / 10;
+    return value >= 0 && value <= 100 ? value : 70;
+  }
+  function titleFromProductUrl(productUrl) {
+    var slug = '';
+    try {
+      slug = String(productUrl && productUrl.pathname || '').split('/').filter(Boolean).pop() || '';
+      slug = decodeURIComponent(slug).replace(/-p-\d+.*$/i,'').replace(/[-_]+/g,' ').replace(/\s+/g,' ').trim();
+      slug = slug.replace(/(?:bugün\s+kargoda|bugun\s+kargoda|yarın\s+kargoda|yarin\s+kargoda|hızlı\s+teslimat|hizli\s+teslimat|aynı\s+gün\s+kargo|ayni\s+gun\s+kargo|ücretsiz\s+kargo|ucretsiz\s+kargo|kargo\s+bedava|sepette\s+indirim|çok\s+satan|cok\s+satan|yeni\s+ürün|yeni\s+urun)/ig,' ')
+        .replace(/\s+/g,' ').trim();
+    } catch (_) { slug = ''; }
+    return slug.length >= 3 && slug.length <= 240 ? slug : '';
   }
   function isHidden(node) {
     var current = node;
@@ -339,12 +355,15 @@
     if (discount == null) discount = fallbackDiscount(card);
     function validProductTitle(raw) {
       var value = String(raw || '').replace(/\s+/g,' ').trim();
+      if (!value || value.length > 320) return '';
+      value = value.replace(/(?:bugün\s+kargoda|bugun\s+kargoda|yarın\s+kargoda|yarin\s+kargoda|hızlı\s+teslimat|hizli\s+teslimat|aynı\s+gün\s+kargo|ayni\s+gun\s+kargo|ücretsiz\s+kargo|ucretsiz\s+kargo|kargo\s+bedava|sepette\s+indirim|çok\s+satan|cok\s+satan|yeni\s+ürün|yeni\s+urun)/ig,' ')
+        .replace(/[|·•]+/g,' ').replace(/\s+/g,' ').trim();
+      value = value.replace(/^[\s\-–—]+|[\s\-–—]+$/g,'').trim();
       if (!value || value.length < 3 || value.length > 240) return '';
-      if (/^(?:bugün\s+kargoda|bugun\s+kargoda|yarın\s+kargoda|yarin\s+kargoda|hızlı\s+teslimat|hizli\s+teslimat|aynı\s+gün\s+kargo|ayni\s+gun\s+kargo|ücretsiz\s+kargo|ucretsiz\s+kargo|kargo\s+bedava|sepette\s+indirim|çok\s+satan|cok\s+satan|yeni\s+ürün|yeni\s+urun)$/i.test(value)) return '';
       if (/^(?:-%?\s*\d{1,3}|\d{1,3}\s*%|\d+[.,]?\d*\s*(?:TL|₺))$/i.test(value)) return '';
       return value;
     }
-    var titleCandidates = [];
+    var titleCandidates = [];    var titleCandidates = [];
     try {
       ['h3','.prdct-desc-cntnr-name','[class*="prdct-desc-cntnr-name"]','[data-testid*="product-title"]',
        '[class*="product-name"]','[class*="productName"]'].forEach(function (selector) {
@@ -364,6 +383,7 @@
       titleCandidates.sort(function(a,b){ return b.length-a.length; })[0] ||
       validProductTitle(imageAlt) ||
       validProductTitle(anchor.innerText || anchor.textContent) ||
+      validProductTitle(titleFromProductUrl(productUrl)) ||
       'Trendyol product';
     var image = null;
     try {
@@ -687,7 +707,7 @@
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
       speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,
       startedAt:Date.now(),lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,
-      minimumDiscountPercent:Math.max(0,Math.min(100,Number.isFinite(Number(config.minimumDiscountPercent)) ? Number(config.minimumDiscountPercent) : 70)),
+      minimumDiscountPercent:normalizeDiscountPercent(config.minimumDiscountPercent),
       applyDiscountThreshold:config.applyDiscountThreshold !== false,thresholdMatched:0,belowThreshold:0,discountUnknownFiltered:0,
       discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
@@ -705,7 +725,7 @@
     parsePriceMinorForTest:function (value) { return amountMinor(value,false); },
     parseDiscountBadgeForTest:function (value) { return parseBadge(value); },
     readDiscountBadgeForTest:function (card) { return readBadge(card); },
-    version:'0.1.5',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    version:'0.1.6',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }

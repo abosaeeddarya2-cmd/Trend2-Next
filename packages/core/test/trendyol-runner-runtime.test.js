@@ -49,6 +49,50 @@ test('does not mistake shipping badge text for the product title',async()=>{
  assert.equal(result.extracted,1);
  assert.equal(e.batches[0].items[0].title,'Örnek ürün başlığı');
 });
+
+test('strips shipping badge phrases embedded in accessible product titles',async()=>{
+  const root=new N('body');
+  const wrapper=card('765432198',true,80);
+  const anchor=wrapper.querySelector('a');
+  anchor.attributes['aria-label']='اسم المنتج Bugün Kargoda';
+  const titleNode=anchor.querySelector('.prdct-desc-cntnr-name');
+  anchor.children=anchor.children.filter(node=>node!==titleNode);
+  root.append(wrapper);
+  const e=env(root);
+  assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000}).ok,true);
+  const result=await done(e);
+  assert.equal(result.extracted,1);
+  assert.equal(e.batches[0].items[0].title,'اسم المنتج');
+});
+test('falls back to a product URL slug when every visible title candidate is a shipping badge',async()=>{
+  const root=new N('body');
+  const wrapper=card('765432197',true,80);
+  const anchor=wrapper.querySelector('a');
+  anchor.href='https://www.trendyol.com/ornek-urun-basligi-p-765432197';
+  anchor.attributes.href=anchor.href;
+  anchor.attributes.title='Bugün Kargoda';
+  const titleNode=anchor.querySelector('.prdct-desc-cntnr-name');
+  anchor.children=anchor.children.filter(node=>node!==titleNode);
+  const img=anchor.querySelector('img');img.attributes.alt='Bugün Kargoda';
+  root.append(wrapper);
+  const e=env(root);
+  assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000}).ok,true);
+  const result=await done(e);
+  assert.equal(result.extracted,1);
+  assert.equal(e.batches[0].items[0].title,'ornek urun basligi');
+});
+test('normalizes legacy 700 threshold to 70 before filtering the scan',async()=>{
+  const root=new N('body');
+  root.append(card('765432196',true,80,20000,100000));
+  root.append(card('765432195',true,69,31000,100000));
+  const e=env(root);
+  assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent:700,applyDiscountThreshold:true}).ok,true);
+  const result=await done(e);
+  assert.equal(result.minimumDiscountPercent,70);
+  assert.equal(result.thresholdMatched,1);
+  assert.equal(result.belowThreshold,1);
+  assert.equal(e.batches.flatMap(x=>x.items).length,1);
+});
 test('continues extracting more than five threshold-matching products in one session',async()=>{
  const root=new N('body');
  for(let i=0;i<25;i++) root.append(card(String(910000000+i),true,80,20000,100000));

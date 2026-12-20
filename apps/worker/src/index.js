@@ -23,6 +23,30 @@ async function readJson(request, maxBytes = 32_768) {
   try { return JSON.parse(text); } catch { throw new Error('INVALID_JSON'); }
 }
 
+function normalizeMinimumDiscountPercent(raw) {
+  let value = Number(raw);
+  if (!Number.isFinite(value)) return 70;
+  if (value > 100 && value <= 1000) value /= 10;
+  return value >= 0 && value <= 100 ? value : 70;
+}
+
+function sanitizeTrendyolProductTitle(raw, productUrl) {
+  const removeBadges = (value) => String(value ?? '')
+    .replace(/(?:bugün\s+kargoda|bugun\s+kargoda|yarın\s+kargoda|yarin\s+kargoda|hızlı\s+teslimat|hizli\s+teslimat|aynı\s+gün\s+kargo|ayni\s+gun\s+kargo|ücretsiz\s+kargo|ucretsiz\s+kargo|kargo\s+bedava|sepette\s+indirim|çok\s+satan|cok\s+satan|yeni\s+ürün|yeni\s+urun)/ig, ' ')
+    .replace(/[|·•]+/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^[\s\-–—]+|[\s\-–—]+$/g, '').trim();
+  const supplied = removeBadges(raw);
+  if (supplied.length >= 3 && supplied.length <= 240 &&
+      !/^(?:-%?\s*\d{1,3}|\d{1,3}\s*%|\d+[.,]?\d*\s*(?:TL|₺))$/i.test(supplied)) return supplied;
+  let slug = '';
+  try {
+    slug = decodeURIComponent(String(productUrl?.pathname ?? '').split('/').filter(Boolean).pop() ?? '')
+      .replace(/-p-\d+.*$/i, '').replace(/[-_]+/g, ' ');
+    slug = removeBadges(slug);
+  } catch { slug = ''; }
+  return slug.length >= 3 && slug.length <= 240 ? slug : 'Trendyol product';
+}
+
 function validEncryptedBackupEnvelope(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   if (value.format !== 'trend2-next-encrypted-backup' || value.version !== 1 || value.kdf !== 'PBKDF2-SHA256' || value.iterations !== 310000 || value.cipher !== 'AES-256-GCM') return false;
@@ -170,7 +194,8 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
   if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 10) return response({ ok: false, error: 'SCAN_BATCH_SIZE_INVALID' }, 400);
   const store = await repository.get('trendyol');
   if (!store) return response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
-  if (store.settings?.enabled !== true) return response({ ok: false, error: 'STORE_MONITOR_DISABLED' }, 409);
+  // Explicit authenticated visible-page requests are manual actions, not scheduled scans.
+  // Scheduled readiness and the store's schedule toggle must not block manual ingestion.
   const parsedPageUrl = new URL(body.pageUrl);
   const payloadHash = await sha256Hex(JSON.stringify(body.items));
   const budget = await repository.reserveVisibleScanBatch({
@@ -194,7 +219,7 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
     if (referencePriceMinor != null && (!Number.isSafeInteger(referencePriceMinor) || referencePriceMinor <= Number(item.currentPriceMinor))) { rejected.push({ index, reason: 'REFERENCE_PRICE_INVALID' }); continue; }
     if (advertisedDiscountPercent != null && (!Number.isFinite(advertisedDiscountPercent) || advertisedDiscountPercent < 1 || advertisedDiscountPercent > 100)) { rejected.push({ index, reason: 'DISCOUNT_BADGE_INVALID' }); continue; }
     const identity = {
-      listingId, title: String(item.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 240),
+      listingId, title: sanitizeTrendyolProductTitle(item.title, parsedProductUrl),
       currentPriceMinor: Number(item.currentPriceMinor), currency: item.currency,
       sellerKey: String(item.sellerKey ?? '').slice(0, 100), variantKey: String(item.variantKey ?? '').slice(0, 100),
       condition: String(item.condition ?? '').slice(0, 32), priceBasis: String(item.priceBasis ?? '').slice(0, 48),
@@ -211,7 +236,7 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
     let qualification = { qualified: false, status: 'UNKNOWN', reason: 'PRICE_PAIR_MISSING' };
     if (store.settings.monitorMode !== 'price_history_drop' && referencePriceMinor != null) qualification = evaluateAdvertisedDiscount({
       currentPriceMinor: identity.currentPriceMinor, referencePriceMinor, advertisedDiscountPercent, currency: identity.currency,
-    }, { minimumDiscountPercent: Number(store.settings.minimumDiscountPercent ?? 70),
+    }, { minimumDiscountPercent: normalizeMinimumDiscountPercent(store.settings.minimumDiscountPercent ?? 70),
       discountEvidence: store.settings.discountEvidence ?? 'price_pair_and_badge',
       badgeTolerancePercent: Number(store.settings.badgeTolerancePercent ?? 1) });
     const listingKey = canonicalListingKey({ storeId: 'trendyol', listingId, sellerKey: identity.sellerKey,

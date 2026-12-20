@@ -13,7 +13,7 @@ connection.execute("PRAGMA foreign_keys = ON")
 for migration_file in migration_files:
     connection.executescript(migration_file.read_text(encoding="utf-8"))
 
-# Prove migration 0007 upgrades a populated 0004 session without losing rows or its batch ledger.
+# Prove migration 0008 upgrades a populated 0007 session without losing rows or its batch ledger.
 upgrade = sqlite3.connect(":memory:")
 upgrade.row_factory = sqlite3.Row
 upgrade.execute("PRAGMA foreign_keys = ON")
@@ -195,7 +195,16 @@ except sqlite3.IntegrityError:
     pass
 else:
     raise AssertionError("scan session accepted another device identity")
-# Session expiry guard is tested separately to prove that old sessions cannot be extended.
+# A batch at four minutes is valid; a batch after the 660-second session window is rejected.
+connection.execute(
+    "INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?)",
+    ("session-after-three-minutes", "device-1", "trendyol", "https://www.trendyol.com/sr", session_start, session_start)
+)
+connection.execute(
+    "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+    ("session-after-three-minutes", "batch-after-three-minutes", "device-1", "trendyol", "https://www.trendyol.com/sr", 1, "2026-12-20T00:04:00.000Z")
+)
+assert connection.execute("SELECT product_count FROM scan_sessions WHERE session_id='session-after-three-minutes'").fetchone()[0] == 1
 connection.execute(
     "INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?)",
     ("session-expired", "device-1", "trendyol", "https://www.trendyol.com/sr", session_start, session_start)
@@ -203,12 +212,12 @@ connection.execute(
 try:
     connection.execute(
         "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
-        ("session-expired", "batch-expired", "device-1", "trendyol", "https://www.trendyol.com/sr", 1, "2026-12-20T00:04:00.000Z")
+        ("session-expired", "batch-expired", "device-1", "trendyol", "https://www.trendyol.com/sr", 1, "2026-12-20T00:11:01.000Z")
     )
 except sqlite3.IntegrityError:
     pass
 else:
-    raise AssertionError("expired scan session accepted a new batch")
+    raise AssertionError("scan session accepted a batch after 660 seconds")
 
 # Cursor, queued device commands and scan status must be per-device and cascade on revoke.
 connection.execute("INSERT INTO device_link_cursors(device_id,store_id,last_link_id,cycle_count,updated_at) VALUES(?,?,?,?,?)",

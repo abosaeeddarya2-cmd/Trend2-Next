@@ -1079,7 +1079,7 @@ private fun Trend2Browser() {
                                             val settings = runCatching { JSONObject(profile?.settingsJson ?: "{}") }.getOrDefault(JSONObject())
                                             val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
                                                 .put("maxScrollSteps", 50).put("maxDurationMs", 600000)
-                                                .put("minimumDiscountPercent", settings.optDouble("minimumDiscountPercent",70.0).coerceIn(0.0, 100.0))
+                                                .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
                                                 .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
                                             val safeOptions = JSONObject.quote(options.toString())
                                             view?.evaluateJavascript(scannerScript) {
@@ -1266,7 +1266,7 @@ private fun Trend2Browser() {
                                                     scannerBusy = true
                                                     scannerMessage = "جارٍ بدء فحص الصفحة الظاهرة…"
                                                     val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
-                                                        .put("maxScrollSteps", 10).put("maxDurationMs", 120000)
+                                                        .put("maxScrollSteps", 50).put("maxDurationMs", 600000)
                                                         .put("minimumDiscountPercent", settings.optDouble("minimumDiscountPercent",70.0).coerceIn(0.0, 100.0))
                                                         .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
                                                     val safeOptions = JSONObject.quote(options.toString())

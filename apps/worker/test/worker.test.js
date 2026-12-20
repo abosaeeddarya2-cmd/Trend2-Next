@@ -105,7 +105,7 @@ class FakeRepository extends StoreProfileRepository {
     }
     const current = this.scanSessions.get(sessionId) ?? { deviceId, storeId, pageUrl, productCount: 0, batchCount: 0, startedAt: Date.parse(createdAt) };
     if (current.deviceId !== deviceId || current.storeId !== storeId || current.pageUrl !== pageUrl ||
-        Date.parse(createdAt) - current.startedAt > 180000) {
+        Date.parse(createdAt) - current.startedAt > 660000) {
       return { ok: false, error: 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT' };
     }
     current.productCount += productCount; current.batchCount += 1;
@@ -793,6 +793,38 @@ test('visible-page Trendyol ingestion accepts and alerts a verified 100 percent 
   assert.match(repository.outbox.values().next().value.payload.text, /خصم مؤكد 100%/);
 });
 
+
+test('visible manual Trendyol scan ignores scheduled enablement, normalizes legacy 700 threshold, and sanitizes shipping title', async () => {
+  const { repository, handler } = setup();
+  const originalGet = repository.get.bind(repository);
+  repository.get = (id) => {
+    const store = originalGet(id);
+    if (store && id === 'trendyol') store.settings.minimumDiscountPercent = 700;
+    return store;
+  };
+  const body = {
+    mode:'visible_page_manual', pageVisible:true, sessionId:'session-manual-700', batchId:'batch-manual-700',
+    pageUrl:'https://www.trendyol.com/sr',
+    items:[{
+      listingId:'700123', productUrl:'https://www.trendyol.com/ornek-urun-p-700123',
+      title:'Bugün Kargoda', currentPriceMinor:20000, referencePriceMinor:100000,
+      advertisedDiscountPercent:80, currency:'TRY', sellerKey:'unknown', variantKey:'default',
+      condition:'NEW', priceBasis:'STANDARD_BUY_NOW', priceContextText:'200 TL',
+      observedAt:new Date().toISOString()
+    }]
+  };
+  const response = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method:'POST', headers:{'x-test-auth':'device','content-type':'application/json'}, body:JSON.stringify(body)
+  }), {});
+  const result = await response.json();
+  assert.equal(response.status,200);
+  assert.equal(result.stored,1);
+  assert.equal(result.qualified,1);
+  assert.equal(result.enqueued,1);
+  assert.equal(repository.scannedRows[0].title,'ornek urun');
+  assert.equal(repository.outbox.values().next().value.payload.title,'ornek urun');
+});
+
 test('visible-page Trendyol batch never qualifies coupon context or missing reference price', async () => {
   const { repository, handler } = setup();
   const originalGet = repository.get.bind(repository);
@@ -825,7 +857,7 @@ test('visible-page Trendyol batch never qualifies coupon context or missing refe
   assert.equal(repository.outbox.size, 0);
 });
 
-test('visible-page Trendyol batch rejects more than ten products and requires opt-in', async () => {
+test('visible-page Trendyol batch keeps ten-item requests bounded but allows manual scans while schedule is disabled', async () => {
   const { repository, handler } = setup();
   const base = { mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-abcdef12', batchId: 'batch-abcdef12',
     pageUrl: 'https://www.trendyol.com/sr', items: Array.from({length:11}, (_,i) => ({ listingId:String(300+i) })) };
@@ -834,12 +866,17 @@ test('visible-page Trendyol batch rejects more than ten products and requires op
   }), {});
   assert.equal(tooMany.status, 400);
   assert.equal((await tooMany.json()).error, 'SCAN_BATCH_SIZE_INVALID');
-  const disabled = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+  const manualWhileScheduleDisabled = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
     method: 'POST', headers: { 'x-test-auth':'device', 'content-type':'application/json' },
-    body: JSON.stringify({ ...base, items: [{ listingId:'1' }] })
+    body: JSON.stringify({ ...base, items: [{
+      listingId:'301', productUrl:'https://www.trendyol.com/manual-item-p-301', title:'Manual visible product',
+      currentPriceMinor:20000, referencePriceMinor:100000, advertisedDiscountPercent:80, currency:'TRY',
+      sellerKey:'unknown', variantKey:'default', condition:'NEW', priceBasis:'STANDARD_BUY_NOW',
+      priceContextText:'200 TL', observedAt:new Date().toISOString()
+    }] })
   }), {});
-  assert.equal(disabled.status, 409);
-  assert.equal((await disabled.json()).error, 'STORE_MONITOR_DISABLED');
+  assert.equal(manualWhileScheduleDisabled.status, 200);
+  assert.equal((await manualWhileScheduleDisabled.json()).stored, 1);
 });
 
 
