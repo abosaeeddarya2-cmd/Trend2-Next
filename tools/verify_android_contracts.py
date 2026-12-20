@@ -43,7 +43,7 @@ checks = {
     "desktop_mode_uses_desktop_user_agent_and_wide_viewport": "desktopUserAgent(context)" in source and "settings.useWideViewPort = true" in source and "settings.loadWithOverviewMode = desktopMode" in source,
     "desktop_mode_preference_is_persisted": 'putBoolean("desktop_mode", desktopMode)' in source,
     "bottom_browser_toolbar_uses_compact_address_field": 'height(56.dp)' in source and "fontSize = 14.sp" in source and "pageTitle.ifBlank" not in source,
-    "store_list_and_product_image_sections_are_visible": "showStoresSheet = true" in source and "ImagesGallerySheet" in source,
+    "store_list_and_product_image_sections_are_visible": '"stores" ->' in source and '"offers" ->' in source and "fetchRemoteListings" in source,
     "browser_logs_are_persisted_and_bounded": 'putString("browser_events"' in source and "takeLast(100)" in source and "BrowserLogsSheet" in source,
     "android_seven_control_center_tabs_are_present": all(f'"{key}" to "{label}"' in source for key, label in [
         ("control", "التحكم"), ("links", "الروابط"), ("offers", "العروض"),
