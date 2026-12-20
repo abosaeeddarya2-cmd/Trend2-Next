@@ -734,7 +734,11 @@ private fun Trend2Browser() {
                     linkCursorMessage = "المؤشر المحفوظ: " + localCursor.optInt("position") + " من " +
                         localCursor.optInt("total") + " · الدورة " + localCursor.optInt("cycleCount")
                 }
-                "offers" -> remoteListings = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStoreId) }
+                "offers" -> {
+                    val remote = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStoreId) }
+                    val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
+                    remoteListings = mergeLocalPendingListings(remote, local)
+                }
                 "monitor" -> {
                     val data = withContext(Dispatchers.IO) { fetchDashboardSummary(serverBase, deviceToken!!) }
                     dashboardSummary = data.getJSONObject("summary")
@@ -1299,7 +1303,7 @@ private fun Trend2Browser() {
                                             val localPending = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStore.id) }
                                             remoteListings = if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
                                                 val remote = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStore.id) }
-                                                if (remote.isNotEmpty()) remote else localPending
+                                                mergeLocalPendingListings(remote, localPending)
                                             } else localPending
                                         } catch (error: Exception) { updateMessage = "تعذر تحديث النتائج: " + error.message }
                                     }
@@ -1669,6 +1673,11 @@ private fun Trend2Browser() {
                                     syncPendingScanBatches(context, normalizedBase, token, 2)
                                     failed
                                 }
+                                if (selectedPanelTab == "offers") {
+                                    val remoteListingsNow = withContext(Dispatchers.IO) { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
+                                    val localListingsNow = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
+                                    remoteListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
+                                }
                                 stores = synced.profiles
                                 remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
                                 syncConflictIds = synced.conflicts
@@ -1708,6 +1717,11 @@ private fun Trend2Browser() {
                                 }
                                 syncPendingScanBatches(context, normalizedBase, token, 10)
                                 failed
+                            }
+                            if (selectedPanelTab == "offers") {
+                                val remoteListingsNow = withContext(Dispatchers.IO) { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
+                                val localListingsNow = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
+                                remoteListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
                             }
                             stores = synced.profiles
                             syncConflictIds = synced.conflicts
@@ -2181,6 +2195,23 @@ private fun syncLocalSavedLinks(
     local.mergeRemoteLinks(profile.id, remote)
 }
 
+
+
+private fun mergeLocalPendingListings(
+    remote: List<JSONObject>,
+    localPending: List<JSONObject>
+): List<JSONObject> {
+    val merged = linkedMapOf<String, JSONObject>()
+    remote.forEach { item ->
+        val id = item.optString("listingId")
+        if (id.isNotBlank()) merged[id] = item
+    }
+    localPending.forEach { item ->
+        val id = item.optString("listingId")
+        if (id.isNotBlank() && !merged.containsKey(id)) merged[id] = item
+    }
+    return merged.values.toList()
+}
 
 private fun loadLocalPendingListings(context: Context, storeId: String): List<JSONObject> {
     val mapped = linkedMapOf<String, JSONObject>()
