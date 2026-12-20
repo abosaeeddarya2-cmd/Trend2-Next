@@ -44,7 +44,7 @@ checks = {
     "android_links_section_has_explicit_store_picker": 'Text("اختيار المتجر: " + selectedStore.name)' in source and "showStoresSheet = true" in source,
     "android_backup_includes_browser_preferences": '"browserPreferences", browserSnapshot' in source and '"selectedStoreId", selectedStoreId' in source and "BACKUP_BROWSER_SETTINGS_RESTORE_FAILED" in source and "is Double -> edit.putFloat(key, value.toFloat())" in source,
     "android_night_mode_uses_trend2_root_class_without_engine_inversion": "trend2-next-browser-dark" in night_script and "html.$ROOT_CLASS body :is" in night_script and "FORCE_DARK_OFF" in source and "FORCE_DARK_ON" not in source,
-    "android_backup_export_has_busy_and_cancel_feedback":    "android_backup_export_has_busy_and_cancel_feedback": "backupBusy" in source and "تم إلغاء اختيار مكان حفظ النسخة" in source and "pendingBackupEnvelope = \"\"" in source,
+    "android_backup_export_has_busy_and_cancel_feedback": "backupBusy" in source and "تم إلغاء اختيار مكان حفظ النسخة" in source and "pendingBackupEnvelope = \"\"" in source,
     "android_image_policy_discloses_unpublished_fetch_worker": 'field.key == "imageAfterMatch"' in source and "عامل جلب الصور غير منشور" in source,
     "store_activation_can_be_saved_before_scan_readiness": "يمكن حفظ تفعيل المتجر كإعداد" in source,
     "renderer_death_recreates_the_webview": "onRenderProcessGone" in source and "webViewGeneration += 1" in source and "key(webViewGeneration)" in source,
