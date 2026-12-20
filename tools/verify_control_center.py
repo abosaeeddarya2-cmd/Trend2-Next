@@ -38,6 +38,7 @@ checks.update({
     "miniapp_displays_per_device_extraction_diagnostics": "d.cardNotFound" in mini_js and "d.priceNotFound" in mini_js and "d.uploadFailed" in mini_js and "d.serverStored" in mini_js,
     "worker_health_distinguishes_android_scanner_from_server_runner": "ANDROID_VISIBLE_PAGE_ONLY" in worker and "androidVisiblePageScanner: true" in worker and "scannerRunner: false" in worker,
     "worker_status_persists_structured_scan_diagnostics": "diagnostics_json" in repository and "sourceDiagnostics" in repository and "serverStored" in repository and "diagnostics: parse(row.diagnostics_json, {})" in repository,
+    "worker_link_cursor_can_advance_after_current_visible_url": "currentUrl" in worker and "pageCurrent" in repository and "searchKey(currentUrl)" in repository,
     "miniapp_device_command_buttons_have_live_event_handlers": all(identifier in mini_js for identifier in ("$('scan-pause').addEventListener","$('scan-resume').addEventListener","$('scan-stop').addEventListener","$('scan-next').addEventListener","$('scan-refresh').addEventListener")),
     "miniapp_backup_uses_telegram_native_download": "tg.downloadFile({ url: prepared.url, file_name: prepared.fileName }" in mini_js and "backup/downloads" in mini_js,
     "miniapp_backup_keeps_browser_download_fallback": "setTimeout(() => URL.revokeObjectURL(url), 60_000)" in mini_js,
