@@ -60,3 +60,16 @@
 - Android and Mini App backup use the same versioned envelope: PBKDF2-SHA256 (310,000 iterations) + AES-256-GCM. Physical file I/O remains on Android SAF; browser file download/upload is used by the Telegram Mini App.
 - Automatic scanning remains deliberately disabled. This integration does not add an approved retailer adapter, a scan runner/queue, an image-fetch worker, or 24/7 background operation. Offers are empty unless genuine listing observations exist in D1. No fake products or images are generated.
 - Added cross-client regression contract checks and expanded Android static integration checks. GitHub Actions must run against the final commit before this delivery is considered build-verified; physical-device layout, touch, backup restore and live Telegram/Cloudflare tests remain outstanding.
+
+
+## Versioned Telegram remote preferences for each Android device — 20 Dec 2026
+
+- Added D1 migration `0002_device_preferences.sql`, linked to `devices` with cascade deletion. Preferences are independent per paired device, not per store.
+- Added validated preference schema: panel expanded/collapsed, active tab (strict allowlist of seven sections), panel width (260–420 dp), keep-screen-on, desktop mode, website night mode, page zoom (50–200%), product-card scale (80–140%), and one-shot panel-position reset marker.
+- Added owner-scoped `GET/PUT /api/v1/devices/{deviceId}/preferences` and paired-device `GET/PUT /api/v1/device/preferences`. Writes require expected revision and reject stale updates or unsupported values.
+- Telegram Mini App now renders preference controls per paired Android device, including active dashboard section, and writes with optimistic concurrency. It displays conflict guidance rather than silently overwriting.
+- Android reads per-device preferences on pairing/startup; on first sync it uploads current local values as the initial profile. It exposes explicit pull-from-Telegram and push-to-Telegram actions and applies panel/tab/display/screen settings.
+- The current deployment script now applies all pending numbered D1 migrations via Wrangler's migration runner, so existing staging D1 databases receive migration 0002 without re-running 0001 manually.
+- Added Worker tests for owner scoping, paired-device auth, revision conflicts, invalid ranges and invalid active tabs; SQLite migration verification now applies every migration in order and checks the device-preferences foreign key and revision update semantics.
+- Keep-screen-on remains foreground-only. This is remote UI preference control, not an Android background service, scanner runner, Doze exemption or 24/7 guarantee.
+- Final CI build, remote Cloudflare deployment, real Telegram account round-trip and physical Android test are still required before production use.
