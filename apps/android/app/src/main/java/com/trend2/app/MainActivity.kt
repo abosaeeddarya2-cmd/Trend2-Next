@@ -836,12 +836,13 @@ private fun Trend2Browser() {
         view.reload()
     }
 
-    LaunchedEffect(panelLeftDp, panelTopDp, panelWidth, panelHeightDp, expanded, selectedPanelTab, selectedStoreId) {
+    LaunchedEffect(panelLeftDp, panelTopDp, panelWidth, panelHeightDp, panelUiScalePercent, expanded, selectedPanelTab, selectedStoreId) {
         panelPrefs.edit()
             .putFloat("leftDp", panelLeftDp)
             .putFloat("topDp", panelTopDp)
             .putFloat("widthDp", panelWidth)
             .putFloat("heightDp", panelHeightDp)
+            .putFloat("uiScalePercent", panelUiScalePercent)
             .putBoolean("expanded", expanded)
             .putString("activeTab", selectedPanelTab)
             .putString("selectedStoreId", selectedStoreId)
@@ -1189,7 +1190,8 @@ private fun Trend2Browser() {
                 elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 0.74f)) {
+                    val panelUiScale = (panelUiScalePercent / 100f).coerceIn(0.65f, 1f)
+                    CompositionLocalProvider(LocalDensity provides Density(density.density * panelUiScale, fontScale = density.fontScale * 0.74f)) {
                     Column(
                         Modifier.fillMaxSize()
                             .verticalScroll(rememberScrollState())
@@ -1205,6 +1207,15 @@ private fun Trend2Browser() {
                             Column(Modifier.weight(1f)) {
                             Text("TREND2 NEXT", color = Orange, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                             Text(selectedStore.name, color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                        if (!expanded) {
+                            IconButton(
+                                onClick = { startSavedLinkCycle() },
+                                enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight && selectedStore.id == "trendyol",
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "بدء دورة الروابط المحفوظة", tint = if (linkCursorBusy) Muted else Orange)
+                            }
                         }
                         Box(
                             Modifier.size(30.dp).pointerInput(viewportWidth,viewportHeight) {
