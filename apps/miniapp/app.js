@@ -23,6 +23,7 @@ function renderStores() {
   $('store-count').textContent = state.stores.filter((x) => !x.archived).length;
   $('ready-count').textContent = state.stores.filter((x) => !x.archived && x.readiness === 'SCAN_READY').length;
   $('store-grid').replaceChildren();
+  populateStoreSelectors();
   for (const store of state.stores) {
     const card = document.createElement('article'); card.className = `store-card${store.archived ? ' archived' : ''}`;
     const top = document.createElement('div'); top.className = 'store-top';
@@ -94,6 +95,7 @@ function renderForm() {
 }
 function openSettings(storeId) {
   const store = state.stores.find((x) => x.storeId === storeId); if (!store) return;
+  switchTab('stores');
   state.selected = store; state.pendingSettings = structuredClone(store.settings); state.dirty = false;
   $('settings-panel').classList.remove('hidden'); $('settings-title').textContent = store.name;
   $('settings-description').textContent = store.description || 'إعدادات مستقلة لهذا المتجر.';
@@ -211,7 +213,268 @@ $('add-form').addEventListener('submit', async (event) => {
   try { await api('/stores', { method: 'POST', body: JSON.stringify(payload) }); $('add-dialog').close(); event.currentTarget.reset(); toast('أُضيف المتجر بحالة تصفح فقط.'); await reloadStores(); }
   catch (error) { $('add-error').textContent = error.message; }
 });
+
+function switchTab(name) {
+  const allowed = new Set(['control','links','offers','monitor','more','backup','stores']);
+  const target = allowed.has(name) ? name : 'control';
+  document.querySelectorAll('[data-tab]').forEach((button) => {
+    const selected = button.dataset.tab === target;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-selected', selected ? 'true' : 'false');
+  });
+  document.querySelectorAll('[data-panel]').forEach((panel) => panel.classList.toggle('active', panel.dataset.panel === target));
+  state.activeTab = target;
+  try { sessionStorage.setItem('trend2_active_tab', target); } catch {}
+  if (target === 'links') loadBulkLinks();
+  if (target === 'offers') loadListings();
+  if (target === 'monitor') loadDashboard();
+  if (target === 'more') { refreshHealth(); loadEvents('all-events'); }
+}
+function populateStoreSelectors() {
+  for (const id of ['bulk-links-store','listings-store']) {
+    const select = $(id);
+    if (!select) continue;
+    const old = select.value;
+    select.replaceChildren();
+    for (const store of state.stores.filter((item) => !item.archived)) {
+      const option = document.createElement('option');
+      option.value = store.storeId;
+      option.textContent = store.name;
+      select.append(option);
+    }
+    if (state.stores.some((item) => item.storeId === old && !item.archived)) select.value = old;
+    else if (state.selected && !state.selected.archived) select.value = state.selected.storeId;
+  }
+}
+async function loadDashboard() {
+  try {
+    const results = await Promise.all([api('/dashboard/summary'), api('/events?limit=30')]);
+    const summary = results[0].summary;
+    const n = (id, value) => { if ($(id)) $(id).textContent = Number(value ?? 0).toLocaleString('en-US'); };
+    n('control-products', summary.listings);
+    n('control-links', summary.links);
+    n('control-outbox', (summary.outbox?.pending ?? 0) + (summary.outbox?.retry ?? 0) + (summary.outbox?.claimed ?? 0));
+    n('metric-listings', summary.listings);
+    n('metric-observations', summary.observations);
+    n('metric-confirmed', summary.confirmedObservations);
+    n('metric-links', summary.enabledLinks);
+    n('metric-pending', (summary.outbox?.pending ?? 0) + (summary.outbox?.retry ?? 0) + (summary.outbox?.claimed ?? 0));
+    n('metric-uncertain', summary.outbox?.uncertain ?? 0);
+    $('scanner-state').textContent = summary.scannerConfigured ? 'المحرك مهيأ' : 'محرك الفحص غير مهيأ';
+    $('scanner-state').className = 'status ' + (summary.scannerConfigured ? 'ready' : 'warn');
+    renderEvents('monitor-events', results[1].events ?? []);
+  } catch (error) {
+    $('monitor-events').textContent = 'تعذر قراءة المراقبة: ' + error.message;
+    $('worker-health-details').textContent = 'تعذر قراءة مؤشرات الخادم: ' + error.message;
+  }
+}
+function renderEvents(targetId, events) {
+  const target = $(targetId);
+  if (!target) return;
+  target.replaceChildren();
+  if (!events.length) { target.textContent = 'لا توجد أحداث مسجلة في الخادم حتى الآن.'; return; }
+  for (const event of events) {
+    const row = document.createElement('div'); row.className = 'event-row';
+    const title = document.createElement('b'); title.textContent = event.eventType + ' · ' + event.component;
+    const detail = document.createElement('small');
+    const safeDetails = event.details && typeof event.details === 'object' ? JSON.stringify(event.details) : '';
+    detail.textContent = event.createdAt + ' · ' + event.severity + ' · ' + safeDetails;
+    row.append(title, detail); target.append(row);
+  }
+}
+async function loadEvents(targetId) {
+  try { const result = await api('/events?limit=100'); renderEvents(targetId, result.events ?? []); }
+  catch (error) { $(targetId).textContent = 'تعذر قراءة السجل: ' + error.message; }
+}
+async function loadListings() {
+  const target = $('listings-list');
+  target.textContent = 'جارٍ قراءة المنتجات المحفوظة…';
+  try {
+    const storeId = $('listings-store').value;
+    const query = storeId ? '?storeId=' + encodeURIComponent(storeId) + '&limit=100' : '?limit=100';
+    const result = await api('/listings' + query);
+    target.replaceChildren();
+    if (!result.listings.length) {
+      target.textContent = 'لا توجد منتجات محفوظة بعد. لم يتم نشر محرك الفحص في هذه النسخة، لذلك لا توجد نتائج حقيقية لعرضها.';
+      return;
+    }
+    for (const item of result.listings) {
+      const row = document.createElement('article'); row.className = 'listing-row';
+      const title = document.createElement('b'); title.textContent = item.title || item.listingId;
+      const detail = document.createElement('small');
+      const price = item.latestPriceMinor == null ? 'السعر غير متاح' : (item.latestPriceMinor / 100).toLocaleString('tr-TR',{minimumFractionDigits:2}) + ' ' + item.currency;
+      const evidence = item.latestConfirmed === true ? 'سعر مؤكد' : item.latestConfirmed === false ? 'غير مؤكد' : 'لا توجد ملاحظة سعر';
+      detail.textContent = item.storeId + ' · ' + price + ' · ' + evidence + ' · ' + (item.latestObservedAt ?? '—');
+      const link = document.createElement('a'); link.href = item.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'فتح صفحة المنتج';
+      row.append(title, detail, link);
+      if (item.imageUrl) {
+        const imageLink = document.createElement('a'); imageLink.href = item.imageUrl; imageLink.target = '_blank'; imageLink.rel = 'noopener noreferrer'; imageLink.textContent = 'فتح الصورة الأصلية'; row.append(imageLink);
+      }
+      target.append(row);
+    }
+  } catch (error) { target.textContent = 'تعذر تحميل المنتجات: ' + error.message; }
+}
+async function refreshHealth() {
+  try {
+    const response = await fetch('/health', { headers: { accept: 'application/json' }, cache: 'no-store' });
+    const data = await response.json();
+    $('worker-health').textContent = response.ok ? 'الخادم متصل' : 'خطأ في الخادم';
+    $('worker-health').className = 'status ' + (response.ok ? 'ready' : 'warn');
+    $('worker-health-details').textContent = 'الخدمة: ' + (data.service ?? '—') + ' · قاعدة البيانات: ' +
+      (data.databaseConfigured ? 'مهيأة' : 'غير مهيأة') + ' · ماسح المنتجات: ' +
+      (data.scannerConfigured ? 'مهيأ' : 'غير مهيأ') + ' · ' + (data.timestamp ?? '');
+  } catch (error) {
+    $('worker-health').textContent = 'غير متصل';
+    $('worker-health').className = 'status warn';
+    $('worker-health-details').textContent = 'تعذر الاتصال بالخادم: ' + error.message;
+  }
+}
+async function loadBulkLinks() {
+  const storeId = $('bulk-links-store').value;
+  if (!storeId) { $('bulk-links-list').textContent = 'أضف متجرًا أو اختر متجرًا أولًا.'; return; }
+  const target = $('bulk-links-list'); target.textContent = 'تحميل الروابط…';
+  try {
+    const result = await api('/stores/' + storeId + '/links');
+    $('bulk-link-count').textContent = result.links.length + ' / ' + (state.stores.find((x) => x.storeId === storeId)?.settings.maxLinks ?? 100);
+    target.replaceChildren();
+    if (!result.links.length) { target.textContent = 'لا توجد روابط لهذا المتجر.'; return; }
+    for (const [index, link] of result.links.entries()) {
+      const row = document.createElement('div'); row.className = 'link-row';
+      const detail = document.createElement('div');
+      const name = document.createElement('b'); name.textContent = link.label;
+      const url = document.createElement('small'); url.textContent = link.url + ' · ' + (link.enabled ? 'مفعّل' : 'متوقف') + ' · ' + link.state;
+      detail.append(name, url);
+      const actions = document.createElement('div'); actions.className = 'link-controls';
+      const toggle = document.createElement('button'); toggle.className = 'secondary'; toggle.textContent = link.enabled ? 'إيقاف' : 'تفعيل';
+      toggle.addEventListener('click', async () => {
+        try { await api('/links/' + link.linkId, { method: 'PATCH', body: JSON.stringify({ enabled: !link.enabled }) }); await loadBulkLinks(); toast('تم تحديث حالة الرابط.'); }
+        catch (error) { toast('تعذر تحديث الرابط: ' + error.message); }
+      });
+      const remove = document.createElement('button'); remove.className = 'danger'; remove.textContent = 'حذف';
+      remove.addEventListener('click', async () => {
+        if (!confirm('حذف الرابط «' + link.label + '»؟')) return;
+        try { await api('/links/' + link.linkId, { method: 'DELETE' }); await loadBulkLinks(); toast('تم حذف الرابط.'); }
+        catch (error) { toast('تعذر حذف الرابط: ' + error.message); }
+      });
+      const up = document.createElement('button'); up.className = 'secondary'; up.textContent = '↑'; up.disabled = index === 0;
+      up.addEventListener('click', () => moveLink(storeId, result.links, index, -1).then(loadBulkLinks));
+      const down = document.createElement('button'); down.className = 'secondary'; down.textContent = '↓'; down.disabled = index === result.links.length - 1;
+      down.addEventListener('click', () => moveLink(storeId, result.links, index, 1).then(loadBulkLinks));
+      actions.append(up, down, toggle, remove); row.append(detail, actions); target.append(row);
+    }
+  } catch (error) { target.textContent = 'تعذر تحميل روابط المتجر: ' + error.message; }
+}
+async function addBulkLinks() {
+  const storeId = $('bulk-links-store').value;
+  const urls = $('bulk-links').value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  const labels = $('bulk-link-labels').value.split(/\r?\n/).map((x) => x.trim());
+  if (!storeId || !urls.length) { $('bulk-link-status').textContent = 'اختر متجرًا وأدخل رابطًا واحدًا على الأقل.'; return; }
+  if (urls.length > 50) { $('bulk-link-status').textContent = 'الحد الأقصى 50 رابطًا في العملية الواحدة.'; return; }
+  $('bulk-link-submit').disabled = true; $('bulk-link-status').textContent = 'جارٍ التحقق والحفظ بالتتابع…';
+  let saved = 0; const failures = [];
+  try {
+    for (let i = 0; i < urls.length; i += 1) {
+      try {
+        await api('/stores/' + storeId + '/links', { method: 'POST', body: JSON.stringify({ url: urls[i], label: labels[i] ?? '' }) });
+        saved += 1;
+      } catch (error) { failures.push('السطر ' + (i + 1) + ': ' + error.message); }
+    }
+    $('bulk-link-status').textContent = 'تم حفظ ' + saved + ' من ' + urls.length + ' رابطًا.' +
+      (failures.length ? ' تعذر حفظ ' + failures.length + ': ' + failures.slice(0,5).join(' | ') : '');
+    if (saved) $('bulk-links').value = '';
+    await loadBulkLinks(); await reloadStores();
+  } finally { $('bulk-link-submit').disabled = false; }
+}
+function bytesToBase64(bytes) {
+  let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+function base64ToBytes(value) {
+  const binary = atob(value); return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+async function deriveBackupKey(password, salt) {
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt','decrypt']);
+}
+async function exportEncryptedBackup() {
+  const password = $('backup-password').value;
+  if (password.length < 12) { $('backup-status').textContent = 'استخدم كلمة مرور لا تقل عن 12 حرفًا.'; return; }
+  $('backup-export').disabled = true; $('backup-status').textContent = 'جارٍ استخراج نسخة الخادم وتشفيرها على هذا الجهاز…';
+  try {
+    const result = await api('/backup/export');
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveBackupKey(password, salt);
+    const plain = new TextEncoder().encode(JSON.stringify(result.backup));
+    const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain);
+    const envelope = { format: 'trend2-next-encrypted-backup', version: 1, kdf: 'PBKDF2-SHA256',
+      iterations: 310000, cipher: 'AES-256-GCM', salt: bytesToBase64(salt), iv: bytesToBase64(iv),
+      ciphertext: bytesToBase64(new Uint8Array(cipher)) };
+    const blob = new Blob([JSON.stringify(envelope)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = 'Trend2-Next-' + new Date().toISOString().slice(0,10) + '.trend2backup';
+    document.body.append(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
+    $('backup-status').textContent = 'تم إنشاء الملف المشفر. احتفظ بكلمة المرور في مكان آمن؛ لا يمكن استعادة الملف دونها.';
+  } catch (error) { $('backup-status').textContent = 'فشل إنشاء النسخة: ' + error.message; }
+  finally { $('backup-export').disabled = false; }
+}
+async function importEncryptedBackup() {
+  const file = $('backup-file').files?.[0]; const password = $('backup-password').value;
+  if (!file) { $('backup-status').textContent = 'اختر ملف Trend2 المشفر أولًا.'; return; }
+  if (password.length < 12) { $('backup-status').textContent = 'أدخل كلمة مرور النسخة (12 حرفًا على الأقل).'; return; }
+  if (file.size > 4 * 1024 * 1024) { $('backup-status').textContent = 'حجم الملف يتجاوز 4 ميغابايت في هذه النسخة.'; return; }
+  $('backup-import').disabled = true; $('backup-status').textContent = 'جارٍ فك التشفير والتحقق من بنية الملف…';
+  try {
+    const envelope = JSON.parse(await file.text());
+    if (envelope.format !== 'trend2-next-encrypted-backup' || envelope.version !== 1 ||
+        envelope.kdf !== 'PBKDF2-SHA256' || envelope.cipher !== 'AES-256-GCM' || envelope.iterations !== 310000) throw new Error('BACKUP_ENVELOPE_INVALID');
+    const salt = base64ToBytes(envelope.salt), iv = base64ToBytes(envelope.iv), ciphertext = base64ToBytes(envelope.ciphertext);
+    if (salt.length !== 16 || iv.length !== 12 || ciphertext.length < 16) throw new Error('BACKUP_CRYPTO_FIELDS_INVALID');
+    const key = await deriveBackupKey(password, salt);
+    let plain;
+    try { plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext); }
+    catch { throw new Error('كلمة المرور غير صحيحة أو الملف تالف'); }
+    const backup = JSON.parse(new TextDecoder().decode(plain));
+    if (backup.format !== 'trend2-next-backup' || backup.schemaVersion !== 1) throw new Error('BACKUP_DATA_INVALID');
+    if (!confirm('سيتم دمج الإعدادات والروابط والسجلات والمنتجات المحفوظة. لن تُحذف البيانات الحالية، ولن يتم تشغيل أي ماسح. هل تريد المتابعة؟')) return;
+    const result = await api('/backup/restore', { method: 'POST', body: JSON.stringify({ backup }) });
+    $('backup-status').textContent = 'نجحت الاستعادة: ' + result.restored.stores + ' متجرًا، ' + result.restored.links + ' رابطًا، ' + result.restored.listings + ' بطاقة، ' + result.restored.observations + ' ملاحظة سعر. الفحص يبقى متوقفًا.';
+    await reloadStores(); await loadDashboard(); await loadListings();
+  } catch (error) { $('backup-status').textContent = 'تعذرت الاستعادة: ' + error.message; }
+  finally { $('backup-import').disabled = false; }
+}
+
+document.querySelectorAll('[data-tab]').forEach((button) => button.addEventListener('click', () => switchTab(button.dataset.tab)));
+$('bulk-links-store').addEventListener('change', loadBulkLinks);
+$('bulk-link-submit').addEventListener('click', addBulkLinks);
+$('listings-store').addEventListener('change', loadListings);
+$('refresh-listings').addEventListener('click', loadListings);
+$('refresh-monitor').addEventListener('click', loadDashboard);
+$('refresh-health').addEventListener('click', refreshHealth);
+$('refresh-events').addEventListener('click', () => loadEvents('all-events'));
+$('backup-export').addEventListener('click', exportEncryptedBackup);
+$('backup-import').addEventListener('click', importEncryptedBackup);
+$('copy-report').addEventListener('click', async () => {
+  try {
+    const result = await api('/dashboard/summary');
+    await navigator.clipboard.writeText(JSON.stringify({ generatedAt: new Date().toISOString(), summary: result.summary }, null, 2));
+    toast('تم نسخ تقرير الحالة.');
+  } catch (error) { toast('تعذر نسخ التقرير: ' + error.message); }
+});
+
 (async function init() {
-  try { if (!tg?.initData) throw new Error('افتح اللوحة من Telegram Mini App لتسجيل الدخول بأمان.'); await reloadStores(); await loadDevices(); $('connection').innerHTML = '<i></i> متصل'; $('connection').style.color = 'var(--ok)'; }
-  catch (error) { $('connection').textContent = 'غير متصل'; $('connection').style.color = 'var(--bad)'; $('store-grid').textContent = error.message; }
+  try {
+    if (!tg?.initData) throw new Error('افتح اللوحة من Telegram Mini App لتسجيل الدخول بأمان.');
+    await reloadStores();
+    populateStoreSelectors();
+    await Promise.all([loadDevices(), loadDashboard(), refreshHealth()]);
+    let previous = 'control';
+    try { previous = sessionStorage.getItem('trend2_active_tab') || 'control'; } catch {}
+    switchTab(previous);
+    $('connection').innerHTML = '<i></i> متصل'; $('connection').style.color = 'var(--ok)';
+  } catch (error) {
+    $('connection').textContent = 'غير متصل'; $('connection').style.color = 'var(--bad)';
+    $('store-grid').textContent = error.message;
+    $('worker-health-details').textContent = error.message;
+  }
 })();
