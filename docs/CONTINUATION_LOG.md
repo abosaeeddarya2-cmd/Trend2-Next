@@ -48,3 +48,15 @@
 - Added a visible store list sheet, an explicit product-image section that accurately reports the image worker is not implemented, and a persistent local browser navigation/error log capped at 100 events. These are not product-search lists or scan-result logs.
 - Added static regression checks for responsive panel geometry, persistent screen settings, desktop mode, compact browser controls, list/image entry points, and log persistence.
 - Physical-device layout, touch, desktop-site compatibility, keep-awake behavior and Android lifecycle still require verification on the user's phone. Scanner adapters and product image processing remain unimplemented; no live product history or product images are claimed.
+
+
+## Seven-section control center and shared server data — 20 Dec 2026
+
+- Retrieved and reviewed the legacy Trend2 branch handoff and Telegram control-center parity documentation. Used its seven section contract as the behavioral/UI reference only; no legacy code or database was imported into the Next runtime.
+- Rebuilt the Telegram Mini App into seven matching sections: Control, Links, Offers, Monitoring, More, Backup and Stores. Added bulk per-store link entry, listings and worker status views, owner event feed, and encrypted backup export/import UI.
+- Added Worker repository reads for D1 monitoring summary, saved listings with latest price evidence, and owner-scoped event history. Added authenticated APIs for summary/listings/events and persisted audit events for settings/store/link mutations.
+- Added bounded backup snapshot export and validated merge restore. Restore checks format/version, known stores, exact origin ownership, current store-settings schema, link/listing host ownership and observation fields. Restored store settings are forced disabled. Backup excludes device tokens, pair codes, Telegram secrets, command leases and delivery outbox to prevent credential leakage or duplicate old notifications.
+- Android overlay now has the same seven top-level tabs and uses the same Worker endpoints for links/listings/monitoring/events. It includes bulk link management, Android display controls (keep-screen-on while foreground, desktop viewport and page zoom), device/update diagnostics, and Android Storage Access Framework backup export/import.
+- Android and Mini App backup use the same versioned envelope: PBKDF2-SHA256 (310,000 iterations) + AES-256-GCM. Physical file I/O remains on Android SAF; browser file download/upload is used by the Telegram Mini App.
+- Automatic scanning remains deliberately disabled. This integration does not add an approved retailer adapter, a scan runner/queue, an image-fetch worker, or 24/7 background operation. Offers are empty unless genuine listing observations exist in D1. No fake products or images are generated.
+- Added cross-client regression contract checks and expanded Android static integration checks. GitHub Actions must run against the final commit before this delivery is considered build-verified; physical-device layout, touch, backup restore and live Telegram/Cloudflare tests remain outstanding.
