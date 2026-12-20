@@ -851,9 +851,16 @@ private fun pageDisplayScript(pageZoomPercent: Float, cardScalePercent: Float): 
             }
             style.textContent = '.p-card-wrppr,.product-card,.product-card-wrapper,.prdct-cntnr-wrppr{zoom:$cardZoom !important;}';
             if (window.__trend2CardScaleObserver) window.__trend2CardScaleObserver.disconnect();
-            window.__trend2CardScaleObserver = new MutationObserver(function () {
-              document.querySelectorAll('.p-card-wrppr,.product-card,.product-card-wrapper,.prdct-cntnr-wrppr').forEach(function (node) {
-                node.style.zoom = '$cardZoom';
+            var selectors = '.p-card-wrppr,.product-card,.product-card-wrapper,.prdct-cntnr-wrppr';
+            var applyCardZoom = function (root) {
+              if (!root || root.nodeType !== 1) return;
+              if (root.matches && root.matches(selectors)) root.style.zoom = '$cardZoom';
+              if (root.querySelectorAll) root.querySelectorAll(selectors).forEach(function (node) { node.style.zoom = '$cardZoom'; });
+            };
+            document.querySelectorAll(selectors).forEach(function (node) { node.style.zoom = '$cardZoom'; });
+            window.__trend2CardScaleObserver = new MutationObserver(function (records) {
+              records.forEach(function (record) {
+                record.addedNodes.forEach(applyCardZoom);
               });
             });
             window.__trend2CardScaleObserver.observe(document.documentElement, { childList: true, subtree: true });
