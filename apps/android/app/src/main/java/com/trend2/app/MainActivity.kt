@@ -1078,9 +1078,9 @@ private fun Trend2Browser() {
                             .verticalScroll(rememberScrollState())
                             .padding(
                                 start = 9.dp,
-                                top = if (expanded) 26.dp else 7.dp,
+                                top = if (expanded) 30.dp else 8.dp,
                                 end = 9.dp,
-                                bottom = if (expanded) 24.dp else 7.dp
+                                bottom = if (expanded) 28.dp else 8.dp
                             ),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
