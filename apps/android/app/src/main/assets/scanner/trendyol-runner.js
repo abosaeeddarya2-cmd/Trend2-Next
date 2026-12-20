@@ -369,7 +369,7 @@
   }
   function progressPayload(state) {
     return {
-      scanned:state.scanned,extracted:state.extracted,stored:state.stored,qualified:state.qualified,
+      scanned:state.scanned,extracted:state.extracted,stored:state.stored,serverStored:state.serverStored,qualified:state.qualified,
       enqueued:state.enqueued,steps:state.steps,cardNotFound:state.cardNotFound,
       priceNotFound:state.priceNotFound,otherRejected:state.otherRejected,
       discountUnknown:state.discountUnknown,duplicateAnchors:state.duplicateAnchors,
@@ -459,6 +459,7 @@
             var outcome = await sendBatch(batch,state);
             buffer.splice(0,batch.length);
             state.stored += Number(outcome.stored || 0);
+            state.serverStored += Number(outcome.serverStored || 0);
             state.qualified += Number(outcome.qualified || 0);
             state.enqueued += Number(outcome.enqueued || 0);
             event('progress',progressPayload(state));
@@ -500,6 +501,7 @@
         var lastOutcome = await sendBatch(lastBatch,state);
         buffer.splice(0,lastBatch.length);
         state.stored += Number(lastOutcome.stored || 0);
+        state.serverStored += Number(lastOutcome.serverStored || 0);
         state.qualified += Number(lastOutcome.qualified || 0);
         state.enqueued += Number(lastOutcome.enqueued || 0);
       } catch (error) {
@@ -531,7 +533,7 @@
     run = {
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
       speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps,maxDurationMs:duration,
-      startedAt:Date.now(),lastNewProductAt:Date.now(),discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,extracted:0,stored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
+      startedAt:Date.now(),lastNewProductAt:Date.now(),discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
     document.addEventListener('visibilitychange',onVisibilityChange);
     event('started',{sessionId:run.sessionId,speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps});
