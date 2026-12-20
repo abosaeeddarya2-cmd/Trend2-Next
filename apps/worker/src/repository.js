@@ -318,7 +318,7 @@ export class D1StoreRepository {
       .bind(status, messageId == null ? null : String(messageId), error, nowIso(), Number(updateId)).run();
   }
 
-  async reserveVisibleScanBatch({ sessionId, batchId, deviceId, storeId, pageUrl, productCount, createdAt }) {
+  async reserveVisibleScanBatch({ sessionId, batchId, deviceId, storeId, pageUrl, productCount, payloadHash, createdAt }) {
     if (!/^[A-Za-z0-9-]{8,80}$/.test(String(sessionId)) || !/^[A-Za-z0-9-]{8,100}$/.test(String(batchId)) ||
         !deviceId || !storeId || !pageUrl || !Number.isInteger(productCount) || productCount < 1 || productCount > 10) {
       return { ok: false, error: 'SCAN_SESSION_INPUT_INVALID' };
@@ -328,15 +328,17 @@ export class D1StoreRepository {
         this.db.prepare("DELETE FROM scan_sessions WHERE julianday(started_at) < julianday('now','-7 days')"),
         this.db.prepare('INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?) ON CONFLICT(session_id) DO NOTHING')
           .bind(sessionId, deviceId, storeId, pageUrl, createdAt, createdAt),
-        this.db.prepare('INSERT OR IGNORE INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)')
-          .bind(sessionId, batchId, deviceId, storeId, pageUrl, productCount, createdAt),
+        this.db.prepare('INSERT OR IGNORE INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,payload_hash,state,created_at) VALUES(?,?,?,?,?,?,?,\'reserved\',?)')
+          .bind(sessionId, batchId, deviceId, storeId, pageUrl, productCount, payloadHash, createdAt),
       ]);
       const inserted = Number(results[2]?.meta?.changes ?? 0);
       if (inserted === 0) {
-        const existing = await this.db.prepare('SELECT device_id,store_id,page_url,product_count FROM scan_session_batches WHERE session_id=? AND batch_id=?')
+        const existing = await this.db.prepare('SELECT device_id,store_id,page_url,product_count,payload_hash,state FROM scan_session_batches WHERE session_id=? AND batch_id=?')
           .bind(sessionId,batchId).first();
-        if (existing && existing.device_id === deviceId && existing.store_id === storeId && existing.page_url === pageUrl && Number(existing.product_count) === productCount) {
-          return { ok: true, duplicate: true };
+        if (existing && existing.device_id === deviceId && existing.store_id === storeId && existing.page_url === pageUrl &&
+            Number(existing.product_count) === productCount && existing.payload_hash === payloadHash) {
+          if (existing.state === 'completed') return { ok: true, duplicate: true };
+          return { ok: true, duplicate: false, retry: true };
         }
         return { ok: false, error: 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT' };
       }
@@ -350,6 +352,15 @@ export class D1StoreRepository {
       }
       throw error;
     }
+  }
+  async markVisibleScanBatchCompleted({ sessionId, batchId, deviceId, payloadHash }) {
+    const result = await this.db.prepare("UPDATE scan_session_batches SET state='completed' WHERE session_id=? AND batch_id=? AND device_id=? AND payload_hash=? AND state='reserved'")
+      .bind(sessionId,batchId,deviceId,payloadHash).run();
+    if (Number(result?.meta?.changes ?? 0) > 0) return { ok: true };
+    const existing = await this.db.prepare('SELECT state,payload_hash,device_id FROM scan_session_batches WHERE session_id=? AND batch_id=?')
+      .bind(sessionId,batchId).first();
+    return existing && existing.state === 'completed' && existing.payload_hash === payloadHash && existing.device_id === deviceId
+      ? { ok: true, duplicate: true } : { ok: false, error: 'SCAN_BATCH_COMPLETION_CONFLICT' };
   }
   async persistScannedObservations(rows) {
     if (!Array.isArray(rows) || rows.length < 1 || rows.length > 10) return { ok: false, error: 'SCAN_BATCH_SIZE_INVALID' };
