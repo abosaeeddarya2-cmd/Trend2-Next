@@ -611,8 +611,20 @@ private fun Trend2Browser() {
                                 scannerMessage="بدأ فحص الصفحة الظاهرة على الهاتف؛ لا يوجد متصفح على الخادم."
                                 postDeviceScanStatus("running",event)
                             }
-                            "paused" -> { scannerPaused=true; scannerMessage="الفحص متوقف مؤقتًا."; postDeviceScanStatus("paused",event) }
-                            "resumed" -> { scannerPaused=false; scannerMessage="استؤنف الفحص."; postDeviceScanStatus("running",event) }
+                            "paused" -> {
+                                scannerPaused = true
+                                scannerMessage = if (event.optString("pauseReason") == "PAGE_HIDDEN") {
+                                    "أُوقف الفحص مؤقتًا لأن الصفحة أو التطبيق أصبح في الخلفية؛ لا يجري فحص في الخلفية، وسيستأنف تلقائيًا عند العودة إلى التطبيق."
+                                } else {
+                                    "الفحص متوقف مؤقتًا بأمر المستخدم."
+                                }
+                                postDeviceScanStatus("paused",event)
+                            }
+                            "resumed" -> {
+                                scannerPaused = false
+                                scannerMessage = "استؤنف الفحص بعد عودة الصفحة إلى الواجهة."
+                                postDeviceScanStatus("running",event)
+                            }
                             "progress" -> {
                                 scannerMessage = "منتجات مرصودة " + event.optInt("scanned") + "؛ محاولات استخراج " + event.optInt("attempted") +
                                     "؛ مستخرج " + event.optInt("extracted") + "؛ قيد إعادة المحاولة " + event.optInt("pendingRetry") +
