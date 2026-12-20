@@ -109,6 +109,8 @@ private fun Trend2Browser() {
     var pageZoomPercent by remember { mutableFloatStateOf(browserPrefs.getFloat("page_zoom", 100f).coerceIn(50f, 200f)) }
     var cardScalePercent by remember { mutableFloatStateOf(browserPrefs.getFloat("card_scale", 100f).coerceIn(80f, 140f)) }
     var websiteNightMode by remember { mutableStateOf(browserPrefs.getBoolean("website_night_mode", false)) }
+    var devicePreferencesRevision by remember { mutableIntStateOf(0) }
+    var devicePreferencesMessage by remember { mutableStateOf("إعدادات هذا الجهاز محفوظة محليًا حتى تتم مزامنتها.") }
     var selectedPanelTab by remember { mutableStateOf(panelPrefs.getString("activeTab", "control") ?: "control") }
     var bulkLinkUrls by remember { mutableStateOf("") }
     var bulkLinkLabels by remember { mutableStateOf("") }
@@ -139,6 +141,34 @@ private fun Trend2Browser() {
     fun recordBrowserEvent(message: String) {
         browserLogs = saveBrowserLog(context, browserLogs, message)
     }
+    fun applyRemoteDevicePreferences(remote: JSONObject) {
+        val preferences = remote.optJSONObject("preferences") ?: JSONObject()
+        devicePreferencesRevision = remote.optInt("revision", 0)
+        expanded = preferences.optBoolean("panelExpanded", expanded)
+        panelWidth = preferences.optDouble("panelWidthDp", panelWidth.toDouble()).toFloat().coerceIn(260f, 420f)
+        keepScreenOn = preferences.optBoolean("keepScreenOn", keepScreenOn)
+        desktopMode = preferences.optBoolean("desktopMode", desktopMode)
+        websiteNightMode = preferences.optBoolean("websiteNightMode", websiteNightMode)
+        pageZoomPercent = preferences.optDouble("pageZoomPercent", pageZoomPercent.toDouble()).toFloat().coerceIn(50f, 200f)
+        cardScalePercent = preferences.optDouble("cardScalePercent", cardScalePercent.toDouble()).toFloat().coerceIn(80f, 140f)
+        val remoteResetAt = preferences.optLong("resetPanelPositionAt", 0L)
+        val appliedResetAt = panelPrefs.getLong("lastRemotePanelResetAt", 0L)
+        if (remoteResetAt > appliedResetAt) {
+            panelOffset = Offset.Zero
+            panelPrefs.edit().putLong("lastRemotePanelResetAt", remoteResetAt).apply()
+        }
+        devicePreferencesMessage = "تمت مزامنة إعدادات الجهاز من Telegram (الإصدار $devicePreferencesRevision)."
+        recordBrowserEvent("تمت مزامنة تفضيلات الجهاز من Telegram")
+    }
+    fun currentDevicePreferencesPayload(): JSONObject = JSONObject()
+        .put("panelExpanded", expanded)
+        .put("panelWidthDp", panelWidth.toInt().coerceIn(260, 420))
+        .put("keepScreenOn", keepScreenOn)
+        .put("desktopMode", desktopMode)
+        .put("websiteNightMode", websiteNightMode)
+        .put("pageZoomPercent", pageZoomPercent.toInt().coerceIn(50, 200))
+        .put("cardScalePercent", cardScalePercent.toInt().coerceIn(80, 140))
+        .put("resetPanelPositionAt", panelPrefs.getLong("lastRemotePanelResetAt", 0L))
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.trend2.backup")
     ) { uri ->
@@ -250,6 +280,20 @@ private fun Trend2Browser() {
                     synced.conflicts.isNotEmpty() -> "توجد تعارضات إعدادات تحتاج اختيارًا صريحًا: ${synced.conflicts.size}"
                     synced.failedCount == 0 -> "تمت مزامنة ملفات المتاجر من الخادم"
                     else -> "بقيت ${synced.failedCount} إعدادات محلية لم تتزامن؛ تحقق من الاتصال"
+                }
+                try {
+                    val remotePreferences = withContext(Dispatchers.IO) { fetchRemoteDevicePreferences(serverBase, deviceToken!!) }
+                    if (remotePreferences.optInt("revision", 0) == 0) {
+                        val initial = withContext(Dispatchers.IO) {
+                            updateRemoteDevicePreferences(serverBase, deviceToken!!, 0, currentDevicePreferencesPayload())
+                        }
+                        applyRemoteDevicePreferences(initial.getJSONObject("devicePreferences"))
+                        devicePreferencesMessage = "حُفظت الإعدادات المحلية كخط أساس لهذا الجهاز."
+                    } else {
+                        applyRemoteDevicePreferences(remotePreferences)
+                    }
+                } catch (preferenceError: Exception) {
+                    devicePreferencesMessage = "تعذر مزامنة إعدادات اللوحة: ${preferenceError.message ?: "خطأ"}"
                 }
             } catch (error: Exception) {
                 syncMessage = "تعذر التزامن: ${error.message ?: "خطأ اتصال"}"
