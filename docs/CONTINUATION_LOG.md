@@ -152,3 +152,16 @@
 - Added Worker tests for authenticated visible-page ingestion, host/batch limits, disabled monitoring, evidence rejection, queue publication, per-session product/batch caps, duplicate batches and HTTPS-only host validation. Parser tests and JavaScript syntax checks are included in CI.
 - Not yet verified: GitHub Actions on this feature branch, Android Gradle compile/install/physical taps, Android battery/Doze behavior, actual Trendyol live DOM, staging D1 migration, deployed Worker binding configuration or live Telegram receipt. No APK release or deployment is claimed.
 - Still pending in separate milestones: legacy Room v4 / encrypted THBK importer with count reconciliation, saved-link rotation/cursors, full Telegram scan start/pause/stop and status controls for visible/manual work, price-history drop alerts, image delivery, Amazon source/policy approval, independent adapters for other retailers, staging/live operations and physical Android test matrix. Preserve old app/database/backups unchanged.
+
+
+## 2026-12-20 — Feature branch CI #128 result
+
+- Commit: `bce7c6c234616b3030601ed1982ca02a2a259c50`.
+- Workflow run: [50596084918](https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/50596084918).
+- Source and contract verification: SUCCESS.
+- Android debug APK: SUCCESS; package ID and debug signature verified; SHA-256 generated; artifact uploaded.
+- Source and Cloudflare Worker packaging: SUCCESS.
+- This is CI verification only. No APK was installed on a physical phone and no staging D1, deployed Worker, Telegram webhook or live Trendyol page was tested.
+- Resource budget includes six-hour suppression of unchanged-price observations: price changes are persisted immediately; unchanged snapshots are not written more than once per six hours for the same offer identity.
+- README distinguishes the visible-page manual Trendyol proof of concept from the not-yet-configured server-side/scheduled runner. The health field scannerConfigured=false remains intentionally unchanged.
+- PR #1 remains DRAFT and is not merged. `main` and legacy Trend2 are unchanged.
