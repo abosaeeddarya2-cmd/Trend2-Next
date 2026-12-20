@@ -45,6 +45,17 @@ class SearchUrlPolicyTest {
         )
     }
 
+    @Test fun acceptsPastedHostAndSafeHttpUpgrade() {
+        assertEquals(
+            "https://www.trendyol.com/sr?q=phone",
+            SearchUrlPolicy.validate("trendyol", "www.trendyol.com/sr?q=phone", trendyolHosts)
+        )
+        assertEquals(
+            "https://www.trendyol.com/sr?q=phone",
+            SearchUrlPolicy.validate("trendyol", "http://trendyol.com/sr?q=phone", trendyolHosts)
+        )
+    }
+
     @Test fun stripsClipboardWrappersAndAcceptsSearchAliases() {
         assertEquals(
             "https://www.trendyol.com/arama?q=telefon",
