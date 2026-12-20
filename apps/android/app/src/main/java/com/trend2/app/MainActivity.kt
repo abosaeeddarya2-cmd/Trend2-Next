@@ -383,135 +383,265 @@ private fun Trend2Browser() {
                         TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "طي" else "فتح") }
                     }
                     if (expanded) {
-                        Text(if (loading) "تحميل الصفحة…" else "${readinessArabic(selectedStore.readiness)} · الفحص الآلي غير متاح قبل الاعتماد", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        val tabs = listOf("control" to "التحكم", "links" to "الروابط", "offers" to "العروض", "monitor" to "المراقبة", "more" to "المزيد", "backup" to "النسخ", "stores" to "المتاجر")
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            stores.forEach { item ->
-                                FilterChip(selected = selectedStoreId == item.id, onClick = { selectedStoreId = item.id }, label = { Text(item.name, maxLines = 1) })
+                            tabs.forEach { (id, label) ->
+                                FilterChip(selected = selectedPanelTab == id, onClick = { selectedPanelTab = id }, label = { Text(label, maxLines = 1, softWrap = false) })
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.weight(1f)) {
-                                Text("إعدادات المتجر", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        when (selectedPanelTab) {
+                            "control" -> {
+                                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF283342)), modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                        Text("■ Hunter — حالة التشغيل", color = Color.White, fontWeight = FontWeight.Bold)
+                                        Text("الفحص الآلي غير متاح: لا يوجد Scanner أو Runner منشور في هذه النسخة.", color = Orange, style = MaterialTheme.typography.bodySmall)
+                                        Button(onClick = { }, enabled = false, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9F3336))) { Text("بدء / إيقاف Hunter — المحرك غير مهيأ") }
+                                        Text("المتجر الحالي: " + selectedStore.name + " · " + readinessArabic(selectedStore.readiness), color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("إبقاء الشاشة مضاءة", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                        Text("يعمل فقط أثناء ظهور التطبيق، ولا يتجاوز قيود Doze.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Switch(checked = keepScreenOn, onCheckedChange = { keepScreenOn = it; recordBrowserEvent(if (it) "تم تفعيل إبقاء الشاشة مضاءة" else "تم إيقاف إبقاء الشاشة مضاءة") })
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("وضع سطح المكتب", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                        Text("تغيير User-Agent وعرض الصفحة مع إعادة التحميل.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Switch(checked = desktopMode, onCheckedChange = { desktopMode = it; recordBrowserEvent(if (it) "تم تفعيل وضع سطح المكتب" else "تم إيقاف وضع سطح المكتب") })
+                                }
+                                Text("تكبير وتصغير صفحة المتجر", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                Slider(value = pageZoomPercent, onValueChange = { pageZoomPercent = it }, valueRange = 50f..200f, steps = 29)
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text("50%", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    Text(pageZoomPercent.toInt().toString() + "%", color = Orange)
+                                    Text("200%", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                }
+                                OutlinedButton(onClick = { pageZoomPercent = 100f }, modifier = Modifier.fillMaxWidth()) { Text("استعادة تكبير الصفحة 100%") }
                             }
-                            OutlinedButton(onClick = { showPairing = true }, modifier = Modifier.weight(1f)) {
-                                Text(if (deviceToken.isNullOrBlank()) "ربط الخادم" else "حالة الربط", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        Button(
-                            onClick = { /* no active adapter has passed release gates */ },
-                            enabled = false,
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("بدء الفحص غير متاح قبل اعتماد محرك المتجر") }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(onClick = { showStoresSheet = true }, modifier = Modifier.weight(1f)) { Text("القوائم", maxLines = 1) }
-                            OutlinedButton(onClick = { showImagesSheet = true }, modifier = Modifier.weight(1f)) { Text("الصور", maxLines = 1) }
-                            OutlinedButton(onClick = { showLogsSheet = true }, modifier = Modifier.weight(1f)) { Text("السجلات", maxLines = 1) }
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.weight(1f)) {
-                                Text("إبقاء الشاشة مضاءة", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                                Text("يظل الهاتف مستيقظًا أثناء بقاء التطبيق ظاهرًا", color = Muted, style = MaterialTheme.typography.labelSmall)
-                            }
-                            Switch(checked = keepScreenOn, onCheckedChange = {
-                                keepScreenOn = it
-                                recordBrowserEvent(if (it) "تم تفعيل إبقاء الشاشة مضاءة" else "تم إيقاف إبقاء الشاشة مضاءة")
-                            })
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.weight(1f)) {
-                                Text("وضع سطح المكتب", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                                Text("يغيّر هوية المتصفح وعرض الصفحة؛ قد تتطلب بعض المواقع إعادة تسجيل الدخول", color = Muted, style = MaterialTheme.typography.labelSmall)
-                            }
-                            Switch(checked = desktopMode, onCheckedChange = {
-                                desktopMode = it
-                                recordBrowserEvent(if (it) "تم تفعيل وضع سطح المكتب" else "تم إيقاف وضع سطح المكتب")
-                            })
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    if (serverBase.isBlank() || deviceToken.isNullOrBlank()) {
-                                        syncMessage = "اربط الجهاز بالخادم أولًا لتحديث قائمة المتاجر."
-                                    } else {
-                                        syncMessage = "جارٍ تحديث المتاجر والإعدادات…"
-                                        try {
-                                            val remote = withContext(Dispatchers.IO) { fetchRemoteStores(serverBase, deviceToken!!) }
-                                            val synced = withContext(Dispatchers.IO) { syncPendingStoreProfiles(context, serverBase, deviceToken!!, remote) }
-                                            stores = synced.profiles
-                                            syncConflictIds = synced.conflicts
-                                            if (stores.none { it.id == selectedStoreId }) selectedStoreId = stores.firstOrNull()?.id ?: "trendyol"
-                                            syncMessage = when {
-                                                synced.conflicts.isNotEmpty() -> "تم التحديث؛ توجد ${synced.conflicts.size} تعارضات تحتاج قرارك."
-                                                synced.failedCount == 0 -> "تم تحديث قائمة المتاجر والإعدادات من الخادم."
-                                                else -> "تم التحديث مع بقاء ${synced.failedCount} إعدادات محلية غير متزامنة."
+                            "links" -> {
+                                Text("مدير الروابط — " + selectedStore.name, color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("كل رابط في سطر. يتم التحقق من نطاق المتجر في الخادم قبل الحفظ.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                OutlinedTextField(value = bulkLinkUrls, onValueChange = { bulkLinkUrls = it }, modifier = Modifier.fillMaxWidth(), label = { Text("روابط البحث HTTPS") }, minLines = 3, maxLines = 5)
+                                OutlinedTextField(value = bulkLinkLabels, onValueChange = { bulkLinkLabels = it }, modifier = Modifier.fillMaxWidth(), label = { Text("أسماء الروابط — اختياري وبنفس الترتيب") }, minLines = 2, maxLines = 3)
+                                Button(onClick = {
+                                    scope.launch {
+                                        val urls = bulkLinkUrls.lines().map { it.trim() }.filter { it.isNotBlank() }
+                                        val labels = bulkLinkLabels.lines().map { it.trim() }
+                                        if (urls.isEmpty()) { linksMessage = "أدخل رابطًا واحدًا على الأقل."; return@launch }
+                                        if (urls.size > 50) { linksMessage = "الحد الأقصى 50 رابطًا في العملية الواحدة."; return@launch }
+                                        if (serverBase.isBlank() || deviceToken.isNullOrBlank()) { linksMessage = "اربط الجهاز بالخادم أولًا."; return@launch }
+                                        linksMessage = "جارٍ التحقق والحفظ…"
+                                        var saved = 0; val errors = mutableListOf<String>()
+                                        for ((index, url) in urls.withIndex()) {
+                                            try {
+                                                val body = JSONObject().put("url", url).put("label", labels.getOrNull(index) ?: "")
+                                                withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/stores/" + selectedStore.id + "/links", "POST", deviceToken, body) }
+                                                saved++
+                                            } catch (error: Exception) { errors += "سطر " + (index + 1) + ": " + error.message }
+                                        }
+                                        linksMessage = "حُفظ " + saved + " من " + urls.size + " رابطًا." + if (errors.isEmpty()) "" else " " + errors.take(3).joinToString("؛ ")
+                                        remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStore.id) }
+                                        if (saved > 0) bulkLinkUrls = ""
+                                    }
+                                }, enabled = !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) { Text("تحليل الروابط وحفظها") }
+                                Text(linksMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                Text("روابط محفوظة: " + remoteLinks.size, color = Color.White, fontWeight = FontWeight.Bold)
+                                if (remoteLinks.isEmpty()) Text("لا توجد روابط محملة لهذا المتجر.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                remoteLinks.forEachIndexed { index, link ->
+                                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)), modifier = Modifier.fillMaxWidth()) {
+                                        Column(Modifier.padding(8.dp)) {
+                                            Text(link.optString("label"), color = Color.White, fontWeight = FontWeight.Bold)
+                                            Text(link.optString("url"), color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 2)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                TextButton(onClick = {
+                                                    scope.launch {
+                                                        try {
+                                                            withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/links/" + link.optString("linkId"), "PATCH", deviceToken, JSONObject().put("enabled", !link.optBoolean("enabled", true))) }
+                                                            remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStore.id) }
+                                                        } catch (error: Exception) { linksMessage = error.message ?: "فشل تحديث الرابط" }
+                                                    }
+                                                }) { Text(if (link.optBoolean("enabled", true)) "إيقاف" else "تفعيل") }
+                                                TextButton(onClick = {
+                                                    scope.launch {
+                                                        try {
+                                                            withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/links/" + link.optString("linkId"), "DELETE", deviceToken) }
+                                                            remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStore.id) }
+                                                        } catch (error: Exception) { linksMessage = error.message ?: "فشل حذف الرابط" }
+                                                    }
+                                                }) { Text("حذف", color = Orange) }
+                                                TextButton(enabled = index > 0, onClick = {
+                                                    scope.launch {
+                                                        try {
+                                                            val ids = remoteLinks.map { it.optString("linkId") }.toMutableList()
+                                                            val temp = ids[index - 1]; ids[index - 1] = ids[index]; ids[index] = temp
+                                                            withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/stores/" + selectedStore.id + "/links/order", "PUT", deviceToken, JSONObject().put("linkIds", org.json.JSONArray(ids))) }
+                                                            remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStore.id) }
+                                                        } catch (error: Exception) { linksMessage = error.message ?: "فشل تغيير الترتيب" }
+                                                    }
+                                                }) { Text("↑") }
+                                                TextButton(enabled = index < remoteLinks.lastIndex, onClick = {
+                                                    scope.launch {
+                                                        try {
+                                                            val ids = remoteLinks.map { it.optString("linkId") }.toMutableList()
+                                                            val temp = ids[index + 1]; ids[index + 1] = ids[index]; ids[index] = temp
+                                                            withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/stores/" + selectedStore.id + "/links/order", "PUT", deviceToken, JSONObject().put("linkIds", org.json.JSONArray(ids))) }
+                                                            remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStore.id) }
+                                                        } catch (error: Exception) { linksMessage = error.message ?: "فشل تغيير الترتيب" }
+                                                    }
+                                                }) { Text("↓") }
                                             }
-                                        } catch (error: Exception) {
-                                            syncMessage = "فشل تحديث المتاجر: ${error.message ?: "خطأ اتصال"}"
                                         }
                                     }
                                 }
-                            },
-                            enabled = !deviceToken.isNullOrBlank(),
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("تحديث قائمة المتاجر والإعدادات") }
-                        Text(syncMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    if (serverBase.isBlank()) {
-                                        updateMessage = "اربط التطبيق بعنوان خادم التحديثات أولًا."
-                                    } else {
-                                        updateBusy = true
-                                        updateMessage = "جارٍ التحقق من الإصدار…"
-                                        try {
-                                            val installedVersionCode = AppUpdater.installedVersionCode(context)
-                                            val manifest = withContext(Dispatchers.IO) { AppUpdater.check(serverBase, context.packageName, installedVersionCode) }
-                                            updateManifest = manifest
-                                            downloadedUpdatePath = ""
-                                            updateMessage = if (manifest == null) "لا يوجد إصدار أحدث منشور حاليًا." else "${if (manifest.mandatory || installedVersionCode < manifest.minSupportedVersionCode) "تحديث مطلوب" else "يتوفر تحديث"}: ${manifest.versionName} (بناء ${manifest.versionCode}). ${manifest.releaseNotes}"
-                                        } catch (error: Exception) {
-                                            updateMessage = "تعذر التحقق من التحديث: ${error.message ?: "خطأ اتصال"}"
-                                        } finally { updateBusy = false }
+                            }
+                            "offers" -> {
+                                Text("العروض وصور المنتجات", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("سياسة الصور ثابتة: تحميل الصورة بعد التأهل والحفظ فقط. لا يوجد ماسح أو عامل صور إنتاجي منشور.", color = Orange, style = MaterialTheme.typography.bodySmall)
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        try { remoteListings = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStore.id) } }
+                                        catch (error: Exception) { updateMessage = "تعذر تحميل المنتجات: " + error.message }
+                                    }
+                                }, enabled = !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) { Text("تحديث قائمة المنتجات") }
+                                if (remoteListings.isEmpty()) Text("لا توجد منتجات محفوظة حاليًا؛ لن نعرض بطاقات تجريبية.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                remoteListings.forEach { item ->
+                                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)), modifier = Modifier.fillMaxWidth()) {
+                                        Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
+                                            val minor = item.optLong("latestPriceMinor", -1L)
+                                            Text(if (minor > 0) (minor / 100.0).toString() + " " + item.optString("currency", "TRY") else "السعر غير متاح", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                            Text(if (item.optBoolean("latestConfirmed", false)) "آخر سعر مؤكد" else "لا يوجد سعر مؤكد", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                            TextButton(onClick = { loadAddress(webView, item.optString("url")) }) { Text("فتح صفحة المنتج") }
+                                            if (item.optString("imageUrl").startsWith("https://")) TextButton(onClick = { loadAddress(webView, item.optString("imageUrl")) }) { Text("فتح الصورة الأصلية") }
+                                        }
                                     }
                                 }
-                            }, enabled = !updateBusy, modifier = Modifier.fillMaxWidth()
-                        ) { Text(if (updateBusy) "جارٍ التحقق…" else "التحقق من تحديث التطبيق") }
-                        if (updateManifest != null) {
-                            Button(
-                                onClick = {
+                            }
+                            "monitor" -> {
+                                Text("لوحة المراقبة من قاعدة الخادم", color = Color.White, fontWeight = FontWeight.Bold)
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        try {
+                                            dashboardSummary = withContext(Dispatchers.IO) { fetchDashboardSummary(serverBase, deviceToken!!).getJSONObject("summary") }
+                                            serverEvents = withContext(Dispatchers.IO) { fetchServerEvents(serverBase, deviceToken!!, 50) }
+                                        } catch (error: Exception) { syncMessage = "تعذر تحديث المراقبة: " + error.message }
+                                    }
+                                }, enabled = !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) { Text("تحديث المراقبة") }
+                                val summary = dashboardSummary
+                                if (summary == null) Text("اربط الجهاز بالخادم ثم حدّث المؤشرات.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                else {
+                                    val metrics = listOf(
+                                        "بطاقات محفوظة" to summary.optInt("listings"),
+                                        "ملاحظات الأسعار" to summary.optInt("observations"),
+                                        "أسعار مؤكدة" to summary.optInt("confirmedObservations"),
+                                        "روابط معرفة" to summary.optInt("links"),
+                                        "روابط مفعلة" to summary.optInt("enabledLinks"),
+                                        "أحداث الخادم" to summary.optInt("events")
+                                    )
+                                    metrics.chunked(2).forEach { pair ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
+                                            pair.forEach { metric ->
+                                                Card(Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = Color(0xFF283342))) {
+                                                    Column(Modifier.padding(9.dp)) {
+                                                        Text(metric.second.toString(), color = Orange, style = MaterialTheme.typography.titleLarge)
+                                                        Text(metric.first, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text("حالة الماسح: غير مهيأ · " + summary.optString("scannerStatus", "NOT_IMPLEMENTED"), color = Orange, style = MaterialTheme.typography.labelSmall)
+                                }
+                                Text("آخر أحداث الخادم", color = Color.White, fontWeight = FontWeight.Bold)
+                                if (serverEvents.isEmpty()) Text("لا توجد أحداث مسجلة بعد.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                serverEvents.take(30).forEach { event -> Text(event.optString("createdAt") + " · " + event.optString("eventType") + " · " + event.optString("severity"), color = Muted, style = MaterialTheme.typography.labelSmall) }
+                            }
+                            "more" -> {
+                                Text("الاتصال والتشخيص", color = Color.White, fontWeight = FontWeight.Bold)
+                                OutlinedButton(onClick = { showPairing = true }, modifier = Modifier.fillMaxWidth()) { Text(if (deviceToken.isNullOrBlank()) "ربط الخادم" else "حالة ربط الخادم") }
+                                Text(syncMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        if (serverBase.isBlank()) updateMessage = "اربط التطبيق بعنوان خادم التحديثات أولًا."
+                                        else {
+                                            updateBusy = true; updateMessage = "جارٍ التحقق من الإصدار…"
+                                            try {
+                                                val installed = AppUpdater.installedVersionCode(context)
+                                                updateManifest = withContext(Dispatchers.IO) { AppUpdater.check(serverBase, context.packageName, installed) }
+                                                downloadedUpdatePath = ""
+                                                updateMessage = if (updateManifest == null) "لا يوجد إصدار أحدث." else "يتوفر الإصدار " + updateManifest!!.versionName
+                                            } catch (error: Exception) { updateMessage = "تعذر التحقق: " + error.message }
+                                            finally { updateBusy = false }
+                                        }
+                                    }
+                                }, enabled = !updateBusy, modifier = Modifier.fillMaxWidth()) { Text(if (updateBusy) "جارٍ التحقق…" else "التحقق من تحديث التطبيق") }
+                                if (updateManifest != null) Button(onClick = {
                                     scope.launch {
                                         updateBusy = true
-                                        updateMessage = "جارٍ تنزيل حزمة التحديث والتحقق من بصمتها…"
                                         try {
                                             val apk = withContext(Dispatchers.IO) { AppUpdater.download(context, updateManifest!!) }
                                             downloadedUpdatePath = apk.absolutePath
-                                            updateMessage = "اكتمل التنزيل والتحقق من SHA-256. اضغط تثبيت، ثم وافق من مثبت Android."
-                                        } catch (error: Exception) {
-                                            updateMessage = "فشل تنزيل التحديث أو التحقق منه: ${error.message ?: "خطأ"}"
-                                        } finally { updateBusy = false }
+                                            updateMessage = "تم تنزيل الحزمة والتحقق من بصمتها."
+                                        } catch (error: Exception) { updateMessage = "فشل التنزيل: " + error.message }
+                                        finally { updateBusy = false }
                                     }
-                                }, enabled = !updateBusy, modifier = Modifier.fillMaxWidth()
-                            ) { Text("تنزيل التحديث ${updateManifest!!.versionName}") }
-                        }
-                        if (downloadedUpdatePath.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = {
-                                    try {
-                                        AppUpdater.install(context, java.io.File(downloadedUpdatePath))
-                                        updateMessage = "فتح مثبت Android؛ أكمل الموافقة لتثبيت التحديث."
-                                    } catch (error: Exception) {
-                                        updateMessage = if (error.message == "INSTALL_PERMISSION_REQUIRED") "امنح Trend2 إذن تثبيت التطبيقات من هذا المصدر، ثم اضغط تثبيت مجددًا." else "تعذر فتح مثبت Android: ${error.message}"
+                                }, enabled = !updateBusy, modifier = Modifier.fillMaxWidth()) { Text("تنزيل التحديث " + updateManifest!!.versionName) }
+                                if (downloadedUpdatePath.isNotBlank()) OutlinedButton(onClick = {
+                                    try { AppUpdater.install(context, java.io.File(downloadedUpdatePath)); updateMessage = "أكمل الموافقة في مثبت Android." }
+                                    catch (error: Exception) { updateMessage = "تعذر التثبيت: " + error.message }
+                                }, modifier = Modifier.fillMaxWidth()) { Text("تثبيت التحديث") }
+                                Text(updateMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                OutlinedButton(onClick = { showLogsSheet = true }, modifier = Modifier.fillMaxWidth()) { Text("سجل المتصفح المحلي (" + browserLogs.size + ")") }
+                                serverEvents.take(15).forEach { event -> Text(event.optString("createdAt") + " · " + event.optString("eventType"), color = Muted, style = MaterialTheme.typography.labelSmall) }
+                            }
+                            "backup" -> {
+                                Text("النسخ الاحتياطي المشفر والاستعادة", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("النسخة تشمل ملفات المتاجر والروابط والمنتجات وملاحظات الأسعار. لا تشمل رموز الأجهزة أو طابور رسائل Telegram أو أسرار الخادم.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                OutlinedTextField(value = backupPassword, onValueChange = { backupPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("كلمة مرور النسخة — 12 حرفًا على الأقل") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                                Button(onClick = {
+                                    scope.launch {
+                                        if (backupPassword.length < 12) { backupStatus = "استخدم كلمة مرور من 12 حرفًا على الأقل."; return@launch }
+                                        if (serverBase.isBlank() || deviceToken.isNullOrBlank()) { backupStatus = "اربط الجهاز بالخادم أولًا."; return@launch }
+                                        try {
+                                            backupStatus = "جارٍ استخراج بيانات الخادم وتشفيرها…"
+                                            val export = withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/backup/export", "GET", deviceToken) }
+                                            pendingBackupEnvelope = withContext(Dispatchers.IO) { encryptBackupEnvelope(export.getJSONObject("backup").toString(), backupPassword) }
+                                            exportBackupLauncher.launch("Trend2-Next-Backup.trend2backup")
+                                        } catch (error: Exception) { backupStatus = "فشل إنشاء النسخة: " + error.message }
                                     }
-                                }, modifier = Modifier.fillMaxWidth()
-                            ) { Text("تثبيت التحديث") }
+                                }, enabled = !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) { Text("حفظ نسخة احتياطية مشفرة") }
+                                OutlinedButton(onClick = { importBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "application/vnd.trend2.backup")) }, enabled = !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) { Text("استعادة نسخة احتياطية") }
+                                Text(backupStatus, color = Muted, style = MaterialTheme.typography.labelSmall)
+                            }
+                            "stores" -> {
+                                Text("مركز إعدادات المتاجر — إعداد مستقل لكل متجر", color = Color.White, fontWeight = FontWeight.Bold)
+                                stores.forEach { item ->
+                                    OutlinedButton(onClick = { selectedStoreId = item.id }, modifier = Modifier.fillMaxWidth()) {
+                                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+                                            Text(item.name, color = if (item.id == selectedStoreId) Orange else Color.White, fontWeight = FontWeight.Bold)
+                                            Text(readinessArabic(item.readiness), color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                                OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth()) { Text("إعدادات " + selectedStore.name) }
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        try {
+                                            val remote = withContext(Dispatchers.IO) { fetchRemoteStores(serverBase, deviceToken!!) }
+                                            stores = remote
+                                            syncMessage = "تم تحديث ملفات المتاجر من الخادم."
+                                        } catch (error: Exception) { syncMessage = "فشل تحديث المتاجر: " + error.message }
+                                    }
+                                }, enabled = !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) { Text("تحديث المتاجر") }
+                            }
                         }
-                        Text(updateMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
-                        if (navigationError.isNotBlank()) Text(navigationError, color = Orange, style = MaterialTheme.typography.labelSmall)
                         Text("عرض اللوحة", color = Muted, style = MaterialTheme.typography.labelSmall)
                         Slider(value = panelWidth.coerceIn(260f, 420f), onValueChange = { panelWidth = it }, valueRange = 260f..420f, steps = 7)
-                        Text("يمكن تمرير محتوى اللوحة رأسيًا. اسحب من مقبض ⠿ لتحريكها، ويُحفظ العرض والموضع والحالة.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        Text("اسحب من مقبض ⠿ لتحريك اللوحة؛ المحتوى قابل للتمرير ويحفظ موضعه وحجمه والقسم المفتوح.", color = Muted, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
