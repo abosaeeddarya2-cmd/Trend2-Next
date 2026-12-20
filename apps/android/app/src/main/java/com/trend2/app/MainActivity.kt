@@ -132,7 +132,11 @@ private fun PanelResizeGrip(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { Trend2Browser() }
+        setContent {
+            val baseDensity = LocalDensity.current
+            val compactDensity = Density(baseDensity.density, fontScale = (baseDensity.fontScale * 0.92f).coerceAtLeast(0.85f))
+            CompositionLocalProvider(LocalDensity provides compactDensity) { Trend2Browser() }
+        }
     }
 }
 
@@ -567,9 +571,16 @@ private fun Trend2Browser() {
                             "paused" -> { scannerPaused=true; scannerMessage="الفحص متوقف مؤقتًا."; postDeviceScanStatus("paused",event) }
                             "resumed" -> { scannerPaused=false; scannerMessage="استؤنف الفحص."; postDeviceScanStatus("running",event) }
                             "progress" -> {
-                                scannerMessage = "فُحص " + event.optInt("scanned") + " منتج؛ حُفظ " + event.optInt("stored") +
-                                    "؛ خصم مؤكد " + event.optInt("qualified") + "؛ خطوات التمرير " + event.optInt("steps")
+                                scannerMessage = "اكتشف " + event.optInt("scanned") + " رابطًا؛ استخرج " + event.optInt("extracted") +
+                                    "؛ حفظ " + event.optInt("stored") + "؛ خصم مؤكد " + event.optInt("qualified") +
+                                    "؛ بطاقة غير معروفة " + event.optInt("cardNotFound") + "؛ سعر غير موجود " + event.optInt("priceNotFound") +
+                                    "؛ تكرار روابط " + event.optInt("duplicateAnchors") + "؛ تمرير " + event.optInt("steps")
                                 postDeviceScanStatus(if(scannerPaused) "paused" else "running",event)
+                            }
+                            "upload-error" -> {
+                                scannerMessage = "فشل تسليم دفعة للحفظ: " + event.optString("uploadError","غير معروف") +
+                                    "؛ منتجات لم يثبت حفظها: " + event.optInt("uploadFailed")
+                                recordBrowserEvent(scannerMessage)
                             }
                             "finished" -> {
                                 scannerBusy = false
@@ -581,12 +592,24 @@ private fun Trend2Browser() {
                                     "TIME_BUDGET_REACHED" -> "انتهت مهلة 120 ثانية"
                                     "PAGE_HIDDEN" -> "توقّف لأن الصفحة أصبحت مخفية"
                                     "CHALLENGE_DETECTED" -> "توقّف بسبب صفحة تحقق/حماية"
+                                    "BATCH_UPLOAD_FAILED" -> "فشل حفظ دفعة؛ لم تُحسب كمنتجات محفوظة"
                                     "USER_STOP" -> "أوقفته يدويًا"
                                     else -> event.optString("reason", "اكتمل الفحص")
                                 }
-                                scannerMessage = reason + "؛ فُحص " + event.optInt("scanned") +
-                                    "، حُفظ " + event.optInt("stored") + "، مؤكد " + event.optInt("qualified")
-                                recordBrowserEvent("انتهى ماسح Trendyol: " + reason)
+                                val extracted = event.optInt("extracted")
+                                val cardMiss = event.optInt("cardNotFound")
+                                val priceMiss = event.optInt("priceNotFound")
+                                val uploadMiss = event.optInt("uploadFailed")
+                                val samples = event.optJSONArray("unresolvedSamples")
+                                val sampleText = if (samples == null || samples.length() == 0) "" else
+                                    "؛ أمثلة غير مستخرجة: " + (0 until minOf(samples.length(), 5)).mapNotNull { index ->
+                                        samples.optJSONObject(index)?.let { it.optString("listingId") + "=" + it.optString("reason") }
+                                    }.joinToString("، ")
+                                scannerMessage = reason + "؛ روابط " + event.optInt("scanned") +
+                                    "، مستخرج " + extracted + "، محفوظ " + event.optInt("stored") +
+                                    "، خصم مؤكد " + event.optInt("qualified") + "، فشل البطاقة " + cardMiss +
+                                    "، فشل السعر " + priceMiss + "، غير محفوظ " + uploadMiss + sampleText
+                                recordBrowserEvent("انتهى ماسح Trendyol: " + scannerMessage)
                                 val terminalState=if(event.optString("reason") in setOf("USER_STOP","REMOTE_STOP")) "stopped" else "completed"
                                 postDeviceScanStatus(terminalState,event,
                                     event.optString("reason").takeIf { it !in setOf("COMPLETED","PAGE_END_CONFIRMED","PRODUCT_BUDGET_REACHED","SCROLL_BUDGET_REACHED","TIME_BUDGET_REACHED","USER_STOP","REMOTE_STOP") })
