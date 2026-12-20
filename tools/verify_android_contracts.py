@@ -57,6 +57,8 @@ checks = {
     "android_posts_structured_scan_diagnostics_to_worker": '.put("diagnostics",JSONObject()' in source and '.put("cardNotFound"' in source and '.put("uploadFailed"' in source and '.put("serverStored"' in source,
     "android_local_scan_outbox_has_no_ten_batch_cap_but_is_byte_bounded": "MAX_PENDING_SCAN_QUEUE_BYTES = 8 * 1024 * 1024" in local_store and "LOCAL_SCAN_QUEUE_STORAGE_LIMIT" in local_store and "batches.length() < 10" not in local_store,
     "android_local_backup_validates_pending_batches_by_bytes_not_count": "LOCAL_BACKUP_PENDING_QUEUE_TOO_LARGE" in local_store and "batches.length() <= 10" not in local_store and "LOCAL_BACKUP_PENDING_BATCHES_INVALID" in local_store,
+    "android_legacy_discount_percent_scale_is_normalized": "if (raw > 100.0 && raw <= 1000.0) raw / 10.0" in source and "normalizeDiscountPercent(settings.optDouble" in source,
+    "android_manual_trendyol_scan_uses_extended_budget": source.count('"maxScrollSteps", 50).put("maxDurationMs", 600000)') >= 2 and '"maxScrollSteps",10).put("maxDurationMs",120000)' not in source,
     "android_archives_server_rejected_scan_products_locally": "markBatchRejected" in local_store and "rejected_scan_batches" in local_store and "rejectedBatches" in local_store and '"localRejected"' in source,
     "android_scanner_separates_local_and_server_product_counts": 'put("stored", storedLocal)' in source and 'put("serverStored", serverStored)' in source and "state.serverStored" in scanner,
     "android_scanner_uses_one_batch_of_ten_and_waits_for_ack": "buffer.length >= 10" in scanner and "ackBatch:ackBatch" in scanner and "NATIVE_BATCH_ACK_TIMEOUT" in scanner,
