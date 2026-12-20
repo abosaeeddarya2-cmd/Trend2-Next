@@ -614,10 +614,12 @@ private fun Trend2Browser() {
                             "paused" -> { scannerPaused=true; scannerMessage="الفحص متوقف مؤقتًا."; postDeviceScanStatus("paused",event) }
                             "resumed" -> { scannerPaused=false; scannerMessage="استؤنف الفحص."; postDeviceScanStatus("running",event) }
                             "progress" -> {
-                                scannerMessage = "اكتشف " + event.optInt("scanned") + " رابطًا؛ استخرج " + event.optInt("extracted") +
+                                scannerMessage = "منتجات مرصودة " + event.optInt("scanned") + "؛ محاولات استخراج " + event.optInt("attempted") +
+                                    "؛ مستخرج " + event.optInt("extracted") + "؛ قيد إعادة المحاولة " + event.optInt("pendingRetry") +
                                     "؛ حفظ محلي " + event.optInt("stored") + "؛ قبل الخادم " + event.optInt("serverStored") +
                                     "؛ خصم مؤكد " + event.optInt("qualified") +
                                     "؛ بطاقة غير معروفة " + event.optInt("cardNotFound") + "؛ سعر غير موجود " + event.optInt("priceNotFound") +
+                                    "؛ آخر سبب " + event.optString("lastFailureReason", "—") +
                                     "؛ تكرار روابط " + event.optInt("duplicateAnchors") + "؛ تمرير " + event.optInt("steps")
                                 postDeviceScanStatus(if(scannerPaused) "paused" else "running",event)
                             }
@@ -649,7 +651,8 @@ private fun Trend2Browser() {
                                     "؛ أمثلة غير مستخرجة: " + (0 until minOf(samples.length(), 5)).mapNotNull { index ->
                                         samples.optJSONObject(index)?.let { it.optString("listingId") + "=" + it.optString("reason") }
                                     }.joinToString("، ")
-                                scannerMessage = reason + "؛ روابط " + event.optInt("scanned") +
+                                scannerMessage = reason + "؛ منتجات مرصودة " + event.optInt("scanned") +
+                                    "، محاولات استخراج " + event.optInt("attempted") + "، قيد إعادة المحاولة " + event.optInt("pendingRetry") +
                                     "، مستخرج " + extracted + "، حفظ محلي " + event.optInt("stored") +
                                     "، قبل الخادم " + event.optInt("serverStored") + "، خصم مؤكد " + event.optInt("qualified") + "، فشل البطاقة " + cardMiss +
                                     "، فشل السعر " + priceMiss + "، غير محفوظ " + uploadMiss + sampleText
@@ -1249,6 +1252,34 @@ private fun Trend2Browser() {
                                 OutlinedButton(onClick = { showStoresSheet = true }, modifier = Modifier.fillMaxWidth()) {
                                     Text("اختيار المتجر: " + selectedStore.name)
                                 }
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            linkCursorBusy = true
+                                            try {
+                                                require(selectedStore.id == "trendyol") { "SCANNER_STORE_NOT_SUPPORTED" }
+                                                val cursor = advanceSavedSearchLink(selectedStore.id, "")
+                                                val target = cursor.optString("url")
+                                                require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
+                                                autoScanAfterNavigation = true
+                                                scannerMessage = "جارٍ فتح الرابط المحفوظ " + cursor.optInt("position") +
+                                                    " من " + cursor.optInt("total") + " لبدء الفحص تلقائيًا…"
+                                                linkCursorMessage = scannerMessage
+                                                withContext(Dispatchers.Main.immediate) {
+                                                    require(webView != null) { "WEBVIEW_NOT_READY" }
+                                                    webView?.loadUrl(target)
+                                                }
+                                            } catch (error: Exception) {
+                                                autoScanAfterNavigation = false
+                                                linkCursorMessage = "تعذر بدء دورة الروابط: " + (error.message ?: "خطأ")
+                                            } finally { linkCursorBusy = false }
+                                        }
+                                    },
+                                    enabled = !linkCursorBusy && !scannerBusy && selectedStore.id == "trendyol",
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(if (linkCursorBusy) "جارٍ فتح الرابط المحفوظ…" else "بدء دورة الروابط المحفوظة") }
+                                Text("يفتح رابط البحث المحفوظ ثم يبدأ فحصه تلقائيًا، وينتقل إلى الرابط التالي عند اكتمال الصفحة. هذا الإصدار يفحص Trendyol فقط؛ المتاجر الأخرى للتصفح وحفظ الروابط حاليًا.",
+                                    color = Muted, style = MaterialTheme.typography.labelSmall)
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(enabled = !linkCursorBusy, onClick = {
                                         scope.launch {
