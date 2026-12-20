@@ -548,6 +548,11 @@ private fun Trend2Browser() {
                                     val enqueued = result.optInt("enqueued", 0)
                                     val rejectedArray = result.optJSONArray("rejected")
                                     val rejected = rejectedArray?.length() ?: 0
+                                    val rejectionSummary = rejectedArray?.let { list ->
+                                        (0 until minOf(5, list.length())).mapNotNull { index ->
+                                            list.optJSONObject(index)?.optString("reason")?.takeIf { it.isNotBlank() }
+                                        }.distinct().joinToString("، ")
+                                    }.orEmpty()
                                     if (result.optBoolean("duplicateBatch", false) || rejected > 0) {
                                         withContext(Dispatchers.IO) { localFirstStore.markBatchRejected(batchId, result) }
                                     } else {
@@ -555,7 +560,8 @@ private fun Trend2Browser() {
                                     }
                                     scannerMessage = "حُفظ محليًا " + storedLocal + "؛ قبله الخادم " + serverStored +
                                         "؛ خصم مؤكد " + qualified + "؛ Telegram " + enqueued +
-                                        (if (rejected > 0) "؛ رُفض " + rejected + " واحتُفظ بها محليًا للمراجعة" else "") +
+                                        (if (rejected > 0) "؛ رُفض " + rejected + " واحتُفظ بها محليًا للمراجعة" +
+                                            (if (rejectionSummary.isNotBlank()) "؛ الأسباب: " + rejectionSummary else "") else "") +
                                         (if (result.optBoolean("duplicateBatch", false)) "؛ دفعة سابقة تحتاج مراجعة السجل" else "")
                                     acknowledgement.put("stored", storedLocal).put("serverStored", serverStored)
                                         .put("qualified", qualified).put("enqueued", enqueued)
