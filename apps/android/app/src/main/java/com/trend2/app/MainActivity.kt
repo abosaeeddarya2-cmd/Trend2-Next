@@ -626,8 +626,10 @@ private fun Trend2Browser() {
                         val event = JSONObject(rawEvent)
                         when (event.optString("type")) {
                             "started" -> {
+                                autoScanStartInFlight = false
+                                autoScanGeneration += 1
                                 scannerBusy=true; scannerPaused=false; scannerSessionId=event.optString("sessionId")
-                                scannerMessage="بدأ فحص الصفحة الظاهرة على الهاتف؛ لا يوجد متصفح على الخادم."
+                                scannerMessage="بدأ فحص صفحة Trendyol الظاهرة؛ قراءة المنتجات ونسب الخصم جارية."
                                 postDeviceScanStatus("running",event)
                             }
                             "paused" -> {
