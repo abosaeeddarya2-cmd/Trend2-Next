@@ -87,3 +87,12 @@
 - Source ZIP and Cloudflare Worker server ZIP packaging: **PASS**.
 - APK SHA-256: `521e88bce3374efec07b32dc8d80f809938c9523e1ed7a552da171e83a78ba54`.
 - The result does not mean Cloudflare has been deployed, scanners are production-ready, background 24/7 scanning exists, or the phone has been physically tested. These remain explicit release gates.
+
+
+## Partial bulk-link save recovery — 20 Dec 2026
+
+- Found a UI data-loss defect in Android bulk link entry: after any partial success, the UI cleared the entire input and silently discarded rejected lines, so users could not retry only failed links. Blank lines could also shift labels away from their intended URLs.
+- Changed the Android links flow to retain original line indexes, map labels to original input rows, and keep only failed URL/label pairs after a partial save. Fully successful inputs are cleared as before.
+- Added two Android static regression assertions for failed-line retention and original line-index mapping. See `docs/CONTROL_CENTER_LINK_PARTIAL_SAVE_FIX_2026-12-20.md`.
+- Verification on the exact working source: `npm run verify` — 50/50 Node tests PASS; SQLite migration PASS; Android static contracts 70/70 PASS; Control Center contracts 74/74 PASS; JavaScript syntax, operations configuration and Android store catalog parity PASS.
+- This is a source/contract fix; Android physical-device UI verification is still required. Scanner Runner, retailer scanning adapters, image worker and production Cloudflare deployment remain separate incomplete release gates.
