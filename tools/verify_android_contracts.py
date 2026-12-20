@@ -58,6 +58,10 @@ checks = {
     "android_backup_checks_file_size_and_schema": "BACKUP_FILE_TOO_LARGE" in source and "BACKUP_DATA_INVALID" in source,
     "android_tab_selection_is_persisted": 'putString("activeTab", selectedPanelTab)' in source,
     "android_tab_data_comes_from_shared_worker": '"/api/v1/dashboard/summary"' in source and '"/api/v1/events?limit=' in source and '"/api/v1/stores/$storeId/links"' in source,
+    "website_night_mode_is_persisted_and_applied": 'putBoolean("website_night_mode", websiteNightMode)' in source and "WebSettings.FORCE_DARK_ON" in source,
+    "page_zoom_is_persisted_and_applied_to_document": 'putFloat("page_zoom", pageZoomPercent)' in source and "document.documentElement.style.zoom" in source,
+    "product_card_size_is_persisted_and_scoped_to_card_selectors": 'putFloat("card_scale", cardScalePercent)' in source and ".p-card-wrppr" in source,
+    "battery_settings_open_android_app_settings_not_fake_background": "Settings.ACTION_APPLICATION_DETAILS_SETTINGS" in source and "الفحص بالخلفية غير متاح" in source,
 }
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():
