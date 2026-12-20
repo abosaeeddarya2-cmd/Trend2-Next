@@ -651,7 +651,7 @@ private fun Trend2Browser() {
                                 val reason = when (event.optString("reason")) {
                                     "PAGE_END_CONFIRMED" -> "وصل إلى نهاية الصفحة"
                                     "PRODUCT_BUDGET_REACHED" -> "اكتملت ميزانية 100 منتج لهذا الرابط"
-                                        "SCROLL_BUDGET_REACHED" -> "اكتملت ميزانية التمرير لهذا الرابط"
+                                    "SCROLL_BUDGET_REACHED" -> "اكتملت ميزانية التمرير لهذا الرابط"
                                     "TIME_BUDGET_REACHED" -> "اكتملت مهلة الفحص لهذا الرابط"
                                     "PAGE_HIDDEN" -> "توقّف لأن الصفحة أصبحت مخفية"
                                     "CHALLENGE_DETECTED" -> "توقّف بسبب صفحة تحقق/حماية"
