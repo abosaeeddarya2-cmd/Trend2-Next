@@ -1281,6 +1281,34 @@ private fun Trend2Browser() {
                                 Text(syncMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 OutlinedButton(onClick = {
                                     scope.launch {
+                                        if (serverBase.isBlank() || deviceToken.isNullOrBlank()) {
+                                            syncMessage = "أضف عنوان Worker ورمز الاقتران من Telegram أولًا."
+                                            showPairing = true
+                                        } else {
+                                            pairingBusy = true
+                                            syncMessage = "جارٍ اختبار الخادم ومزامنة المتاجر والروابط والدفعات المحلية…"
+                                            try {
+                                                withContext(Dispatchers.IO) { checkWorkerHealth(serverBase) }
+                                                val remote = withContext(Dispatchers.IO) { fetchRemoteStores(serverBase, deviceToken!!) }
+                                                val synced = withContext(Dispatchers.IO) { syncPendingStoreProfiles(context, serverBase, deviceToken!!, remote) }
+                                                withContext(Dispatchers.IO) {
+                                                    synced.profiles.forEach { syncLocalSavedLinks(context, serverBase, deviceToken!!, it) }
+                                                    syncPendingScanBatches(context, serverBase, deviceToken!!, 2)
+                                                }
+                                                stores = synced.profiles
+                                                syncConflictIds = synced.conflicts
+                                                remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
+                                                syncMessage = "اكتملت مزامنة المتاجر والروابط المحلية. تعارضات الإعدادات: " + synced.conflicts.size
+                                            } catch (error: Exception) {
+                                                syncMessage = "فشل الاتصال أو المزامنة: " + (error.message ?: "خطأ غير معروف")
+                                            } finally { pairingBusy = false }
+                                        }
+                                    }
+                                }, enabled = !pairingBusy, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (pairingBusy) "جارٍ الاختبار والمزامنة…" else "اختبار الاتصال ومزامنة المتاجر والروابط")
+                                }
+                                OutlinedButton(onClick = {
+                                    scope.launch {
                                         if (serverBase.isBlank()) updateMessage = "اربط التطبيق بعنوان خادم التحديثات أولًا."
                                         else {
                                             updateBusy = true; updateMessage = "جارٍ التحقق من الإصدار…"
