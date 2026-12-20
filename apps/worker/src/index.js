@@ -196,7 +196,7 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
   const store = await repository.get('trendyol');
   if (!store) return response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
   // Explicit authenticated visible-page requests are manual actions, not scheduled scans.
-  // Scheduled readiness and the store's schedule toggle must not block manual ingestion.
+  // Scheduled readiness and the store's scheduled-monitor toggle must not block manual ingestion.
   const parsedPageUrl = new URL(body.pageUrl);
   const payloadHash = await sha256Hex(JSON.stringify(body.items));
   const budget = await repository.reserveVisibleScanBatch({
