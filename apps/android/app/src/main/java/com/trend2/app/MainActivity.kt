@@ -2,6 +2,9 @@ package com.trend2.app
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.graphics.Bitmap
 import android.view.WindowManager
 import android.content.Context
@@ -104,6 +107,8 @@ private fun Trend2Browser() {
     var keepScreenOn by remember { mutableStateOf(browserPrefs.getBoolean("keep_screen_on", false)) }
     var desktopMode by remember { mutableStateOf(browserPrefs.getBoolean("desktop_mode", false)) }
     var pageZoomPercent by remember { mutableFloatStateOf(browserPrefs.getFloat("page_zoom", 100f).coerceIn(50f, 200f)) }
+    var cardScalePercent by remember { mutableFloatStateOf(browserPrefs.getFloat("card_scale", 100f).coerceIn(80f, 140f)) }
+    var websiteNightMode by remember { mutableStateOf(browserPrefs.getBoolean("website_night_mode", false)) }
     var selectedPanelTab by remember { mutableStateOf(panelPrefs.getString("activeTab", "control") ?: "control") }
     var bulkLinkUrls by remember { mutableStateOf("") }
     var bulkLinkLabels by remember { mutableStateOf("") }
@@ -202,15 +207,21 @@ private fun Trend2Browser() {
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
 
-    LaunchedEffect(keepScreenOn, desktopMode, pageZoomPercent) {
+    LaunchedEffect(keepScreenOn, desktopMode, pageZoomPercent, cardScalePercent, websiteNightMode) {
         browserPrefs.edit()
             .putBoolean("keep_screen_on", keepScreenOn)
             .putBoolean("desktop_mode", desktopMode)
             .putFloat("page_zoom", pageZoomPercent)
+            .putFloat("card_scale", cardScalePercent)
+            .putBoolean("website_night_mode", websiteNightMode)
             .apply()
     }
-    LaunchedEffect(pageZoomPercent, webView) {
-        webView?.settings?.textZoom = pageZoomPercent.toInt().coerceIn(50, 200)
+    LaunchedEffect(pageZoomPercent, cardScalePercent, websiteNightMode, webView) {
+        val view = webView ?: return@LaunchedEffect
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            view.settings.forceDark = if (websiteNightMode) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+        }
+        view.evaluateJavascript(pageDisplayScript(pageZoomPercent, cardScalePercent), null)
     }
 
     LaunchedEffect(desktopMode, webView) {
@@ -307,6 +318,7 @@ private fun Trend2Browser() {
                                 if (!url.isNullOrBlank()) {
                                     currentUrl = url; address = url; pageTitle = view?.title ?: url
                                     browserPrefs.edit().putString("last_url", url).apply()
+                                    view?.evaluateJavascript(pageDisplayScript(pageZoomPercent, cardScalePercent), null)
                                     recordBrowserEvent("اكتمل التحميل ${safeHostLabel(url)}")
                                 }
                             }
@@ -413,6 +425,13 @@ private fun Trend2Browser() {
                                     }
                                     Switch(checked = desktopMode, onCheckedChange = { desktopMode = it; recordBrowserEvent(if (it) "تم تفعيل وضع سطح المكتب" else "تم إيقاف وضع سطح المكتب") })
                                 }
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("الوضع الليلي للموقع", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                        Text("تفعيل التعتيم في محرك WebView على إصدارات Android المدعومة.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Switch(checked = websiteNightMode, onCheckedChange = { websiteNightMode = it })
+                                }
                                 Text("تكبير وتصغير صفحة المتجر", color = Color.White, style = MaterialTheme.typography.bodySmall)
                                 Slider(value = pageZoomPercent, onValueChange = { pageZoomPercent = it }, valueRange = 50f..200f, steps = 29)
                                 Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -420,7 +439,24 @@ private fun Trend2Browser() {
                                     Text(pageZoomPercent.toInt().toString() + "%", color = Orange)
                                     Text("200%", color = Muted, style = MaterialTheme.typography.labelSmall)
                                 }
-                                OutlinedButton(onClick = { pageZoomPercent = 100f }, modifier = Modifier.fillMaxWidth()) { Text("استعادة تكبير الصفحة 100%") }
+                                Text("حجم بطاقات المنتجات", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                Slider(value = cardScalePercent, onValueChange = { cardScalePercent = it }, valueRange = 80f..140f, steps = 5)
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text("80%", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    Text(cardScalePercent.toInt().toString() + "%", color = Orange)
+                                    Text("140%", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                }
+                                OutlinedButton(onClick = { pageZoomPercent = 100f; cardScalePercent = 100f }, modifier = Modifier.fillMaxWidth()) { Text("استعادة حجم الصفحة والبطاقات الافتراضي") }
+                                OutlinedButton(
+                                    onClick = {
+                                        try {
+                                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName))
+                                            context.startActivity(intent)
+                                        } catch (error: Exception) { syncMessage = "تعذر فتح إعدادات Android: " + error.message }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("إعدادات البطارية والأذونات للتطبيق") }
+                                Text("الفحص بالخلفية غير متاح في هذا الإصدار؛ إعداد البطارية لا ينشئ Runner ولا يتجاوز Doze.", color = Orange, style = MaterialTheme.typography.labelSmall)
                             }
                             "links" -> {
                                 Text("مدير الروابط — " + selectedStore.name, color = Color.White, fontWeight = FontWeight.Bold)
