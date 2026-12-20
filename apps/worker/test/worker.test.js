@@ -134,13 +134,34 @@ function setup() {
   return { repository, handler, call, callDevice };
 }
 
-test('health endpoint is public and accurately reports scanner not configured', async () => {
+test('health endpoint reports missing database and integrations without hiding diagnostics', async () => {
   const { handler } = setup();
   const response = await handler(new Request('https://worker.example/health'), {});
   const body = await response.json();
   assert.equal(response.status, 200);
-  assert.equal(body.status, 'ok');
+  assert.equal(body.status, 'degraded');
+  assert.equal(body.databaseConfigured, false);
+  assert.equal(body.telegramConfigured, false);
+  assert.equal(body.miniAppConfigured, false);
   assert.equal(body.scannerConfigured, false);
+  assert.equal(body.scannerStatus, 'RUNNER_NOT_IMPLEMENTED');
+  assert.equal(body.capabilities.searchLinks, false);
+  assert.equal(body.capabilities.scannerRunner, false);
+});
+
+test('health endpoint reports D1, Telegram and Mini App configuration independently', async () => {
+  const { handler } = setup();
+  const response = await handler(new Request('https://worker.example/health'), {
+    DB: {}, TELEGRAM_BOT_TOKEN: '123:token', OWNER_TELEGRAM_IDS: '100',
+    MINI_APP_URL: 'https://mini.example/app'
+  });
+  const body = await response.json();
+  assert.equal(body.status, 'ok');
+  assert.equal(body.databaseConfigured, true);
+  assert.equal(body.telegramConfigured, true);
+  assert.equal(body.miniAppConfigured, true);
+  assert.equal(body.capabilities.devicePairing, true);
+  assert.equal(body.capabilities.imageWorker, false);
 });
 
 test('API rejects unauthenticated calls', async () => {
