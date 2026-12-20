@@ -125,3 +125,14 @@
 - Physical touch ergonomics, Android composition/layout on a real phone and gesture conflict testing remain required; CI build and contract tests do not substitute for those checks.
 
 - Corrected the Worker synchronization test to assert the new 190dp width/820dp height round-trip, and aligned the Android static assertion with the actual corner-grip pointer modifier.
+
+
+## Comprehensive comparison audit — legacy Trend2 vs Trend2 Next — 20 Dec 2026
+
+- Added docs/COMPARATIVE_AUDIT_TREND2_VS_TREND2_NEXT_2026-12-20.md, comparing the exact current trend2 legacy branch HEAD dc90e880941dc87a86c5d55381a74f14ac4b37bd with Trend2 Next main HEAD 0aaf354a7fe034eb5cb7cead7f96592ff10fed04.
+- The central finding is a functional migration gap: legacy contains the Trendyol Suite scanner/Reporter/Room v4 and foreground-session source; Next has a cleaner Android/Worker/D1/settings/device/Telegram control plane but no production retailer adapter or scanner runner. Therefore seven-section UI parity is not feature parity.
+- The report inventories store adapters/readiness, price/discount parsing, scan queues, link rotation and process recovery, image policies, Android controls, Telegram command flow, local/cloud storage, outbox, backup compatibility, test/deployment status, documented legacy fixes, doc inconsistencies, migration hazards and P0–P3 work plan.
+- Exact current Next CI evidence: run 50593385155, HEAD 0aaf354a7fe034eb5cb7cead7f96592ff10fed04: 50/50 Node tests, SQLite migration PASS, Android static contracts 76/76, Control Center contracts 77/77, operations checks PASS, Debug APK/package/signature/checksum/artifacts PASS. This is CI/source evidence, not physical device/live Cloudflare/Telegram/retailer verification.
+- Legacy evidence is explicitly bounded: the current old branch includes the 3.2.20 / Worker 2.4.22 / Android 1.0.0.10 / Room v4 source line. Its most recent documented global-rotation build attempt failed before a runner started (runner_id=0, no steps); earlier successful CI runs are not treated as verification of the current HEAD. Worker was not deployed and live Telegram/phone tests remain unverified.
+- Critical migration warning: old Android package com.trendyolhunter.app and new com.trend2.app differ; old Room v4 and legacy backup format are not automatically imported by Next's D1 backup format. Keep old app and data until a tested importer and count reconciliation exist.
+- Recommended next milestone: Trendyol adapter + legacy data importer + durable scan/rotation/delivery lifecycle, then Telegram operational parity and physical-device testing. Amazon remains policy/source gated; other stores remain browse-only until independent adapter approval.
