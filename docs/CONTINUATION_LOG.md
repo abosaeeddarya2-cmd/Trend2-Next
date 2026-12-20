@@ -173,3 +173,13 @@
 - The Worker marks a batch completed only after listing/observation persistence and outbox/queue handling. A write failure leaves it retryable. Rows rejected during validation are still finalized once the batch has been fully evaluated.
 - Added tests simulating a D1 persistence failure followed by retry and a same-ID/different-content conflict.
 - This hardens server retry semantics; the Android runner still does not persist an offline batch queue across process death. Durable client-side retry remains a separate item.
+
+## 2026-12-20 — Confirmed Trendyol price-history drop alerts
+
+- Extended the visible Trendyol batch route to support the configured `price_history_drop` monitor mode in addition to advertised-discount alerts.
+- Reuses the existing `evaluatePriceDrop` domain rule. A candidate is compared only against confirmed observations with the exact same offer identity (store/product/seller/variant/condition/currency/price basis).
+- Supports the configured baseline policies: highest confirmed price in the history window or previous confirmed price. Both minimum percentage and absolute amount thresholds must be met.
+- Added `getPriceHistoryForListings`: one bounded D1 query for the current batch returns only the latest confirmed row and the highest confirmed row per listing (at most 20 rows for ten listings), rather than loading the full history table.
+- Price-drop alerts are fingerprinted separately from advertised-discount alerts and use an explicit `PRICE_DROP` alert type in the outbox payload.
+- Added Worker tests for matching seller/offer identity, a 20% historical drop alert, and suppression when comparable confirmed history is missing.
+- This feature operates only when the owner manually starts the visible-page Trendyol scan. It does not create a scheduled scan or add server retailer fetching.
