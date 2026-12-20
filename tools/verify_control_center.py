@@ -3,6 +3,7 @@
 from pathlib import Path
 
 android = Path("apps/android/app/src/main/java/com/trend2/app/MainActivity.kt").read_text(encoding="utf-8")
+backup_crypto = Path("apps/android/app/src/main/java/com/trend2/app/BackupCrypto.kt").read_text(encoding="utf-8")
 mini_html = Path("apps/miniapp/index.html").read_text(encoding="utf-8")
 mini_js = Path("apps/miniapp/app.js").read_text(encoding="utf-8")
 worker = Path("apps/worker/src/index.js").read_text(encoding="utf-8")
@@ -51,7 +52,7 @@ checks.update({
     "miniapp_backup_uses_pbkdf2_aes_gcm": "PBKDF2-SHA256" in mini_js and "AES-256-GCM" in mini_js and "iterations: 310000" in mini_js,
     "miniapp_backup_uses_server_export_restore": "api('/backup/export')" in mini_js and "api('/backup/restore'" in mini_js,
     "android_uses_same_backup_format": "trend2-next-encrypted-backup" in android and "PBKDF2-SHA256" in android and "AES-256-GCM" in android,
-    "android_backup_uses_same_kdf_work_factor": "310_000" in android and "PBKDF2WithHmacSHA256" in android,
+    "android_backup_uses_same_kdf_work_factor": "BackupCrypto.ITERATIONS" in android and "const val ITERATIONS = 310_000" in backup_crypto and "PBKDF2WithHmacSHA256" in backup_crypto,
     "android_reads_shared_links": "/api/v1/stores/$storeId/links" in android and "fetchRemoteLinks" in android,
     "android_reads_shared_listings": "/api/v1/listings" in android and "fetchRemoteListings" in android,
     "android_reads_shared_monitoring": "/api/v1/dashboard/summary" in android and "/api/v1/events" in android,
