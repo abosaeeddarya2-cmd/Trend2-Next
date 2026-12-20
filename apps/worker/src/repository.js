@@ -230,7 +230,7 @@ export class D1StoreRepository {
     const diagnostics = {};
     const sourceDiagnostics = input.diagnostics && typeof input.diagnostics === 'object' && !Array.isArray(input.diagnostics)
       ? input.diagnostics : {};
-    for (const key of ['extracted','cardNotFound','priceNotFound','otherRejected','discountUnknown','duplicateAnchors','uploadFailed']) {
+    for (const key of ['extracted','serverStored','cardNotFound','priceNotFound','otherRejected','discountUnknown','duplicateAnchors','uploadFailed']) {
       const value = Number(sourceDiagnostics[key] ?? 0);
       if (!Number.isSafeInteger(value) || value < 0 || value > 100000) return { ok: false, error: 'DEVICE_SCAN_DIAGNOSTIC_INVALID', field: key };
       diagnostics[key] = value;
