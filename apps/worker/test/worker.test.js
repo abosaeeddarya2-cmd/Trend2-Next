@@ -22,6 +22,7 @@ class FakeRepository extends StoreProfileRepository {
   }
   async dashboardSummary() { return { stores: 5, scanReadyStores: 0, links: 2, enabledLinks: 1, listings: 0, observations: 0, confirmedObservations: 0, outbox: {}, events: 0, scannerConfigured: false, scannerStatus: 'NOT_IMPLEMENTED', generatedAt: new Date().toISOString() }; }
   async listListings({ storeId = null } = {}) { return storeId ? [] : []; }
+  async persistScannedObservations(rows) { this.scannedRows = [...(this.scannedRows ?? []), ...structuredClone(rows)]; return { ok: true, listings: rows.length, observationsInserted: rows.length }; }
   async listEvents({ actorId = null } = {}) { return this.events?.filter((event) => actorId == null || event.actorId === String(actorId)) ?? []; }
   async recordEvent(event) { this.events ??= []; this.events.push({ ...event, actorId: event.actorId == null ? null : String(event.actorId) }); return true; }
   async createPairCode(ownerTelegramId) { const code = 'ABCDEFGHJKLMNP'; this.pairCodes.set(code, String(ownerTelegramId)); return { code, expiresAt: new Date(Date.now() + 300000).toISOString() }; }
@@ -534,4 +535,106 @@ test('Android update manifest is public, HTTPS-only, package-bound and integrity
   const invalid = await handler(new Request('https://worker.example/app-updates/android/stable'), { ...env, ANDROID_UPDATE_APK_URL: 'http://github.com/not-https.apk' });
   assert.equal(invalid.status, 503);
   assert.equal((await invalid.json()).error, 'UPDATE_MANIFEST_INVALID');
+});
+
+
+test('visible-page Trendyol scan ingestion rejects owner-only calls and unsafe page URLs', async () => {
+  const { call, callDevice } = setup();
+  const payload = { mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-12345678',
+    pageUrl: 'https://www.trendyol.com/sr', items: [{ listingId: '123', productUrl: 'https://www.trendyol.com/item-p-123', title: 'Phone',
+      currentPriceMinor: 10000, referencePriceMinor: 50000, advertisedDiscountPercent: 80, currency: 'TRY',
+      sellerKey: 'unknown', variantKey: 'default', condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW', observedAt: new Date().toISOString() }] };
+  const owner = await call('/api/v1/scans/trendyol/batches', { method: 'POST', body: JSON.stringify(payload) });
+  assert.equal(owner.status, 403);
+  const unsafe = await callDevice('/api/v1/scans/trendyol/batches', { method: 'POST',
+    body: JSON.stringify({ ...payload, pageUrl: 'https://evil.example/sr' }) });
+  assert.equal(unsafe.status, 400);
+  assert.equal((await unsafe.json()).error, 'TRENDYOL_LISTING_PAGE_REQUIRED');
+});
+
+test('visible-page Trendyol batch is bounded, validated and persisted before delivery enqueue', async () => {
+  const { repository, handler } = setup();
+  const originalGet = repository.get.bind(repository);
+  repository.get = (id) => {
+    const store = originalGet(id);
+    if (store && id === 'trendyol') store.settings.enabled = true;
+    return store;
+  };
+  const published = [];
+  const env = { DELIVERY_QUEUE: { async send(message) { published.push(message); } } };
+  const body = {
+    mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-abcdef12',
+    pageUrl: 'https://www.trendyol.com/sr?tag=test',
+    items: [{
+      listingId: '123456', productUrl: 'https://www.trendyol.com/sample-item-p-123456',
+      title: 'Sample phone', currentPriceMinor: 10000, referencePriceMinor: 100000,
+      advertisedDiscountPercent: 90, currency: 'TRY', sellerKey: 'unknown', variantKey: 'default',
+      condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW', priceContextText: '10.000 TL',
+      observedAt: new Date().toISOString()
+    }]
+  };
+  const request = new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' }, body: JSON.stringify(body)
+  });
+  const response = await handler(request, env);
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.stored, 1);
+  assert.equal(result.confirmed, 1);
+  assert.equal(result.qualified, 1);
+  assert.equal(result.enqueued, 1);
+  assert.equal(repository.scannedRows.length, 1);
+  assert.equal(repository.outbox.size, 1);
+  assert.equal(published.length, 1);
+  assert.equal(published[0].eventId, [...repository.outbox.keys()][0]);
+  assert.match(repository.outbox.values().next().value.payload.text, /خصم مؤكد 90%/);
+});
+
+test('visible-page Trendyol batch never qualifies coupon context or missing reference price', async () => {
+  const { repository, handler } = setup();
+  const originalGet = repository.get.bind(repository);
+  repository.get = (id) => {
+    const store = originalGet(id);
+    if (store && id === 'trendyol') store.settings.enabled = true;
+    return store;
+  };
+  const body = {
+    mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-abcdef12',
+    pageUrl: 'https://www.trendyol.com/sr',
+    items: [
+      { listingId: '200', productUrl: 'https://www.trendyol.com/a-p-200', title: 'Coupon price', currentPriceMinor: 10000,
+        referencePriceMinor: 100000, advertisedDiscountPercent: 90, currency: 'TRY', sellerKey: 'unknown', variantKey: 'default',
+        condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW', priceContextText: 'kupon price 100 TL', observedAt: new Date().toISOString() },
+      { listingId: '201', productUrl: 'https://www.trendyol.com/b-p-201', title: 'No reference price', currentPriceMinor: 10000,
+        referencePriceMinor: null, advertisedDiscountPercent: 90, currency: 'TRY', sellerKey: 'unknown', variantKey: 'default',
+        condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW', priceContextText: '100 TL', observedAt: new Date().toISOString() }
+    ]
+  };
+  const response = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' }, body: JSON.stringify(body)
+  }), {});
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.stored, 1);
+  assert.equal(result.qualified, 0);
+  assert.equal(result.enqueued, 0);
+  assert.equal(result.rejected.length, 1);
+  assert.equal(repository.outbox.size, 0);
+});
+
+test('visible-page Trendyol batch rejects more than ten products and requires opt-in', async () => {
+  const { repository, handler } = setup();
+  const base = { mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-abcdef12',
+    pageUrl: 'https://www.trendyol.com/sr', items: Array.from({length:11}, (_,i) => ({ listingId:String(300+i) })) };
+  const tooMany = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method: 'POST', headers: { 'x-test-auth':'device', 'content-type':'application/json' }, body: JSON.stringify(base)
+  }), {});
+  assert.equal(tooMany.status, 400);
+  assert.equal((await tooMany.json()).error, 'SCAN_BATCH_SIZE_INVALID');
+  const disabled = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method: 'POST', headers: { 'x-test-auth':'device', 'content-type':'application/json' },
+    body: JSON.stringify({ ...base, items: [{ listingId:'1' }] })
+  }), {});
+  assert.equal(disabled.status, 409);
+  assert.equal((await disabled.json()).error, 'STORE_MONITOR_DISABLED');
 });
