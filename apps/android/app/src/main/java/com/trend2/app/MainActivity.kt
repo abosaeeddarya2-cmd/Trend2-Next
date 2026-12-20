@@ -1,7 +1,9 @@
 package com.trend2.app
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.graphics.Bitmap
+import android.view.WindowManager
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -15,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.os.Bundle
 import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebResourceRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
@@ -48,7 +51,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
@@ -85,7 +90,16 @@ private fun Trend2Browser() {
     var showSettings by remember { mutableStateOf(false) }
     var selectedStoreId by remember { mutableStateOf("trendyol") }
     var panelOffset by remember { mutableStateOf(Offset(panelPrefs.getFloat("x", 0f), panelPrefs.getFloat("y", 0f))) }
-    var panelWidth by remember { mutableFloatStateOf(panelPrefs.getFloat("widthDp", 260f).coerceIn(180f, 340f)) }
+    // Older builds persisted a narrow 260dp width. Migrate it to a usable default.
+    var panelWidth by remember {
+        mutableFloatStateOf(panelPrefs.getFloat("widthDp", 320f).let { if (it < 280f) 320f else it.coerceIn(260f, 420f) })
+    }
+    var keepScreenOn by remember { mutableStateOf(browserPrefs.getBoolean("keep_screen_on", false)) }
+    var desktopMode by remember { mutableStateOf(browserPrefs.getBoolean("desktop_mode", false)) }
+    var showStoresSheet by remember { mutableStateOf(false) }
+    var showImagesSheet by remember { mutableStateOf(false) }
+    var showLogsSheet by remember { mutableStateOf(false) }
+    var browserLogs by remember { mutableStateOf(loadBrowserLogs(context)) }
     val density = LocalDensity.current
     var stores by remember { mutableStateOf(loadStoreProfiles(context)) }
     var syncConflictIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -98,6 +112,9 @@ private fun Trend2Browser() {
     var updateBusy by remember { mutableStateOf(false) }
     var updateMessage by remember { mutableStateOf("تحقق من وجود تحديث جديد") }
     val scope = rememberCoroutineScope()
+    fun recordBrowserEvent(message: String) {
+        browserLogs = saveBrowserLog(context, browserLogs, message)
+    }
     val selectedStore = stores.firstOrNull { it.id == selectedStoreId } ?: stores.firstOrNull() ?: StoreProfile(
         id = "trendyol", name = "Trendyol", readiness = "FIXTURES_REQUIRED",
         origins = listOf("https://www.trendyol.com"),
@@ -116,6 +133,28 @@ private fun Trend2Browser() {
             activeView?.stopLoading()
             activeView?.destroy()
         }
+    }
+
+    DisposableEffect(keepScreenOn) {
+        val window = (context as? Activity)?.window
+        if (keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+
+    LaunchedEffect(keepScreenOn, desktopMode) {
+        browserPrefs.edit()
+            .putBoolean("keep_screen_on", keepScreenOn)
+            .putBoolean("desktop_mode", desktopMode)
+            .apply()
+    }
+
+    LaunchedEffect(desktopMode, webView) {
+        val view = webView ?: return@LaunchedEffect
+        view.settings.userAgentString = if (desktopMode) desktopUserAgent(context) else WebSettings.getDefaultUserAgent(context)
+        view.settings.useWideViewPort = true
+        view.settings.loadWithOverviewMode = desktopMode
+        view.reload()
     }
 
     LaunchedEffect(panelOffset, panelWidth, expanded) {
@@ -149,6 +188,8 @@ private fun Trend2Browser() {
         BoxWithConstraints(Modifier.fillMaxSize().background(Navy)) {
             val viewportWidth = maxWidth
             val viewportHeight = maxHeight
+            val effectivePanelWidth = minOf(panelWidth.dp, (viewportWidth - 24.dp).coerceAtLeast(260.dp))
+            val panelMaxHeight = (viewportHeight - 120.dp).coerceAtLeast(260.dp)
             key(webViewGeneration) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -162,23 +203,32 @@ private fun Trend2Browser() {
                         settings.javaScriptCanOpenWindowsAutomatically = false
                         settings.setSupportMultipleWindows(false)
                         settings.safeBrowsingEnabled = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = desktopMode
+                        settings.userAgentString = if (desktopMode) desktopUserAgent(ctx) else WebSettings.getDefaultUserAgent(ctx)
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 loading = true
                                 navigationError = ""
-                                if (!url.isNullOrBlank()) { currentUrl = url; address = url; selectedStoreId = storeIdFor(url, stores) ?: selectedStoreId }
+                                if (!url.isNullOrBlank()) {
+                                    currentUrl = url; address = url
+                                    selectedStoreId = storeIdFor(url, stores) ?: selectedStoreId
+                                    recordBrowserEvent("بدأ تحميل ${safeHostLabel(url)}")
+                                }
                             }
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 loading = false
                                 if (!url.isNullOrBlank()) {
                                     currentUrl = url; address = url; pageTitle = view?.title ?: url
                                     browserPrefs.edit().putString("last_url", url).apply()
+                                    recordBrowserEvent("اكتمل التحميل ${safeHostLabel(url)}")
                                 }
                             }
                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
                                 if (request?.isForMainFrame == true) {
                                     loading = false
                                     navigationError = "تعذر تحميل الصفحة: ${error?.description ?: "خطأ اتصال"}"
+                                    recordBrowserEvent(navigationError)
                                 }
                             }
                             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
@@ -211,12 +261,16 @@ private fun Trend2Browser() {
                     .offset { IntOffset(panelOffset.x.roundToInt(), panelOffset.y.roundToInt()) }
                     .align(Alignment.TopStart)
                     .padding(top = 12.dp, start = 12.dp)
-                    .widthIn(max = viewportWidth - 24.dp),
+                    .width(effectivePanelWidth)
+                    .heightIn(max = panelMaxHeight),
                 colors = CardDefaults.cardColors(containerColor = Panel.copy(alpha = 0.97f)),
                 shape = RoundedCornerShape(16.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
             ) {
-                Column(Modifier.width(panelWidth.dp).widthIn(min = 180.dp, max = viewportWidth - 48.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Text(
                             "⠿",
@@ -227,8 +281,8 @@ private fun Trend2Browser() {
                                 .pointerInput(viewportWidth, viewportHeight, panelWidth) {
                                     detectDragGestures { change, drag ->
                                         change.consume()
-                                        val maxX = with(density) { (viewportWidth - panelWidth.dp - 24.dp).toPx() }.coerceAtLeast(0f)
-                                        val maxY = with(density) { (viewportHeight - 100.dp).toPx() }.coerceAtLeast(0f)
+                                        val maxX = with(density) { (viewportWidth - effectivePanelWidth - 24.dp).toPx() }.coerceAtLeast(0f)
+                                        val maxY = with(density) { (viewportHeight - 180.dp).toPx() }.coerceAtLeast(0f)
                                         panelOffset = Offset(
                                             (panelOffset.x + drag.x).coerceIn(0f, maxX),
                                             (panelOffset.y + drag.y).coerceIn(0f, maxY)
@@ -249,10 +303,45 @@ private fun Trend2Browser() {
                                 FilterChip(selected = selectedStoreId == item.id, onClick = { selectedStoreId = item.id }, label = { Text(item.name, maxLines = 1) })
                             }
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.weight(1f)) {
+                                Text("إعدادات المتجر", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(onClick = { showPairing = true }, modifier = Modifier.weight(1f)) {
+                                Text(if (deviceToken.isNullOrBlank()) "ربط الخادم" else "حالة الربط", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Button(
+                            onClick = { /* no active adapter has passed release gates */ },
+                            enabled = false,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("بدء الفحص غير متاح قبل اعتماد محرك المتجر") }
+
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.weight(1f)) { Text("إعدادات المتجر") }
-                            OutlinedButton(onClick = { showPairing = true }, modifier = Modifier.weight(1f)) { Text(if (deviceToken.isNullOrBlank()) "ربط الخادم" else "حالة الربط") }
-                            Button(onClick = { /* no active adapter has passed release gates */ }, enabled = false, modifier = Modifier.weight(1f)) { Text("بدء الفحص") }
+                            OutlinedButton(onClick = { showStoresSheet = true }, modifier = Modifier.weight(1f)) { Text("القوائم", maxLines = 1) }
+                            OutlinedButton(onClick = { showImagesSheet = true }, modifier = Modifier.weight(1f)) { Text("الصور", maxLines = 1) }
+                            OutlinedButton(onClick = { showLogsSheet = true }, modifier = Modifier.weight(1f)) { Text("السجلات", maxLines = 1) }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.weight(1f)) {
+                                Text("إبقاء الشاشة مضاءة", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                Text("يظل الهاتف مستيقظًا أثناء بقاء التطبيق ظاهرًا", color = Muted, style = MaterialTheme.typography.labelSmall)
+                            }
+                            Switch(checked = keepScreenOn, onCheckedChange = {
+                                keepScreenOn = it
+                                recordBrowserEvent(if (it) "تم تفعيل إبقاء الشاشة مضاءة" else "تم إيقاف إبقاء الشاشة مضاءة")
+                            })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.weight(1f)) {
+                                Text("وضع سطح المكتب", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                Text("يغيّر هوية المتصفح وعرض الصفحة؛ قد تتطلب بعض المواقع إعادة تسجيل الدخول", color = Muted, style = MaterialTheme.typography.labelSmall)
+                            }
+                            Switch(checked = desktopMode, onCheckedChange = {
+                                desktopMode = it
+                                recordBrowserEvent(if (it) "تم تفعيل وضع سطح المكتب" else "تم إيقاف وضع سطح المكتب")
+                            })
                         }
                         OutlinedButton(
                             onClick = {
@@ -335,22 +424,34 @@ private fun Trend2Browser() {
                         Text(updateMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                         if (navigationError.isNotBlank()) Text(navigationError, color = Orange, style = MaterialTheme.typography.labelSmall)
                         Text("عرض اللوحة", color = Muted, style = MaterialTheme.typography.labelSmall)
-                        Slider(value = panelWidth, onValueChange = { panelWidth = it }, valueRange = 180f..340f, steps = 7)
-                        Text("اسحب من مقبض ⠿ فقط لتحريك اللوحة؛ الأزرار تبقى قابلة للمس. يُحفظ الموضع والحجم وحالة الطي.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        Slider(value = panelWidth.coerceIn(260f, 420f), onValueChange = { panelWidth = it }, valueRange = 260f..420f, steps = 7)
+                        Text("يمكن تمرير محتوى اللوحة رأسيًا. اسحب من مقبض ⠿ لتحريكها، ويُحفظ العرض والموضع والحالة.", color = Muted, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
 
             Surface(color = Panel.copy(alpha = .98f), modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(), shadowElevation = 12.dp) {
-                Column(Modifier.navigationBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    OutlinedTextField(value = address, onValueChange = { address = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("عنوان HTTPS") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), trailingIcon = { TextButton(onClick = { loadAddress(webView, address) }) { Text("فتح") } })
-                    Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth()) {
-                        IconButton(onClick = { if (webView?.canGoBack() == true) webView?.goBack() }) { Icon(Icons.Default.ArrowBack, contentDescription = "رجوع", tint = Color.White) }
-                        IconButton(onClick = { if (webView?.canGoForward() == true) webView?.goForward() }) { Icon(Icons.Default.ArrowForward, contentDescription = "تقدم", tint = Color.White) }
-                        IconButton(onClick = { webView?.reload() }) { Icon(Icons.Default.Refresh, contentDescription = "إعادة تحميل", tint = Color.White) }
-                        IconButton(onClick = { webView?.stopLoading(); loading = false }) { Icon(Icons.Default.Stop, contentDescription = "إيقاف التحميل", tint = Color.White) }
+                Column(Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    OutlinedTextField(
+                        value = address,
+                        onValueChange = { address = it },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp),
+                        placeholder = { Text("عنوان HTTPS", fontSize = 12.sp, maxLines = 1) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        trailingIcon = {
+                            TextButton(onClick = { loadAddress(webView, address) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                                Text("فتح", fontSize = 12.sp)
+                            }
+                        }
+                    )
+                    Row(horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        IconButton(onClick = { if (webView?.canGoBack() == true) webView?.goBack() }, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.ArrowBack, contentDescription = "رجوع", tint = Color.White, modifier = Modifier.size(20.dp)) }
+                        IconButton(onClick = { if (webView?.canGoForward() == true) webView?.goForward() }, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.ArrowForward, contentDescription = "تقدم", tint = Color.White, modifier = Modifier.size(20.dp)) }
+                        IconButton(onClick = { webView?.reload() }, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.Refresh, contentDescription = "إعادة تحميل", tint = Color.White, modifier = Modifier.size(20.dp)) }
+                        IconButton(onClick = { webView?.stopLoading(); loading = false }, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.Stop, contentDescription = "إيقاف التحميل", tint = Color.White, modifier = Modifier.size(20.dp)) }
                     }
-                    Text(pageTitle.ifBlank { currentUrl }, color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
             }
         }
@@ -414,6 +515,33 @@ private fun Trend2Browser() {
                 )
             }
         }
+        if (showStoresSheet) {
+            ModalBottomSheet(onDismissRequest = { showStoresSheet = false }, containerColor = Panel) {
+                StoreListSheet(
+                    stores = stores,
+                    selectedStoreId = selectedStoreId,
+                    onSelect = { selectedStoreId = it; showStoresSheet = false },
+                    onDismiss = { showStoresSheet = false }
+                )
+            }
+        }
+        if (showImagesSheet) {
+            ModalBottomSheet(onDismissRequest = { showImagesSheet = false }, containerColor = Panel) {
+                ImagesGallerySheet(onDismiss = { showImagesSheet = false })
+            }
+        }
+        if (showLogsSheet) {
+            ModalBottomSheet(onDismissRequest = { showLogsSheet = false }, containerColor = Panel) {
+                BrowserLogsSheet(
+                    logs = browserLogs,
+                    onClear = {
+                        browserLogs = emptyList()
+                        saveBrowserLog(context, emptyList(), null)
+                    },
+                    onDismiss = { showLogsSheet = false }
+                )
+            }
+        }
         if (showPairing) {
             ModalBottomSheet(onDismissRequest = { showPairing = false }, containerColor = Panel) {
                 PairingSheet(serverBase = serverBase, tokenExists = !deviceToken.isNullOrBlank(), onPair = { base, code ->
@@ -440,6 +568,102 @@ private fun Trend2Browser() {
                     DeviceTokenVault(context).clear(); deviceToken = null; syncMessage = "تم فصل جلسة الجهاز محليًا"; showPairing = false
                 })
             }
+        }
+    }
+}
+
+
+private fun desktopUserAgent(context: Context): String {
+    val defaultAgent = WebSettings.getDefaultUserAgent(context)
+    val chromeVersion = Regex("Chrome/([0-9.]+)").find(defaultAgent)?.groupValues?.getOrNull(1) ?: "120.0.0.0"
+    return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeVersion Safari/537.36"
+}
+
+private fun safeHostLabel(url: String): String = try {
+    URI(url).host?.lowercase() ?: "صفحة"
+} catch (_: Exception) { "صفحة" }
+
+private fun loadBrowserLogs(context: Context): List<String> = try {
+    val raw = context.getSharedPreferences("trend2_browser_state", 0).getString("browser_events", "[]") ?: "[]"
+    val array = org.json.JSONArray(raw)
+    (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+} catch (_: Exception) { emptyList() }
+
+private fun saveBrowserLog(context: Context, current: List<String>, message: String?): List<String> {
+    val next = if (message == null) current else {
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+        (current + "$time · $message").takeLast(100)
+    }
+    context.getSharedPreferences("trend2_browser_state", 0).edit()
+        .putString("browser_events", org.json.JSONArray(next).toString())
+        .apply()
+    return next
+}
+
+@Composable
+private fun StoreListSheet(
+    stores: List<StoreProfile>,
+    selectedStoreId: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Column(
+        Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("قائمة المتاجر", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("كل متجر له ملف إعدادات مستقل. اختر متجرًا لعرض إعداداته.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        stores.forEach { store ->
+            OutlinedButton(onClick = { onSelect(store.id) }, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+                    Text(store.name, color = Color.White, maxLines = 1)
+                    Text(
+                        "\${readinessArabic(store.readiness)}\${if (store.id == selectedStoreId) " · محدد" else ""}",
+                        color = Muted,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+        }
+        TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("إغلاق") }
+    }
+}
+
+@Composable
+private fun ImagesGallerySheet(onDismiss: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(20.dp).padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("صور المنتجات", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(
+            "لا توجد صور منتجات محفوظة بعد. عامل جلب الصور وربطها بنتائج الفحص لم يُنفّذ في هذا الإصدار؛ لن نعرض صورًا تجريبية على أنها نتائج حقيقية.",
+            color = Muted,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("إغلاق") }
+    }
+}
+
+@Composable
+private fun BrowserLogsSheet(logs: List<String>, onClear: () -> Unit, onDismiss: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("سجل المتصفح", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("هذا سجل محلي لتحميل الصفحات وأخطاء التنقل وتغييرات وضع العرض، وليس سجل فحص المنتجات.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        if (logs.isEmpty()) {
+            Text("لا توجد أحداث مسجلة حتى الآن.", color = Muted, style = MaterialTheme.typography.bodyMedium)
+        } else {
+            logs.asReversed().forEach { line ->
+                Text(line, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onClear, modifier = Modifier.weight(1f)) { Text("مسح السجل") }
+            Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("إغلاق") }
         }
     }
 }
