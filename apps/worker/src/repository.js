@@ -7,6 +7,7 @@ const nowIso = () => new Date().toISOString();
 
 export const DEFAULT_DEVICE_PREFERENCES = Object.freeze({
   panelExpanded: true,
+  activePanelTab: 'control',
   panelWidthDp: 320,
   keepScreenOn: false,
   desktopMode: false,
@@ -23,6 +24,9 @@ function validateDevicePreferences(patch, current = DEFAULT_DEVICE_PREFERENCES) 
   const value = { ...DEFAULT_DEVICE_PREFERENCES, ...current, ...patch };
   for (const key of ['panelExpanded','keepScreenOn','desktopMode','websiteNightMode']) {
     if (typeof value[key] !== 'boolean') return { ok: false, error: 'DEVICE_PREFERENCE_BOOLEAN_INVALID', field: key };
+  }
+  if (!['control','links','offers','monitor','more','backup','stores'].includes(value.activePanelTab)) {
+    return { ok: false, error: 'DEVICE_PREFERENCE_TAB_INVALID', field: 'activePanelTab' };
   }
   const ranges = {
     panelWidthDp: [260, 420], pageZoomPercent: [50, 200], cardScalePercent: [80, 140],
