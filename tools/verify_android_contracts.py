@@ -3,6 +3,8 @@
 from pathlib import Path
 
 source = Path("apps/android/app/src/main/java/com/trend2/app/MainActivity.kt").read_text(encoding="utf-8")
+scanner = Path("apps/android/app/src/main/assets/scanner/trendyol-runner.js").read_text(encoding="utf-8")
+worker_source = Path("apps/worker/src/index.js").read_text(encoding="utf-8")
 updater = Path("apps/android/app/src/main/java/com/trend2/app/AppUpdater.kt").read_text(encoding="utf-8")
 manifest = Path("apps/android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
 build = Path("apps/android/app/build.gradle.kts").read_text(encoding="utf-8")
@@ -17,7 +19,14 @@ checks = {
     "desktop_viewport_matches_trend2_1280_layout": "width=1280, initial-scale=" in source and "desktopViewportScript()" in source,
     "desktop_mode_avoids_overview_double_scaling": "settings.loadWithOverviewMode = false" in source,
     "pairing_feedback_is_visible_inside_pairing_sheet": "statusMessage = pairingMessage" in source and "busy = pairingBusy" in source and "فشل الاقتران أو مزامنة المتاجر" in source,
-    "android_scan_button_calls_worker": 'apiRequest(serverBase, "/api/v1/commands", "POST"' in source and "SCAN_RUNNER_NOT_IMPLEMENTED" in source,
+    "android_scan_button_starts_visible_trendyol_runner": "window.Trend2TrendyolScanner.start" in source and '"/api/v1/scans/trendyol/batches"' in source and "/api/v1/scans/trendyol/batches" in worker_source,
+    "android_scanner_asset_is_loaded_into_trendyol_webview": 'context.assets.open("scanner/trendyol-runner.js")' in source and "view?.evaluateJavascript(scannerScript, null)" in source,
+    "android_scanner_requires_visible_trendyol_page_and_stops_on_challenges": "document.visibilityState !== 'visible'" in scanner and "challengeDetected()" in scanner and "PAGE_HIDDEN" in scanner,
+    "android_scanner_enforces_100_10_120_budget": "Math.min(100,maxProducts)" in scanner and "Math.min(10,maxSteps)" in scanner and "Math.min(120000,duration)" in scanner,
+    "android_scanner_retries_lazy_loaded_cards_bounded": "Date.now() - lastTry < 500" in scanner and "state.attempts.get(id) >= 3" in scanner,
+    "android_scanner_uses_one_batch_of_ten_and_waits_for_ack": "buffer.length >= 10" in scanner and "ackBatch:ackBatch" in scanner and "NATIVE_BATCH_ACK_TIMEOUT" in scanner,
+    "android_scanner_bridge_is_size_and_backpressure_bounded": "payload.length > 32 * 1024" in source and "pendingScannerUploads.incrementAndGet() > 1" in source and "addJavascriptInterface(scannerBridge" in source,
+    "android_scanner_stops_on_navigation_and_store_throttling": "PAGE_NAVIGATED" in source and "onReceivedHttpError" in source and "status == 403 || status == 429 || status == 503" in source,
     "android_pairing_checks_worker_health_before_persisting_device_token": "checkWorkerHealth(normalizedBase)" in source and "fetchRemoteStores(normalizedBase, token)" in source and source.index("fetchRemoteStores(normalizedBase, token)") < source.index("DeviceTokenVault(context).save(token)"),
     "android_bulk_links_preflight_store_origin_and_secure_scheme": "val allowedHosts = targetStore.origins" in source and "uri.scheme == \"https\"" in source and "uri.host.lowercase() in allowedHosts" in source,
     "android_bulk_links_report_save_and_refresh_failures_separately": "لكن تعذّر تحديث القائمة بعد الحفظ" in source and "linksBusy = false" in source,
@@ -28,7 +37,7 @@ checks = {
     "store_activation_can_be_saved_before_scan_readiness": "يمكن حفظ تفعيل المتجر كإعداد" in source,
     "renderer_death_recreates_the_webview": "onRenderProcessGone" in source and "webViewGeneration += 1" in source and "key(webViewGeneration)" in source,
     "safe_browsing_enabled": "settings.safeBrowsingEnabled = true" in source,
-    "no_javascript_native_bridge": "addJavascriptInterface" not in source,
+    "scan_session_budget_is_enforced_on_server_and_deduplicates_batches": "reserveVisibleScanBatch" in worker_source and "SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT" in worker_source,
     "offline_edits_keep_original_base_version": '"${store.id}.pendingBaseVersion"' in source and 'if (!prefs.contains("${store.id}.pendingBaseVersion"))' in source,
     "stale_or_unknown_base_version_becomes_conflict": "!baseVersionKnown || baseVersion != serverProfile.settingsVersion" in source,
     "conflict_does_not_auto_overwrite_server": "conflicts += serverProfile.id" in source and "updateRemoteStoreSettings(base, token, localProfile)" in source,
