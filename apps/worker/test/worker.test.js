@@ -241,7 +241,9 @@ test('paired-device UI preferences are owner-scoped, versioned and range-validat
 
   const deviceRead = await callDevice('/api/v1/device/preferences');
   assert.equal(deviceRead.status, 200);
-  assert.equal((await deviceRead.json()).devicePreferences.preferences.panelWidthDp, 360);
+  const deviceReadBody = await deviceRead.json();
+  assert.equal(deviceReadBody.devicePreferences.preferences.panelWidthDp, 190);
+  assert.equal(deviceReadBody.devicePreferences.preferences.panelHeightDp, 820);
 
   const deviceWrite = await callDevice('/api/v1/device/preferences', {
     method: 'PUT',

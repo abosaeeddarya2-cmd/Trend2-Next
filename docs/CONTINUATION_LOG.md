@@ -123,3 +123,5 @@
 - Added `panelHeightDp` to the versioned device-preferences schema and Worker validation; Telegram preserves the dimensions but directs users to resize on Android.
 - Added regression assertions for all four grips, removal of free-drag handling, minimum width, bounded/persisted height, remote sync and no overlap with scrollable content. Worker tests cover the new 190dp width and 220–900dp height bounds.
 - Physical touch ergonomics, Android composition/layout on a real phone and gesture conflict testing remain required; CI build and contract tests do not substitute for those checks.
+
+- Corrected the Worker synchronization test to assert the new 190dp width/820dp height round-trip, and aligned the Android static assertion with the actual corner-grip pointer modifier.

@@ -51,7 +51,7 @@ checks = {
     "panel_width_can_shrink_below_legacy_minimum": 'getFloat("widthDp", 320f).coerceIn(190f, 420f)' in source and "minPanelWidthDp = 190f" in source,
     "overlay_panel_has_fixed_persisted_width_and_height": ".width(effectivePanelWidth)" in source and ".height(if (expanded) effectivePanelHeight else 68.dp)" in source and 'putFloat("heightDp", panelHeightDp)' in source,
     "overlay_panel_content_remains_scrollable_inside_resized_bounds": "verticalScroll(rememberScrollState())" in source and 'putFloat("widthDp", panelWidth)' in source,
-    "panel_is_not_free_draggable": "panelOffset" not in source and '"⠿"' not in source and "Modifier.pointerInput(corner)" in source,
+    "panel_is_not_free_draggable": "panelOffset" not in source and '"⠿"' not in source and ".pointerInput(corner)" in source,
     "panel_resizes_from_all_four_corners": all(name in source for name in ("PanelResizeCorner.TOP_START", "PanelResizeCorner.TOP_END", "PanelResizeCorner.BOTTOM_START", "PanelResizeCorner.BOTTOM_END")),
     "panel_resize_handles_do_not_overlap_scroll_content": "top = if (expanded) 30.dp" in source and "bottom = if (expanded) 28.dp" in source,
     "panel_geometry_is_saved_on_every_resize": 'putBoolean("dimensionsCustomized", true)' in source and 'putFloat("leftDp", panelLeftDp)' in source and 'putFloat("topDp", panelTopDp)' in source,
