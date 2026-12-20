@@ -1,0 +1,378 @@
+(function () {
+  'use strict';
+  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.0') return;
+
+  var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
+  var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,[data-testid="product-card"],[data-testid*="product-card"],.p-card-wrppr,article';
+  var CURRENT_PRICE_SELECTORS = [
+    '.prc-box-dscntd','[class*="prc-box-dscntd"]',
+    '.prc-box-sllng','[class*="prc-box-sllng"]','[class*="sellingPrice"]',
+    '[class*="price-current"]','[data-testid*="current-price"]','[data-testid*="currentPrice"]',
+    '[data-testid*="sale-price"]','[data-testid*="discounted-price"]','[data-testid*="salePrice"]',
+    '[data-sale-price]','[data-current-price]','[data-discounted-price]',
+    '[class*="price-box-current"]','[class*="price__current"]','[itemprop="price"]'
+  ];
+  var ORIGINAL_PRICE_SELECTORS = [
+    '.prc-box-orgnl','[class*="prc-box-orgnl"]','[class*="originalPrice"]',
+    '[class*="price-original"]','[data-testid*="original-price"]','[data-testid*="originalPrice"]',
+    '[data-testid*="list-price"]','[data-testid*="previous-price"]','[data-original-price]',
+    '[data-list-price]','[data-old-price]','[data-previous-price]','[class*="old-price"]','[class*="strikethrough"]','del','s'
+  ];
+  var DISCOUNT_SELECTOR = '[class*="discount"],[class*="Discount"],[data-testid*="discount"],[data-discount],[data-discount-rate],[data-discount-percentage],[aria-label*="%"],[aria-label*="٪"]';
+  var NON_PRODUCT_CONTEXT = /coupon|voucher|shipping|delivery|installment|monthly|per\s*(unit|kg|piece|adet)|multi.?buy|2\s*for|3\s*for|kupon|kargo|taksit|bedava/i;
+  var run = null;
+  var pending = new Map();
+
+  function normalizeDigits(value) {
+    return String(value == null ? '' : value).replace(/[٠-٩۰-۹]/g, function (digit) {
+      var code = digit.charCodeAt(0);
+      return String(code >= 0x0660 && code <= 0x0669 ? code - 0x0660 : code - 0x06f0);
+    }).replace(/\u00a0/g, ' ');
+  }
+  function isHidden(node) {
+    var current = node;
+    var depth = 0;
+    while (current && depth < 24) {
+      try {
+        if (current.hidden || current.hasAttribute('hidden') ||
+            String(current.getAttribute('aria-hidden') || '').toLowerCase() === 'true') return true;
+        var style = window.getComputedStyle(current);
+        if (style && (style.display === 'none' || style.visibility === 'hidden' ||
+            style.visibility === 'collapse' || style.contentVisibility === 'hidden' || Number(style.opacity) === 0)) return true;
+      } catch (_) {}
+      current = current.parentElement;
+      depth++;
+    }
+    return false;
+  }
+  function currencyToken(value) {
+    var source = normalizeDigits(value).replace(/\s+/g, ' ').trim();
+    if (!source || source.length > 180 || NON_PRODUCT_CONTEXT.test(source)) return '';
+    var pattern = /(?:₺\s*)?((?:\d{1,3}(?:[.,\s]\d{3})+|\d+)(?:[.,]\d{1,2})?)(?:\s*(?:TL|₺))/gi;
+    var matches = [];
+    var match;
+    while ((match = pattern.exec(source)) !== null) matches.push({start:match.index,end:pattern.lastIndex,text:match[1]});
+    var excluded = new Set();
+    var unit = /(?:\/\s*|per\s*)(?:adet|ad|parça|piece|unit|item|kg|gr|g|lt|l|ml|metre|m2)\b/ig;
+    var unitMatch;
+    while ((unitMatch = unit.exec(source)) !== null) {
+      var prior = matches.filter(function (item) { return item.end <= unitMatch.index; }).pop();
+      if (prior) excluded.add(prior);
+    }
+    var valid = matches.filter(function (item) { return !excluded.has(item); });
+    return valid.length === 1 ? valid[0].text : '';
+  }
+  function amountMinor(value, allowSemanticNumber) {
+    var source = normalizeDigits(value).trim();
+    if (!source || NON_PRODUCT_CONTEXT.test(source)) return null;
+    var numeric = currencyToken(source);
+    if (!numeric && allowSemanticNumber && /^(?:\d{1,3}(?:[.,\s]\d{3})+|\d+)(?:[.,]\d{1,2})?$/.test(source)) numeric = source;
+    if (!numeric) return null;
+    var clean = numeric.replace(/[^0-9.,]/g, '');
+    var comma = clean.lastIndexOf(',');
+    var dot = clean.lastIndexOf('.');
+    var decimal = -1;
+    if (comma >= 0 && dot >= 0) decimal = Math.max(comma, dot);
+    else if (comma >= 0 && clean.length - comma - 1 <= 2) decimal = comma;
+    else if (dot >= 0 && clean.length - dot - 1 <= 2) decimal = dot;
+    var normalized = '';
+    for (var i = 0; i < clean.length; i++) {
+      var ch = clean[i];
+      if (ch >= '0' && ch <= '9') normalized += ch;
+      else if (i === decimal) normalized += '.';
+    }
+    var amount = Number(normalized);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 100000000) return null;
+    var minor = Math.round(amount * 100);
+    return Number.isSafeInteger(minor) && minor > 0 ? minor : null;
+  }
+  function readPrice(node) {
+    if (!node || isHidden(node)) return null;
+    var text = String(node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim().slice(0,180);
+    if (text && !NON_PRODUCT_CONTEXT.test(text)) {
+      var parsed = amountMinor(text, false);
+      if (parsed != null) return {minor:parsed,text:text};
+    }
+    var attrs = ['content','data-sale-price','data-current-price','data-discounted-price','data-original-price','data-list-price','data-old-price','data-previous-price'];
+    var semantic = String(node.getAttribute('itemprop') || '').toLowerCase() === 'price';
+    for (var i = 0; i < attrs.length; i++) {
+      var value = String(node.getAttribute(attrs[i]) || '').trim();
+      if (!value || NON_PRODUCT_CONTEXT.test(value)) continue;
+      var amount = amountMinor(value, attrs[i] !== 'content' || semantic);
+      if (amount != null) return {minor:amount,text:value};
+    }
+    return null;
+  }
+  function firstPrice(card, selectors) {
+    for (var i = 0; i < selectors.length; i++) {
+      var nodes = [];
+      try { nodes = Array.from(card.querySelectorAll(selectors[i])); } catch (_) {}
+      for (var j = 0; j < nodes.length && j < 8; j++) {
+        var value = readPrice(nodes[j]);
+        if (value) return value;
+      }
+    }
+    return null;
+  }
+  function parseBadge(value) {
+    var source = normalizeDigits(value).replace(/[٪％]/g,'%').replace(/[−–—]/g,'-').trim();
+    if (!source || NON_PRODUCT_CONTEXT.test(source)) return null;
+    var patterns = [/-\s*%\s*(\d{1,2})(?![\d.,])/g,/-\s*(\d{1,2})(?![\d.,])\s*%/g,/%\s*(\d{1,2})(?![\d.,])/g,/(?:^|[^\d.,])(\d{1,2})(?![\d.,])\s*%/g];
+    var values = new Set();
+    patterns.forEach(function (pattern) {
+      var match;
+      while ((match = pattern.exec(source)) !== null) {
+        var n = Number(match[1]);
+        if (n >= 1 && n <= 99) values.add(n);
+      }
+    });
+    if (values.size === 0) return null;
+    return Math.max.apply(null, Array.from(values));
+  }
+  function readBadge(card) {
+    var nodes = [];
+    try { nodes = Array.from(card.querySelectorAll(DISCOUNT_SELECTOR)); } catch (_) {}
+    var best = null;
+    for (var i = 0; i < nodes.length && i < 24; i++) {
+      if (isHidden(nodes[i])) continue;
+      var text = String(nodes[i].textContent || '') + ' ' + String(nodes[i].getAttribute('aria-label') || '');
+      if (NON_PRODUCT_CONTEXT.test(text)) continue;
+      var found = parseBadge(text);
+      ['data-discount','data-discount-rate','data-discount-percentage','title','aria-description'].forEach(function (attr) {
+        var raw = nodes[i].getAttribute(attr);
+        if (raw) {
+          var v = parseBadge(raw);
+          if (v != null) found = found == null ? v : Math.max(found,v);
+          if (v == null && /^\d{1,2}(?:[.,]\d{1,2})?$/.test(normalizeDigits(raw).trim())) {
+            var n = Number(normalizeDigits(raw).replace(',','.'));
+            if (n >= 1 && n <= 99) found = found == null ? n : Math.max(found,n);
+          }
+        }
+      });
+      if (found != null) best = best == null ? found : Math.max(best,found);
+    }
+    return best;
+  }
+  function productIdFromUrl(url) {
+    var match = String(url || '').match(/-p-(\d+)/i);
+    return match ? match[1] : '';
+  }
+  function allowedProductUrl(raw) {
+    try {
+      var url = new URL(raw, location.href);
+      var host = url.hostname.toLowerCase();
+      return url.protocol === 'https:' && (host === 'www.trendyol.com' || host === 'trendyol.com') &&
+        /-p-\d+/i.test(url.pathname) ? url : null;
+    } catch (_) { return null; }
+  }
+  function extractCard(anchor) {
+    var card = null;
+    try { card = anchor.closest(CARD_SELECTOR); } catch (_) {}
+    if (!card || isHidden(card)) return null;
+    var links = [];
+    try { links = Array.from(card.querySelectorAll(PRODUCT_LINK_SELECTOR)); } catch (_) {}
+    var ids = Array.from(new Set(links.map(function (link) {
+      var parsed = allowedProductUrl(link.href || link.getAttribute('href'));
+      return parsed ? productIdFromUrl(parsed.pathname) : '';
+    }).filter(Boolean)));
+    if (ids.length !== 1) return null;
+    var productUrl = allowedProductUrl(anchor.href || anchor.getAttribute('href'));
+    if (!productUrl) return null;
+    var productId = productIdFromUrl(productUrl.pathname);
+    if (productId !== ids[0]) return null;
+
+    var current = firstPrice(card, CURRENT_PRICE_SELECTORS);
+    if (!current) return null;
+    var original = firstPrice(card, ORIGINAL_PRICE_SELECTORS);
+    if (original && original.minor <= current.minor) original = null;
+    var discount = readBadge(card);
+    var titleNode = null;
+    try { titleNode = card.querySelector('h3,[class*="product-name"],[class*="productName"],[data-testid*="product-title"]'); } catch (_) {}
+    var title = String((anchor.getAttribute('aria-label') || anchor.getAttribute('title') ||
+      (titleNode && (titleNode.innerText || titleNode.textContent)) || anchor.innerText || anchor.textContent || 'Trendyol product'))
+      .replace(/\s+/g,' ').trim().slice(0,240);
+    var image = null;
+    try {
+      var img = card.querySelector('img');
+      var imageUrl = img && (img.currentSrc || img.src || img.getAttribute('data-src'));
+      if (imageUrl) {
+        var parsedImage = new URL(imageUrl, location.href);
+        if (parsedImage.protocol === 'https:') image = parsedImage.href.slice(0,2048);
+      }
+    } catch (_) {}
+    var priceContext = (current.text || '') + ' ' + (original ? original.text : '');
+    if (NON_PRODUCT_CONTEXT.test(priceContext)) return null;
+    return {
+      listingId: productId, title: title, productUrl: productUrl.href.split('#')[0],
+      currentPriceMinor: current.minor, referencePriceMinor: original ? original.minor : null,
+      advertisedDiscountPercent: discount, currency: 'TRY', sellerKey: 'unknown',
+      variantKey: 'default', condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW',
+      priceContextText: priceContext.slice(0,240), imageUrl: image, observedAt: new Date().toISOString()
+    };
+  }
+  function delay(ms) { return new Promise(function (resolve) { setTimeout(resolve,ms); }); }
+  function event(type, extra) {
+    try {
+      if (window.Trend2NativeScanner && typeof window.Trend2NativeScanner.onEvent === 'function') {
+        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.1.0'},extra || {})));
+      }
+    } catch (_) {}
+  }
+  function challengeDetected() {
+    var path = String(location.pathname || '').toLowerCase();
+    if (/captcha|challenge|robot|verify/.test(path)) return true;
+    var body = String((document.body && document.body.innerText) || '').slice(0,2500).toLowerCase();
+    if (/verify you are human|robot olmadığınızı|robot olmadigimizi|captcha|güvenlik doğrulaması|guvenlik dogrulamasi/.test(body)) return true;
+    try { if (document.querySelector('iframe[src*="captcha"],[id*="captcha"],[class*="captcha"],[data-testid*="captcha"]')) return true; } catch (_) {}
+    return false;
+  }
+  function sendBatch(items, state) {
+    if (!items.length) return Promise.resolve({ok:true,stored:0,qualified:0,enqueued:0});
+    var bridge = window.Trend2NativeScanner;
+    if (!bridge || typeof bridge.onBatch !== 'function') return Promise.reject(new Error('NATIVE_BRIDGE_UNAVAILABLE'));
+    var batchId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + '-' + String(Math.random()).slice(2);
+    var payload = {
+      batchId: batchId, mode:'visible_page_manual', pageVisible:document.visibilityState === 'visible',
+      sessionId:state.sessionId, pageUrl:location.href.split('#')[0],
+      cardsScanned:state.scanned, productsInBatch:items.length, items:items
+    };
+    return new Promise(function (resolve,reject) {
+      var timeout = setTimeout(function () {
+        pending.delete(batchId);
+        reject(new Error('NATIVE_BATCH_ACK_TIMEOUT'));
+      },18000);
+      pending.set(batchId,{resolve:resolve,reject:reject,timeout:timeout});
+      var accepted = false;
+      try { accepted = bridge.onBatch(JSON.stringify(payload)) === true; } catch (_) {}
+      if (!accepted) {
+        clearTimeout(timeout);
+        pending.delete(batchId);
+        reject(new Error('NATIVE_BATCH_BACKPRESSURE'));
+      }
+    });
+  }
+  function ackBatch(batchId, result) {
+    var record = pending.get(String(batchId));
+    if (!record) return false;
+    clearTimeout(record.timeout);
+    pending.delete(String(batchId));
+    if (!result || result.ok !== true) record.reject(new Error((result && result.error) || 'BATCH_PERSIST_FAILED'));
+    else record.resolve(result);
+    return true;
+  }
+  function cleanup() {
+    try { document.removeEventListener('visibilitychange',onVisibilityChange); } catch (_) {}
+  }
+  function stop(reason) {
+    if (!run || !run.running) return false;
+    run.running = false;
+    run.reason = reason || 'USER_STOP';
+    return true;
+  }
+  function onVisibilityChange() {
+    if (run && run.running && document.visibilityState !== 'visible') stop('PAGE_HIDDEN');
+  }
+  async function runLoop(state) {
+    var delays = [2000,1650,1400,1200,1000,850,700,600,500,450];
+    var stepHeight = Math.max(360,Math.min(900,Math.floor((window.innerHeight || 700) * 0.78)));
+    var buffer = [];
+    var bottomStable = 0;
+    while (state.running) {
+      if (Date.now() - state.startedAt >= state.maxDurationMs) { state.reason='TIME_BUDGET_REACHED'; break; }
+      if (document.visibilityState !== 'visible') { state.reason='PAGE_HIDDEN'; break; }
+      if (challengeDetected()) { state.reason='CHALLENGE_DETECTED'; break; }
+      var host = String(location.hostname || '').toLowerCase();
+      if (host !== 'www.trendyol.com' && host !== 'trendyol.com') { state.reason='STORE_HOST_CHANGED'; break; }
+
+      var anchors = [];
+      try { anchors = Array.from(document.querySelectorAll(PRODUCT_LINK_SELECTOR)); } catch (_) {}
+      var processedThisStep = 0;
+      for (var i = 0; i < anchors.length && i < 500 && state.running; i++) {
+        var candidateUrl = allowedProductUrl(anchors[i].href || anchors[i].getAttribute('href'));
+        var id = candidateUrl ? productIdFromUrl(candidateUrl.pathname) : '';
+        if (!id || state.seen.has(id)) continue;
+        state.seen.add(id);
+        state.scanned++;
+        processedThisStep++;
+        var cardItem = extractCard(anchors[i]);
+        if (cardItem) buffer.push(cardItem);
+        if (buffer.length >= 10) {
+          var batch = buffer.splice(0,10);
+          var outcome = await sendBatch(batch,state);
+          state.stored += Number(outcome.stored || 0);
+          state.qualified += Number(outcome.qualified || 0);
+          state.enqueued += Number(outcome.enqueued || 0);
+          event('progress',{scanned:state.scanned,stored:state.stored,qualified:state.qualified,enqueued:state.enqueued,steps:state.steps});
+        }
+        if (state.scanned >= state.maxProducts) break;
+      }
+      if (state.scanned >= state.maxProducts || state.steps >= state.maxScrollSteps) {
+        state.reason = state.scanned >= state.maxProducts ? 'PRODUCT_BUDGET_REACHED' : 'SCROLL_BUDGET_REACHED';
+        break;
+      }
+      var beforeY = window.scrollY || window.pageYOffset || 0;
+      var beforeHeight = document.documentElement ? document.documentElement.scrollHeight : 0;
+      window.scrollBy({top:stepHeight,left:0,behavior:'auto'});
+      state.steps++;
+      await delay(delays[state.speedLevel - 1]);
+      if (!state.running) break;
+      var afterY = window.scrollY || window.pageYOffset || 0;
+      var afterHeight = document.documentElement ? document.documentElement.scrollHeight : beforeHeight;
+      var atBottom = (window.innerHeight + afterY) >= afterHeight - 120;
+      if (atBottom && Math.abs(afterY - beforeY) < 2 && afterHeight === beforeHeight && processedThisStep === 0) bottomStable++;
+      else bottomStable = 0;
+      if (bottomStable >= 3) { state.reason='PAGE_END_CONFIRMED'; break; }
+      event('progress',{scanned:state.scanned,stored:state.stored,qualified:state.qualified,enqueued:state.enqueued,steps:state.steps});
+    }
+    if (buffer.length) {
+      try {
+        var lastOutcome = await sendBatch(buffer.splice(0,10),state);
+        state.stored += Number(lastOutcome.stored || 0);
+        state.qualified += Number(lastOutcome.qualified || 0);
+        state.enqueued += Number(lastOutcome.enqueued || 0);
+      } catch (error) {
+        state.reason = state.reason || String(error && error.message || 'BATCH_UPLOAD_FAILED');
+      }
+    }
+    state.running = false;
+    event('finished',{reason:state.reason || 'COMPLETED',scanned:state.scanned,stored:state.stored,qualified:state.qualified,enqueued:state.enqueued,pages:state.steps});
+    cleanup();
+  }
+  function start(options) {
+    if (run && run.running) return {ok:false,error:'SCANNER_ALREADY_RUNNING'};
+    var host = String(location.hostname || '').toLowerCase();
+    if (host !== 'www.trendyol.com' && host !== 'trendyol.com') return {ok:false,error:'TRENDYOL_HOST_REQUIRED'};
+    if (/-p-\d+/i.test(location.pathname)) return {ok:false,error:'OPEN_A_SEARCH_OR_CATEGORY_PAGE'};
+    if (document.visibilityState !== 'visible') return {ok:false,error:'PAGE_NOT_VISIBLE'};
+    if (challengeDetected()) return {ok:false,error:'CHALLENGE_DETECTED'};
+    var config = options || {};
+    var speed = Math.floor(Number(config.speedLevel) || 5);
+    speed = Math.max(1,Math.min(10,speed));
+    var maxProducts = Math.floor(Number(config.maxProducts) || 100);
+    maxProducts = Math.max(1,Math.min(100,maxProducts));
+    var maxSteps = Math.floor(Number(config.maxScrollSteps) || 10);
+    maxSteps = Math.max(1,Math.min(10,maxSteps));
+    var duration = Math.floor(Number(config.maxDurationMs) || 120000);
+    duration = Math.max(10000,Math.min(120000,duration));
+    run = {
+      running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
+      speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps,maxDurationMs:duration,
+      startedAt:Date.now(),seen:new Set(),scanned:0,stored:0,qualified:0,enqueued:0,steps:0,reason:''
+    };
+    document.addEventListener('visibilitychange',onVisibilityChange);
+    event('started',{sessionId:run.sessionId,speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps});
+    runLoop(run).catch(function (error) {
+      if (run) { run.running=false; run.reason=String(error && error.message || 'SCANNER_ERROR'); }
+      cleanup();
+      event('finished',{reason:run.reason,scanned:run.scanned,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,pages:run.steps});
+    });
+    return {ok:true,sessionId:run.sessionId};
+  }
+
+  window.Trend2TrendyolScanner = {
+    version:'0.1.0',start:start,stop:stop,ackBatch:ackBatch,
+    snapshot:function () {
+      return run ? {running:run.running,scanned:run.scanned,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
+    }
+  };
+}());
