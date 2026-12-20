@@ -21,6 +21,8 @@ checks = {
     "android_pairing_checks_worker_health_before_persisting_device_token": "checkWorkerHealth(normalizedBase)" in source and "fetchRemoteStores(normalizedBase, token)" in source and source.index("fetchRemoteStores(normalizedBase, token)") < source.index("DeviceTokenVault(context).save(token)"),
     "android_bulk_links_preflight_store_origin_and_secure_scheme": "val allowedHosts = targetStore.origins" in source and "uri.scheme == \"https\"" in source and "uri.host.lowercase() in allowedHosts" in source,
     "android_bulk_links_report_save_and_refresh_failures_separately": "لكن تعذّر تحديث القائمة بعد الحفظ" in source and "linksBusy = false" in source,
+    "android_bulk_links_retain_failed_urls_and_matching_labels_after_partial_save": "val failedEntries = mutableListOf<Pair<Int, String>>()" in source and "failedEntries += entries[index]" in source and 'failedEntries.joinToString("\\n") { it.second }' in source and "labelLines.getOrNull(originalLineIndex).orEmpty()" in source,
+    "android_bulk_links_keep_original_line_indexes_for_labels_and_errors": "val entries = bulkLinkUrls.lines().mapIndexedNotNull" in source and "labelLines.getOrNull(originalLineIndex)" in source and "entries[index].first + 1" in source,
     "android_backup_export_has_busy_and_cancel_feedback": "backupBusy" in source and "تم إلغاء اختيار مكان حفظ النسخة" in source and "pendingBackupEnvelope = \"\"" in source,
     "android_image_policy_discloses_unpublished_fetch_worker": 'field.key == "imageAfterMatch"' in source and "عامل جلب الصور غير منشور" in source,
     "store_activation_can_be_saved_before_scan_readiness": "يمكن حفظ تفعيل المتجر كإعداد" in source,
