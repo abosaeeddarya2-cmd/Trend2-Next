@@ -210,6 +210,62 @@ internal class LocalFirstStore(context: Context) {
         found
     }
 
+    fun rejectedBatches(limit: Int = 50): List<JSONObject> = synchronized(lock) {
+        val rows = readRejectedBatches()
+        (0 until minOf(limit.coerceIn(1,50), rows.length())).mapNotNull { rows.optJSONObject(it)?.let { row -> JSONObject(row.toString()) } }
+    }
+
+    fun markBatchRejected(batchId: String, serverResponse: JSONObject): Boolean = synchronized(lock) {
+        val batches = readBatches()
+        val index = (0 until batches.length()).firstOrNull { batches.optJSONObject(it)?.optString("batchId") == batchId }
+            ?: return@synchronized false
+        val source = batches.optJSONObject(index) ?: return@synchronized false
+        val payload = source.optJSONObject("payload") ?: return@synchronized false
+        val sourceItems = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: JSONArray()
+        val serverRejected = serverResponse.optJSONArray("rejected")
+        val rejectedItems = JSONArray()
+        val rejectedReasons = JSONArray()
+        if (serverRejected != null && serverRejected.length() > 0) {
+            for (i in 0 until serverRejected.length()) {
+                val rejection = serverRejected.optJSONObject(i) ?: continue
+                val itemIndex = rejection.optInt("index", -1)
+                val item = sourceItems.optJSONObject(itemIndex) ?: continue
+                rejectedItems.put(JSONObject(item.toString()).put("localRejectionReason", rejection.optString("reason", "SERVER_REJECTED")))
+                rejectedReasons.put(JSONObject(rejection.toString()))
+            }
+        } else {
+            // The server says this batch was already processed but cannot tell this retry which
+            // products were accepted. Retain the originals as uncertain instead of deleting them.
+            for (i in 0 until sourceItems.length()) {
+                val item = sourceItems.optJSONObject(i) ?: continue
+                rejectedItems.put(JSONObject(item.toString()).put("localRejectionReason", "SERVER_BATCH_ALREADY_PROCESSED_REVIEW_REMOTE_EVENTS"))
+            }
+            rejectedReasons.put(JSONObject().put("reason", "SERVER_BATCH_ALREADY_PROCESSED_REVIEW_REMOTE_EVENTS"))
+        }
+        val archivedPayload = JSONObject(payload.toString())
+            .remove("products")
+            .put("items", rejectedItems)
+        val record = JSONObject()
+            .put("batchId", batchId)
+            .put("payload", archivedPayload)
+            .put("rejections", rejectedReasons)
+            .put("serverStored", serverResponse.optInt("stored", 0))
+            .put("serverQualified", serverResponse.optInt("qualified", 0))
+            .put("archivedAt", System.currentTimeMillis())
+        val archive = readRejectedBatches()
+        archive.put(record)
+        val bounded = JSONArray()
+        val start = (archive.length() - 50).coerceAtLeast(0)
+        for (i in start until archive.length()) bounded.put(archive.getJSONObject(i))
+        val remaining = JSONArray()
+        for (i in 0 until batches.length()) if (i != index) remaining.put(batches.getJSONObject(i))
+        check(prefs.edit()
+            .putString("pending_batches", remaining.toString())
+            .putString("rejected_scan_batches", bounded.toString())
+            .commit()) { "LOCAL_SCAN_REJECTION_ARCHIVE_FAILED" }
+        true
+    }
+
     fun exportSnapshot(): JSONObject = synchronized(lock) {
         val cursors = JSONObject()
         (0 until readLinks().length()).mapNotNull { readLinks().optJSONObject(it)?.optString("storeId") }
@@ -218,14 +274,16 @@ internal class LocalFirstStore(context: Context) {
                 cursors.put("cycle:" + store, prefs.getLong("cycle:" + store, 0L))
             }
         JSONObject().put("format", "trend2-next-local-first").put("schemaVersion", 1)
-            .put("savedLinks", readLinks()).put("pendingScanBatches", readBatches()).put("cursors", cursors)
+            .put("savedLinks", readLinks()).put("pendingScanBatches", readBatches())
+            .put("rejectedScanBatches", readRejectedBatches()).put("cursors", cursors)
     }
 
     fun restoreSnapshot(snapshot: JSONObject) = synchronized(lock) {
         require(snapshot.optString("format") == "trend2-next-local-first" && snapshot.optInt("schemaVersion") == 1)
         val links = snapshot.optJSONArray("savedLinks") ?: JSONArray()
         val batches = snapshot.optJSONArray("pendingScanBatches") ?: JSONArray()
-        require(links.length() <= 500 && batches.length() <= 10) { "LOCAL_BACKUP_LIMIT_EXCEEDED" }
+        val rejected = snapshot.optJSONArray("rejectedScanBatches") ?: JSONArray()
+        require(links.length() <= 500 && batches.length() <= 10 && rejected.length() <= 50) { "LOCAL_BACKUP_LIMIT_EXCEEDED" }
         require((0 until links.length()).all { index ->
             val row = links.optJSONObject(index)
             row != null && row.optString("localId").isNotBlank() && row.optString("storeId").isNotBlank() &&
@@ -233,6 +291,7 @@ internal class LocalFirstStore(context: Context) {
         }) { "LOCAL_BACKUP_LINKS_INVALID" }
         val cursors = snapshot.optJSONObject("cursors") ?: JSONObject()
         val edit = prefs.edit().putString("saved_links", links.toString()).putString("pending_batches", batches.toString())
+            .putString("rejected_scan_batches", rejected.toString())
         val keys = cursors.keys()
         while (keys.hasNext()) {
             val key = keys.next()
@@ -268,6 +327,7 @@ internal class LocalFirstStore(context: Context) {
 
     private fun readLinks() = try { JSONArray(prefs.getString("saved_links", "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
     private fun readBatches() = try { JSONArray(prefs.getString("pending_batches", "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+    private fun readRejectedBatches() = try { JSONArray(prefs.getString("rejected_scan_batches", "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
     private fun writeLinks(value: JSONArray) = prefs.edit().putString("saved_links", value.toString()).commit()
     private fun writeBatches(value: JSONArray) = prefs.edit().putString("pending_batches", value.toString()).commit()
 }
