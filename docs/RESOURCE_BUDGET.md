@@ -15,8 +15,8 @@ The Trendyol proof-of-concept scans only the search/category page that the user 
 | Products per API batch | 10 | Worker request validation and D1 batch validation |
 | API request body | 32 KiB | Worker bounded JSON reader |
 | Page scroll steps per run | 10 | Client runner hard cap |
-| Product-link candidates inspected per scroll step | 500 | Client-side per-step cap |
-| Lazy-loaded card retries | 3 attempts | At least 500 ms between retries for a given product |
+| Product-link anchor candidates inspected per scan pass | 1,200 | Client-side per-step cap |
+| Lazy-loaded card retries | Up to 5 attempts | Bounded backoff of 700 / 1,300 / 2,100 / 3,200 ms; one attempt per product ID per DOM pass |
 | D1 rows written per accepted product | up to 2 | listing upsert + idempotent observation insert; unchanged price snapshots are recorded at most once per 6 hours, while price changes are recorded immediately |
 | D1 price-history reads | 1 query per 10-item batch | returns at most two confirmed baselines per matching listing: latest and highest in the configured history window |
 | Telegram queue consumer concurrency | 2 | Existing Queue configuration unchanged |
@@ -57,3 +57,8 @@ Before introducing multi-link scheduling, image fetching, a server runner or hig
 - Offline results are read from the existing local scan outbox; maximum remains 10 batches × 10 products per manual session. UI read limit was raised from 5 to 10 batches to show the full bounded local session.
 - Pairing/manual sync may upload pending batches through the existing bounded Worker endpoint; no scheduled sync or background polling was added by this repair.
 - Local result merge is in-memory only; server traffic occurs only when the user has paired the device and the existing foreground sync action runs.
+
+
+## Scanner hardening notes
+
+Repeated image/title links inside one product tile are collapsed to one product ID before card extraction, preventing three anchors for the same item from consuming all retries immediately. Card selection walks a bounded set of ancestors and rejects containers that hold multiple distinct product IDs. Fallback prices must come from currency-bearing or semantic price elements; ambiguous non-product contexts remain excluded. A scan batch stays in the in-memory buffer until the native Android bridge acknowledges local-first persistence. An unacknowledged batch halts navigation and is reported as not saved. The runner exposes bounded counters and examples for card-not-found, price-not-found, discount-unknown and upload failures.
