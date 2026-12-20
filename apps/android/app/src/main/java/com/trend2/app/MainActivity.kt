@@ -300,6 +300,9 @@ private fun Trend2Browser() {
                         settings.javaScriptCanOpenWindowsAutomatically = false
                         settings.setSupportMultipleWindows(false)
                         settings.safeBrowsingEnabled = true
+                        if (android.os.Build.VERSION.SDK_INT >= 29) {
+                            settings.forceDark = if (websiteNightMode) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+                        }
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = desktopMode
                         settings.userAgentString = if (desktopMode) desktopUserAgent(ctx) else WebSettings.getDefaultUserAgent(ctx)
@@ -829,6 +832,34 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+
+private fun pageDisplayScript(pageZoomPercent: Float, cardScalePercent: Float): String {
+    val pageZoom = (pageZoomPercent.coerceIn(50f, 200f) / 100f).toString()
+    val cardZoom = (cardScalePercent.coerceIn(80f, 140f) / 100f).toString()
+    return """
+        (function () {
+          try {
+            document.documentElement.style.zoom = '$pageZoom';
+            var styleId = 'trend2-next-card-scale';
+            var style = document.getElementById(styleId);
+            if (!style) {
+              style = document.createElement('style');
+              style.id = styleId;
+              (document.head || document.documentElement).appendChild(style);
+            }
+            style.textContent = '.p-card-wrppr,.product-card,.product-card-wrapper,.prdct-cntnr-wrppr{zoom:$cardZoom !important;}';
+            if (window.__trend2CardScaleObserver) window.__trend2CardScaleObserver.disconnect();
+            window.__trend2CardScaleObserver = new MutationObserver(function () {
+              document.querySelectorAll('.p-card-wrppr,.product-card,.product-card-wrapper,.prdct-cntnr-wrppr').forEach(function (node) {
+                node.style.zoom = '$cardZoom';
+              });
+            });
+            window.__trend2CardScaleObserver.observe(document.documentElement, { childList: true, subtree: true });
+          } catch (error) {}
+        })();
+    """.trimIndent()
 }
 
 private fun desktopUserAgent(context: Context): String {
