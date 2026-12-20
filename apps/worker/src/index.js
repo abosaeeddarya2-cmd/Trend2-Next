@@ -21,6 +21,15 @@ async function readJson(request, maxBytes = 32_768) {
   try { return JSON.parse(text); } catch { throw new Error('INVALID_JSON'); }
 }
 
+function validEncryptedBackupEnvelope(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (value.format !== 'trend2-next-encrypted-backup' || value.version !== 1 || value.kdf !== 'PBKDF2-SHA256' || value.iterations !== 310000 || value.cipher !== 'AES-256-GCM') return false;
+  try {
+    const salt = atob(value.salt); const iv = atob(value.iv); const ciphertext = atob(value.ciphertext);
+    return salt.length === 16 && iv.length === 12 && ciphertext.length >= 16 && ciphertext.length <= 5_500_000;
+  } catch { return false; }
+}
+
 function constantTimeEqual(left, right) {
   if (typeof left !== 'string' || typeof right !== 'string' || left.length !== right.length) return false;
   let diff = 0;
@@ -125,6 +134,23 @@ export function createHandler({ repository, authorize }) {
       if (env.ASSETS) return secureAssetResponse(await env.ASSETS.fetch(request));
       return new Response('Trend2 Next API. Mini App assets are not bound.', { status: 404 });
     }
+    const backupDownloadRoute = url.pathname.match(/^\/api\/v1\/backup\/downloads\/([0-9a-f-]{36})\/([0-9a-f]{64})$/i);
+    if (backupDownloadRoute && request.method === 'GET') {
+      try {
+        const file = await repository.getTemporaryBackupDownload(backupDownloadRoute[1], backupDownloadRoute[2].toLowerCase());
+        if (!file) return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } });
+        return new Response(file.content, { status: 200, headers: {
+          'content-type': 'application/vnd.trend2.backup',
+          'content-disposition': 'attachment; filename="' + file.fileName + '"',
+          'content-length': String(new TextEncoder().encode(file.content).byteLength),
+          'cache-control': 'private, no-store, max-age=0',
+          'access-control-allow-origin': 'https://web.telegram.org',
+          'access-control-expose-headers': 'Content-Disposition, Content-Length',
+          'x-content-type-options': 'nosniff',
+          'cross-origin-resource-policy': 'cross-origin',
+        } });
+      } catch { return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } }); }
+    }
     if (url.pathname === '/api/v1/devices/enroll' && request.method === 'POST') {
       try { const body = await readJson(request); const result = await repository.redeemPairCode(body.code, body.deviceName); return result.ok ? response(result, 201) : response(result, 400); }
       catch (error) { return response({ ok: false, error: error.message }, 400); }
@@ -228,6 +254,16 @@ export function createHandler({ repository, authorize }) {
       }
       if (url.pathname === '/api/v1/events' && request.method === 'GET') {
         return response({ ok: true, events: await repository.listEvents({ actorId: actor.userId, limit: url.searchParams.get('limit') }) });
+      }
+      if (url.pathname === '/api/v1/backup/downloads' && request.method === 'POST') {
+        const body = await readJson(request, 7_500_000);
+        if (!validEncryptedBackupEnvelope(body.envelope)) return response({ ok: false, error: 'BACKUP_ENVELOPE_INVALID' }, 400);
+        const fileName = 'Trend2-Next-' + new Date().toISOString().slice(0, 10) + '.trend2backup';
+        const created = await repository.createTemporaryBackupDownload(actor.userId, fileName, JSON.stringify(body.envelope));
+        if (!created.ok) return response(created, 429);
+        await repository.recordEvent({ actorId: actor.userId, component: 'backup', eventType: 'backup.download.prepared', details: { downloadId: created.downloadId, expiresAt: created.expiresAt } });
+        return response({ ok: true, fileName: created.fileName, expiresAt: created.expiresAt,
+          url: url.origin + '/api/v1/backup/downloads/' + created.downloadId + '/' + created.token }, 201);
       }
       if (url.pathname === '/api/v1/backup/export' && request.method === 'GET') {
         const backup = await repository.createBackupSnapshot(actor.userId);
