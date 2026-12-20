@@ -74,6 +74,27 @@ internal class LocalFirstStore(context: Context) {
     fun markLinkSynced(storeId: String, localId: String, remoteId: String): Boolean =
         mutate(storeId, localId) { put("remoteId", remoteId).put("linkId", remoteId).put("syncState", "synced") }
 
+    fun listAllLinks(storeId: String): List<JSONObject> = synchronized(lock) {
+        val all = readLinks()
+        (0 until all.length()).mapNotNull { all.optJSONObject(it) }
+            .filter { it.optString("storeId") == storeId }
+            .sortedWith(compareBy<JSONObject> { it.optInt("sortOrder") }.thenBy { it.optLong("createdAt") })
+            .map { JSONObject(it.toString()) }
+    }
+
+    fun removeDeletedLink(storeId: String, localId: String): Boolean = synchronized(lock) {
+        val all = readLinks()
+        val keep = JSONArray()
+        var found = false
+        for (i in 0 until all.length()) {
+            val row = all.optJSONObject(i) ?: continue
+            if (!found && row.optString("storeId") == storeId && row.optString("localId") == localId) found = true
+            else keep.put(row)
+        }
+        if (found) check(writeLinks(keep))
+        found
+    }
+
     fun setLinkEnabled(storeId: String, localId: String, enabled: Boolean): Boolean =
         mutate(storeId, localId) {
             put("enabled", enabled).put("syncState", if (optString("remoteId").isBlank()) "pending" else "pending_update")
