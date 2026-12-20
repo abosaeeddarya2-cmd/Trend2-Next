@@ -73,3 +73,17 @@
 - Added Worker tests for owner scoping, paired-device auth, revision conflicts, invalid ranges and invalid active tabs; SQLite migration verification now applies every migration in order and checks the device-preferences foreign key and revision update semantics.
 - Keep-screen-on remains foreground-only. This is remote UI preference control, not an Android background service, scanner runner, Doze exemption or 24/7 guarantee.
 - Final CI build, remote Cloudflare deployment, real Telegram account round-trip and physical Android test are still required before production use.
+
+
+## Final seven-section control-center CI verification — 20 Dec 2026
+
+- GitHub Actions run `50573314025` for source commit `b901eafd691371b971d4059888ffd1556fa98f2c` completed with overall **SUCCESS**.
+- Node and Worker tests: **48/48 PASS**.
+- SQLite compatibility check for both D1 migrations, including device-preference foreign key and revision behavior: **PASS**.
+- Android static integration contracts: **58/58 PASS**.
+- Cross-client Android / Telegram Mini App / Worker contracts: **64/64 PASS**.
+- Operations configuration and deployment-script checks: **PASS**.
+- Android Gradle debug APK build, application ID/signature validation, SHA-256 generation and artifact upload: **PASS**.
+- Source ZIP and Cloudflare Worker server ZIP packaging: **PASS**.
+- APK SHA-256: `521e88bce3374efec07b32dc8d80f809938c9523e1ed7a552da171e83a78ba54`.
+- The result does not mean Cloudflare has been deployed, scanners are production-ready, background 24/7 scanning exists, or the phone has been physically tested. These remain explicit release gates.
