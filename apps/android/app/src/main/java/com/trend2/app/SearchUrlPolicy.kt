@@ -11,20 +11,21 @@ internal object SearchUrlPolicy {
             .removeSurrounding("'", "'")
             .trim()
         require(value.isNotEmpty() && value.length <= 2048) { "رابط البحث فارغ أو أطول من 2048 حرفًا." }
-        require(!value.contains('\n') && !value.contains('\r') && !value.contains(' ')) {
+        require(!value.contains('\\n') && !value.contains('\\r') && !value.contains(' ')) {
             "يجب وضع رابط واحد صحيح في كل سطر."
         }
-
-        require(value.startsWith("https://", ignoreCase = true)) {
-            "رابط البحث يجب أن يبدأ بـ HTTPS."
+        val candidate = when {
+            value.startsWith("//") -> "https:$value"
+            Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://").containsMatchIn(value) -> value
+            else -> "https://$value"
         }
-        val uri = try { URI(value) } catch (_: Exception) {
+        val uri = try { URI(candidate) } catch (_: Exception) {
             throw IllegalArgumentException("صيغة رابط البحث غير صالحة.")
         }
         require(uri.userInfo == null) { "لا يُسمح بروابط تحتوي على اسم مستخدم أو كلمة مرور." }
-
         val scheme = uri.scheme?.lowercase()
-        require(scheme == "https") { "الرابط يجب أن يستخدم HTTPS." }
+        require(scheme == "https" || scheme == "http") { "الرابط يجب أن يستخدم HTTPS." }
+
         val host = uri.host?.lowercase()?.removeSuffix(".")
             ?: throw IllegalArgumentException("اسم نطاق الرابط غير صالح.")
         val configuredHosts = allowedHosts.map { it.lowercase().removeSuffix(".") }.toSet()
@@ -54,7 +55,7 @@ internal object SearchUrlPolicy {
 
         val canonicalHost = if (storeId == "trendyol") "www.trendyol.com" else host
         val query = uri.rawQuery?.let { "?$it" } ?: ""
-        // Always use HTTPS and drop fragments; fragments are local browser state, not search identity.
+        // Normalize trusted aliases to HTTPS and omit fragments from saved search identity.
         return "https://$canonicalHost$path$query"
     }
 }
