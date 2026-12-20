@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-const source = readFileSync(new URL('../../apps/android/app/src/main/assets/scanner/trendyol-runner.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../../../apps/android/app/src/main/assets/scanner/trendyol-runner.js', import.meta.url), 'utf8');
 function parser() {
  const window = {};
  vm.runInNewContext(source, { window, URL, Set, Map, Math, Date, Number, String, RegExp, Promise, Array, Object, JSON, Error, setTimeout, clearTimeout });
