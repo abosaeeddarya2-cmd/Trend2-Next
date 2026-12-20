@@ -39,8 +39,10 @@
           <div><strong id="control-links">—</strong><span>روابط معرفة</span></div>
           <div><strong id="control-outbox">—</strong><span>رسائل بانتظار الإرسال</span></div>
         </div>
-        <button id="start-scan" class="primary block" disabled>بدء الفحص — غير متاح حتى نشر المحرك</button>
-        <p class="muted">لن يظهر تأكيد بدء وهمي. بعد نشر محرك معتمد وربطه بطابور دائم ستُفعّل أوامر التشغيل والإيقاف.</p>
+        <label class="field-label" for="scan-store">المتجر المطلوب تشغيله</label>
+        <select id="scan-store"></select>
+        <button id="start-scan" class="primary block">طلب بدء Hunter</button>
+        <p id="scan-status" class="muted" role="status">يرسل الزر طلبًا حقيقيًا للخادم ويعرض سبب الرفض. لا يوجد Runner منشور حاليًا.</p>
       </section>
       <section class="card compact-card">
         <div class="panel-head"><div><h3>إعدادات العرض على Android</h3><p>تُضبط هذه الخيارات من تطبيق Android على الجهاز نفسه لأنها تعتمد على نظام التشغيل وWebView.</p></div></div>
@@ -77,7 +79,7 @@ https://www.trendyol.com/sr?q=..."></textarea>
     <section class="tab-panel" data-panel="offers">
       <div class="section-head"><div><h2>العروض وصور المنتجات</h2><p>قائمة بيانات موثقة من قاعدة الخادم، وليست نتائج تجريبية.</p></div><button id="refresh-listings" class="secondary">تحديث</button></div>
       <section class="card section-card">
-        <div class="feature-row"><div><b>سياسة الصور</b><small>تحميل الصور بعد تأهل المنتج وحفظه فقط. لا يوجد وضع يسمح بتحميل صور كل البطاقات أو تعطيل حارس الصور.</small></div><span class="tag">ثابت وآمن</span></div>
+        <div class="feature-row"><div><b>سياسة الصور</b><small>عند تفعيل الخيار تُنشأ مهمة الصورة بعد تأهل المنتج وحفظه فقط؛ عند الإيقاف لا تُنشأ مهام صور.</small></div><span class="tag">مستقل لكل متجر</span></div>
         <div id="image-readiness" class="readiness">عامل الصور لم يُنشر بعد؛ لن تُعرض صور أو بطاقات وهمية.</div>
         <label class="field-label" for="listings-store">تصفية حسب المتجر</label><select id="listings-store"></select>
         <div id="listings-list" class="listing-list"><div class="loading">جارٍ تحميل بيانات العروض…</div></div>

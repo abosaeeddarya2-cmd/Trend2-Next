@@ -301,7 +301,7 @@ test('scan command is blocked unless store is actually SCAN_READY and enabled', 
   assert.equal((await result.json()).error, 'STORE_NOT_SCAN_READY');
 });
 
-test('even approved scan command is not accepted until a scan queue is configured', async () => {
+test('even approved scan command is rejected until a dedicated runner is implemented', async () => {
   const { repository } = setup();
   const baseGet = repository.get.bind(repository);
   repository.get = (id) => {
@@ -312,10 +312,12 @@ test('even approved scan command is not accepted until a scan queue is configure
     }
     return profile;
   };
+  let queueMessages = 0;
   const handler = createHandler({ repository, authorize: async () => ({ ok: true, userId: '100' }) });
-  const response = await handler(new Request('https://worker.example/api/v1/commands', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'scan_start', storeId: 'trendyol' }) }), {});
+  const response = await handler(new Request('https://worker.example/api/v1/commands', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'scan_start', storeId: 'trendyol' }) }), { SCAN_QUEUE: { send: async () => { queueMessages += 1; } } });
   assert.equal(response.status, 503);
-  assert.equal((await response.json()).error, 'SCAN_ENGINE_NOT_CONFIGURED');
+  assert.equal((await response.json()).error, 'SCAN_RUNNER_NOT_IMPLEMENTED');
+  assert.equal(queueMessages, 0, 'scan commands must never enter the Telegram delivery queue');
 });
 
 test('pair code is created only by an authenticated owner and redeemed once', async () => {

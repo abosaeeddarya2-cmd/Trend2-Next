@@ -267,12 +267,9 @@ export function createHandler({ repository, authorize }) {
         if (body.action === 'scan_start' && (store.readiness !== 'SCAN_READY' || !store.settings.enabled)) {
           return response({ ok: false, error: 'STORE_NOT_SCAN_READY', readiness: store.readiness }, 409);
         }
-        // Scanner execution is intentionally not fabricated. A command is only accepted
-        // when a durable queue binding is configured and an adapter has passed release gates.
-        if (!env.SCAN_QUEUE) return response({ ok: false, error: 'SCAN_ENGINE_NOT_CONFIGURED' }, 503);
-        const commandId = crypto.randomUUID();
-        await env.SCAN_QUEUE.send({ commandId, actorId: actor.userId, ...body, createdAt: new Date().toISOString() });
-        return response({ ok: true, commandId, status: 'QUEUED' }, 202);
+        // The existing queue consumer handles Telegram outbox events only. Never send a scan
+        // command there until a separate, tested Scanner Runner consumer is deployed.
+        return response({ ok: false, error: 'SCAN_RUNNER_NOT_IMPLEMENTED' }, 503);
       }
       return response({ ok: false, error: 'NOT_FOUND' }, 404);
     } catch (error) {

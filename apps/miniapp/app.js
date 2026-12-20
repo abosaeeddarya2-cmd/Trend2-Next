@@ -61,7 +61,7 @@ function renderField(field, value, configurationModes) {
   if (field.type === 'boolean' || field.type === 'readonly_boolean') {
     const row = document.createElement('div'); row.className = 'toggle-row';
     control = document.createElement('input'); control.type = 'checkbox'; control.checked = Boolean(value);
-    control.disabled = field.locked || (field.key === 'enabled' && state.selected.readiness !== 'SCAN_READY');
+    control.disabled = field.locked;
     row.append(label, control); wrapper.append(row);
   } else if (field.type === 'select') {
     control = document.createElement('select');
@@ -82,8 +82,8 @@ function renderField(field, value, configurationModes) {
     $('save-state').textContent = 'توجد تغييرات غير محفوظة'; $('save-state').style.color = 'var(--warn)';
     renderForm();
   });
-  if (field.key === 'enabled' && state.selected.readiness !== 'SCAN_READY') { const note = document.createElement('small'); note.textContent = 'لا يمكن تفعيل الفحص قبل اعتماد المحرك والمسار ومصدر البيانات.'; wrapper.append(note); }
-  if (field.locked) { const note = document.createElement('small'); note.textContent = 'قاعدة ثابتة لحماية الموارد: لا تُحمّل الصورة إلا بعد التأهل والحفظ.'; wrapper.append(note); }
+  if (field.key === 'enabled' && state.selected.readiness !== 'SCAN_READY') { const note = document.createElement('small'); note.textContent = 'يمكن حفظ التفعيل كإعداد؛ بدء الفحص يبقى محجوبًا حتى اعتماد المحرك والمصدر والمسارات.'; wrapper.append(note); }
+  if (field.key === 'imageAfterMatch') { const note = document.createElement('small'); note.textContent = 'عند التشغيل تُحمّل الصورة بعد المطابقة والحفظ فقط؛ عند الإيقاف لا تُحمّل صور.'; wrapper.append(note); }
   return wrapper;
 }
 function renderForm() {
@@ -100,7 +100,7 @@ function openSettings(storeId) {
   $('settings-panel').classList.remove('hidden'); $('settings-title').textContent = store.name;
   $('settings-description').textContent = store.description || 'إعدادات مستقلة لهذا المتجر.';
   $('readiness-banner').textContent = `${readinessNames[store.readiness] ?? store.readiness}. ${store.readiness === 'SCAN_READY' ? 'المحرك اجتاز بوابة الاعتماد.' : 'الإعدادات قابلة للحفظ، لكن الفحص الآلي يبقى مغلقًا حتى الاعتماد.'}`;
-  $('enable-store').disabled = store.readiness !== 'SCAN_READY';
+  $('enable-store').disabled = false;
   $('enable-store').textContent = store.settings.enabled ? 'إيقاف المتجر' : 'تفعيل المتجر';
   $('save-state').textContent = `الإصدار الحالي: ${store.settingsVersion}`; $('save-state').style.color = '';
   loadLinks(store.storeId);
@@ -151,6 +151,13 @@ async function addLink(event) {
   try { await api(`/stores/${state.selected.storeId}/links`, { method: 'POST', body: JSON.stringify({ url, label }) });
     $('link-form').reset(); await loadLinks(state.selected.storeId); toast('أُضيف الرابط وحُفظ ضمن المتجر الصحيح.');
   } catch (error) { toast(`لم يُضف الرابط: ${error.message}`); }
+}
+
+async function toggleStoreEnabled() {
+  if (!state.selected) return;
+  state.pendingSettings.enabled = !state.pendingSettings.enabled;
+  state.dirty = true;
+  await saveSettings();
 }
 
 async function saveSettings() {
@@ -294,7 +301,7 @@ $('link-form').addEventListener('submit', addLink);
 $('archive-store').addEventListener('click', archiveStore);
 $('close-settings').addEventListener('click', closeSettings);
 $('reset-settings').addEventListener('click', () => { if (!state.selected) return; state.pendingSettings = structuredClone(state.selected.settingsSchema.fields.reduce((out, f) => { out[f.key] = f.default ?? state.selected.settings[f.key]; return out; }, {})); state.pendingSettings.enabled = false; state.dirty = true; renderForm(); $('save-state').textContent = 'سيتم حفظ الافتراضيات بعد الضغط على حفظ.'; });
-$('enable-store').addEventListener('click', () => { if (!state.selected || state.selected.readiness !== 'SCAN_READY') return; state.pendingSettings.enabled = !state.pendingSettings.enabled; state.dirty = true; renderForm(); });
+$('enable-store').addEventListener('click', toggleStoreEnabled);
 $('cancel-add').addEventListener('click', () => $('add-dialog').close());
 $('add-store').addEventListener('click', () => { $('add-error').textContent = ''; $('add-dialog').showModal(); });
 $('add-form').addEventListener('submit', async (event) => {
@@ -321,7 +328,7 @@ function switchTab(name) {
   if (target === 'more') { refreshHealth(); loadEvents('all-events'); }
 }
 function populateStoreSelectors() {
-  for (const id of ['bulk-links-store','listings-store']) {
+  for (const id of ['bulk-links-store','listings-store','scan-store']) {
     const select = $(id);
     if (!select) continue;
     const old = select.value;
@@ -358,6 +365,21 @@ async function loadDashboard() {
     $('worker-health-details').textContent = 'تعذر قراءة مؤشرات الخادم: ' + error.message;
   }
 }
+async function requestScanStart() {
+  const storeId = $('scan-store').value;
+  const store = state.stores.find((item) => item.storeId === storeId && !item.archived);
+  if (!store) { $('scan-status').textContent = 'اختر متجرًا صالحًا أولًا.'; return; }
+  const button = $('start-scan'); button.disabled = true; button.textContent = 'جارٍ إرسال طلب التشغيل…';
+  $('scan-status').textContent = 'يتم التحقق من اعتماد المتجر وتوفر Runner في الخادم…';
+  try {
+    const result = await api('/commands', { method: 'POST', body: JSON.stringify({ action: 'scan_start', storeId }) });
+    $('scan-status').textContent = result.status === 'QUEUED' ? 'أُرسل الطلب إلى Runner: ' + result.commandId : 'استجابة الخادم: ' + JSON.stringify(result);
+  } catch (error) {
+    const reason = error.payload?.error ?? error.message;
+    $('scan-status').textContent = reason === 'SCAN_RUNNER_NOT_IMPLEMENTED' || reason === 'SCAN_ENGINE_NOT_CONFIGURED' ? 'لم يبدأ الفحص: Runner/Scanner غير منشور. لن نعلن نجاحًا زائفًا.' : reason === 'STORE_NOT_SCAN_READY' ? 'لم يبدأ الفحص: المتجر غير معتمد. الإعداد محفوظ لكن بوابة الاعتماد تمنع التشغيل.' : 'رفض الخادم طلب بدء الفحص: ' + reason;
+  } finally { button.disabled = false; button.textContent = 'طلب بدء Hunter'; }
+}
+
 function renderEvents(targetId, events) {
   const target = $(targetId);
   if (!target) return;
@@ -460,15 +482,29 @@ async function addBulkLinks() {
   const labels = $('bulk-link-labels').value.split(/\r?\n/).map((x) => x.trim());
   if (!storeId || !urls.length) { $('bulk-link-status').textContent = 'اختر متجرًا وأدخل رابطًا واحدًا على الأقل.'; return; }
   if (urls.length > 50) { $('bulk-link-status').textContent = 'الحد الأقصى 50 رابطًا في العملية الواحدة.'; return; }
-  $('bulk-link-submit').disabled = true; $('bulk-link-status').textContent = 'جارٍ التحقق والحفظ بالتتابع…';
+  const store = state.stores.find((item) => item.storeId === storeId && !item.archived);
+  if (!store) { $('bulk-link-status').textContent = 'ملف المتجر غير موجود أو مؤرشف.'; return; }
+  const validUrls = []; const preflightErrors = [];
+  for (const [index, raw] of urls.entries()) {
+    try {
+      const url = new URL(raw);
+      if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) throw new Error('رابط HTTPS غير آمن');
+      const allowed = (store.origins ?? []).some((origin) => new URL(origin).hostname.toLowerCase() === url.hostname.toLowerCase());
+      if (!allowed) throw new Error('النطاق لا يطابق المتجر المحدد');
+      url.hash = ''; validUrls.push({ index, url: url.toString() });
+    } catch (error) { preflightErrors.push('السطر ' + (index + 1) + ': ' + (error.message || 'رابط غير صالح')); }
+  }
+  if (!validUrls.length) { $('bulk-link-status').textContent = 'لم يُحفظ أي رابط. ' + preflightErrors.slice(0, 5).join(' | '); return; }
+  $('bulk-link-submit').disabled = true; $('bulk-link-status').textContent = 'تم فحص النطاقات محليًا؛ جارٍ التحقق النهائي والحفظ في الخادم…';
   let saved = 0; const failures = [];
   try {
-    for (let i = 0; i < urls.length; i += 1) {
+    for (const item of validUrls) {
       try {
-        await api('/stores/' + storeId + '/links', { method: 'POST', body: JSON.stringify({ url: urls[i], label: labels[i] ?? '' }) });
+        await api('/stores/' + storeId + '/links', { method: 'POST', body: JSON.stringify({ url: item.url, label: labels[item.index] ?? '' }) });
         saved += 1;
-      } catch (error) { failures.push('السطر ' + (i + 1) + ': ' + error.message); }
+      } catch (error) { failures.push('السطر ' + (item.index + 1) + ': ' + error.message); }
     }
+    failures.unshift(...preflightErrors);
     $('bulk-link-status').textContent = 'تم حفظ ' + saved + ' من ' + urls.length + ' رابطًا.' +
       (failures.length ? ' تعذر حفظ ' + failures.length + ': ' + failures.slice(0,5).join(' | ') : '');
     if (saved) $('bulk-links').value = '';
@@ -501,10 +537,17 @@ async function exportEncryptedBackup() {
       iterations: 310000, cipher: 'AES-256-GCM', salt: bytesToBase64(salt), iv: bytesToBase64(iv),
       ciphertext: bytesToBase64(new Uint8Array(cipher)) };
     const blob = new Blob([JSON.stringify(envelope)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob); const anchor = document.createElement('a');
-    anchor.href = url; anchor.download = 'Trend2-Next-' + new Date().toISOString().slice(0,10) + '.trend2backup';
-    document.body.append(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
-    $('backup-status').textContent = 'تم إنشاء الملف المشفر. احتفظ بكلمة المرور في مكان آمن؛ لا يمكن استعادة الملف دونها.';
+    const filename = 'Trend2-Next-' + new Date().toISOString().slice(0,10) + '.trend2backup';
+    const file = new File([blob], filename, { type: 'application/vnd.trend2.backup' });
+    if (navigator.share && navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: 'Trend2 Next encrypted backup' });
+    } else {
+      const url = URL.createObjectURL(blob); const anchor = document.createElement('a');
+      anchor.href = url; anchor.download = filename; anchor.rel = 'noopener';
+      document.body.append(anchor); anchor.click(); anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
+    $('backup-status').textContent = 'تم تجهيز النسخة المشفرة للتنزيل أو المشاركة. احتفظ بكلمة المرور في مكان آمن.';
   } catch (error) { $('backup-status').textContent = 'فشل إنشاء النسخة: ' + error.message; }
   finally { $('backup-export').disabled = false; }
 }
@@ -536,6 +579,7 @@ async function importEncryptedBackup() {
 
 document.querySelectorAll('[data-tab]').forEach((button) => button.addEventListener('click', () => switchTab(button.dataset.tab)));
 $('bulk-links-store').addEventListener('change', loadBulkLinks);
+$('start-scan').addEventListener('click', requestScanStart);
 $('bulk-link-submit').addEventListener('click', addBulkLinks);
 $('listings-store').addEventListener('change', loadListings);
 $('refresh-listings').addEventListener('click', loadListings);
