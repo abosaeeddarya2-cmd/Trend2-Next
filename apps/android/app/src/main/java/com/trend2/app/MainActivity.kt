@@ -190,6 +190,8 @@ private fun Trend2Browser() {
     var scannerPaused by remember { mutableStateOf(false) }
     var scannerSessionId by remember { mutableStateOf("") }
     var autoScanAfterNavigation by remember { mutableStateOf(false) }
+    var autoScanStartInFlight by remember { mutableStateOf(false) }
+    var autoScanGeneration by remember { mutableIntStateOf(0) }
     var linkCursorMessage by remember { mutableStateOf("مؤشر الروابط المحفوظة: لم يبدأ بعد.") }
     var linkCursorBusy by remember { mutableStateOf(false) }
     var pendingBackupEnvelope by remember { mutableStateOf("") }
@@ -220,6 +222,21 @@ private fun Trend2Browser() {
     val pendingScannerUploads = remember { AtomicInteger(0) }
     fun recordBrowserEvent(message: String) {
         browserLogs = saveBrowserLog(context, browserLogs, message)
+    }
+    fun armAutoScanWatchdog() {
+        autoScanGeneration += 1
+        val generation = autoScanGeneration
+        scope.launch {
+            delay(20_000L)
+            if (autoScanGeneration == generation && (autoScanAfterNavigation || autoScanStartInFlight)) {
+                autoScanAfterNavigation = false
+                autoScanStartInFlight = false
+                scannerBusy = false
+                scannerMessage = "لم يبدأ الفحص خلال 20 ثانية من فتح رابط البحث. تحقق من اكتمال تحميل Trendyol أو من صفحة تحقق/حماية."
+                linkCursorMessage = scannerMessage
+                recordBrowserEvent(scannerMessage)
+            }
+        }
     }
     suspend fun advanceSavedSearchLink(storeId: String, currentPageUrl: String): JSONObject {
         return withContext(Dispatchers.IO) {
