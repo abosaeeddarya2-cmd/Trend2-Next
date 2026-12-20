@@ -314,12 +314,14 @@ export function createHandler({ repository, authorize }) {
         telegramConfigured,
         miniAppConfigured,
         scannerConfigured: false,
-        scannerStatus: 'RUNNER_NOT_IMPLEMENTED',
+        scannerStatus: 'ANDROID_VISIBLE_PAGE_ONLY',
+        androidVisiblePageScanner: true,
         capabilities: {
           storeSettings: databaseConfigured,
           searchLinks: databaseConfigured,
           devicePairing: databaseConfigured && telegramConfigured,
           encryptedBackup: databaseConfigured,
+          androidVisiblePageScanner: true,
           scannerRunner: false,
           imageWorker: false
         },
@@ -437,7 +439,10 @@ export function createHandler({ repository, authorize }) {
         if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
         const body = await readJson(request, 4096);
         const result = await repository.updateDeviceScanStatus(actor.deviceId, actor.userId, body);
-        if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'device_scan', eventType: 'device.scan.status.updated', details: { storeId: 'trendyol', state: body.state, scanned: Number(body.scanned ?? 0) } });
+        if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'device_scan', eventType: 'device.scan.status.updated',
+          details: { storeId: 'trendyol', state: body.state, scanned: Number(body.scanned ?? 0),
+            extracted: Number(body.diagnostics?.extracted ?? 0), stored: Number(body.stored ?? 0),
+            qualified: Number(body.qualified ?? 0), diagnostics: body.diagnostics ?? {} } });
         return result.ok ? response(result) : response(result, 400);
       }
       if (url.pathname === '/api/v1/device-scan/commands' && request.method === 'POST') {
