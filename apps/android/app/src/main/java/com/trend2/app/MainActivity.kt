@@ -153,7 +153,7 @@ private fun Trend2Browser() {
     val panelPrefs = remember(context) { context.getSharedPreferences("trend2_panel_state", 0) }
     var expanded by remember { mutableStateOf(panelPrefs.getBoolean("expanded", true)) }
     var showSettings by remember { mutableStateOf(false) }
-    var selectedStoreId by remember { mutableStateOf("trendyol") }
+    var selectedStoreId by remember { mutableStateOf(panelPrefs.getString("selectedStoreId", "trendyol") ?: "trendyol") }
     // The panel stays fixed; resizing a top/left corner moves its anchor only to keep the opposite corner in place.
     var panelLeftDp by remember { mutableFloatStateOf(panelPrefs.getFloat("leftDp", 12f).coerceIn(12f, 420f)) }
     var panelTopDp by remember { mutableFloatStateOf(panelPrefs.getFloat("topDp", 82f).coerceIn(72f, 900f)) }
@@ -329,6 +329,9 @@ private fun Trend2Browser() {
                     panelTopDp = panelSnapshot.optDouble("topDp", panelTopDp.toDouble()).toFloat().coerceIn(72f, 900f)
                     panelWidth = panelSnapshot.optDouble("widthDp", panelWidth.toDouble()).toFloat().coerceIn(190f, 420f)
                     panelHeightDp = panelSnapshot.optDouble("heightDp", panelHeightDp.toDouble()).toFloat().coerceIn(220f, 900f)
+                    panelDimensionsCustomized = panelSnapshot.optBoolean("dimensionsCustomized", panelDimensionsCustomized)
+                    val panelStoreId = panelSnapshot.optString("selectedStoreId", selectedStoreId)
+                    if (stores.any { it.id == panelStoreId }) selectedStoreId = panelStoreId
                 }
                 val browserSnapshot = backup.optJSONObject("browserPreferences")
                 if (browserSnapshot != null) {
@@ -649,6 +652,7 @@ private fun Trend2Browser() {
             .putFloat("heightDp", panelHeightDp)
             .putBoolean("expanded", expanded)
             .putString("activeTab", selectedPanelTab)
+            .putString("selectedStoreId", selectedStoreId)
             .apply()
     }
 
