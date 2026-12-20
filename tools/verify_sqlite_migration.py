@@ -21,6 +21,8 @@ expected = {
 }
 missing = expected - tables
 assert not missing, f"missing tables: {sorted(missing)}"
+scan_status_columns = {row[1] for row in connection.execute("PRAGMA table_info(device_scan_status)")}
+assert "diagnostics_json" in scan_status_columns, "device_scan_status is missing persisted scanner diagnostics"
 columns = {row[1] for row in connection.execute("PRAGMA table_info(devices)")}
 assert {"device_name", "token_hash", "owner_telegram_id"}.issubset(columns)
 
