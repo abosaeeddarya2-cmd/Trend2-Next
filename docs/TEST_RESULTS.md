@@ -1,39 +1,48 @@
 # Test results — 2026-12-20 (Europe/Istanbul)
 
-## Latest GitHub Actions run
+## Latest feature-branch GitHub Actions run
 
-Repository: `abosaeeddarya2-cmd/Trend2-Next`  
-Snapshot commit: `1689ed9c6c4309541acf16efe07b671ba44832ee`  
-Workflow run: `50568748625` — completed successfully.
+Repository: abosaeeddarya2-cmd/Trend2-Next
+Branch: feat/budgeted-trendyol-runner
+Commit: eb86edd641659a44dfc50c90984c564672f32dca
+Workflow run: https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/50596631760 — completed successfully.
 
-- Complete source/contract verification job: PASS.
-- JavaScript syntax and Android store-catalog parity: PASS.
-- Node core + Worker tests: **45/45 PASS**.
-- SQLite migration/schema/constraints/lease/outbox checks: PASS. This runs against SQLite compatibility tooling, not a remote Cloudflare D1 database.
-- Android static integration contracts: **28/28 PASS**.
-- Operations configuration checks (Wrangler config, D1 placeholder guard, queue bindings, local vars template, deployment script shell syntax, Android package identity): PASS as part of `npm run verify`.
-- Android SDK platform 35 and build-tools 35.0.0 setup: PASS.
-- Gradle 8.9 setup: PASS.
-- Android Gradle debug APK compilation: PASS.
-- APK package identity check for `com.trend2.app`: PASS.
-- APK signature verification for the debug build: PASS.
-- APK SHA-256 generation and Actions artifact upload: PASS.
-- Clean source ZIP and Cloudflare server ZIP packaging: PASS.
+- Node + Worker unit tests: 68/68 PASS.
+- SQLite migration/constraint validation: PASS. Includes foreign keys, D1-compatible scan-session limits (100 products/10 unique batches/180 seconds), duplicate-batch idempotency, content-hash conflict checks, incomplete reservation retry and session expiry.
+- Android static scanner/integration contracts: 83/83 PASS.
+- Cross-client Control Center contracts: 77/77 PASS.
+- Operations/deployment configuration checks: PASS.
+- Android Gradle 8.9 debug APK build: PASS (BUILD SUCCESSFUL).
+- APK package identity: PASS — com.trend2.app, versionName 0.1.0, versionCode 1.
+- APK debug signature: PASS — APK Signature Scheme v2 verified.
+- APK SHA-256 sidecar generation: PASS — app-debug.apk.sha256 is included in the APK artifact.
+- APK artifact upload: PASS — trend2-next-debug-apk (16,114,636 bytes zipped; expires 2027-01-03).
+- Source artifact: PASS — trend2-next-source.
+- Cloudflare Worker package artifact: PASS — trend2-next-server.
 
-Debug APK SHA-256:
-`36a9a5821fab3dba447a6ed3eea1ecef4a2a3bd8bb8cf23de353aa6be877bde6`
+The APK can be retrieved from the workflow's Artifacts section. The debug APK is a test build, not a production release signed with the owner's permanent keystore.
 
-The generated artifact is a **debug-signed test APK**, not a release-signed production APK.
+## What the passing tests cover
+
+- Guarded Turkish/Arabic price parsing and rejection of coupon, shipping, installment, ambiguous and unit-price contexts.
+- Strict comparison between the actual current/reference price pair and advertised discount badge.
+- Visible-page Trendyol batch ingestion, paired-device authentication, HTTPS host validation, timestamp checks and bounded request size.
+- D1 scan-session quota enforcement, duplicate-batch content hashing, safe retry after a failed persistence operation, and conflict rejection.
+- Listing and price-observation persistence, six-hour suppression of repeated unchanged-price snapshots, and separate Telegram outbox events.
+- Price-history drop notifications using only confirmed observations with matching store/product/seller/variant/condition/currency/price-basis identity.
+- Bounded history query returning only the last and highest confirmed observation per listing.
+- Android WebView runner start/stop, page visibility/challenge checks, lazy-card retries, one in-flight 10-item batch and stop on navigation/throttling contracts.
+- Existing Control Center and server packaging contracts.
 
 ## Not run / not implemented
 
-- Physical Android installation, overlay interaction, orientation, renderer-death, pairing round-trip, update/upgrade preservation, battery/Doze and long-run tests: NOT RUN.
-- Cloudflare account deployment, remote D1 migration, Worker route validation, queue operation and secret configuration: NOT RUN; the D1 ID remains a placeholder until configured by the owner.
-- Live Telegram webhook registration, live Mini App auth and real Telegram delivery: NOT RUN.
-- Live retailer pages, permitted source verification, parser fixtures and price comparison tests: NOT RUN.
-- Production scanner adapters and scan queue/runner for Trendyol, Amazon TR, Hepsiburada, Teknosa and MediaMarkt: NOT IMPLEMENTED. All built-in stores remain disabled and not `SCAN_READY`.
-- Production image retrieval worker with SSRF/redirect/DNS protections: NOT IMPLEMENTED.
-- Encrypted backup/restore and unattended scanner scheduler: NOT IMPLEMENTED.
+- Physical Android installation, screen taps, overlay interaction, orientation, renderer-death, pairing round-trip, WebView DOM compatibility on a live Trendyol page, battery/Doze and long-run tests: NOT RUN.
+- Cloudflare account deployment, remote D1 migration, Worker bindings/secrets, Queue operation and production budget checks: NOT RUN.
+- Live Telegram webhook registration, live Mini App authentication and real Telegram delivery receipt: NOT RUN.
+- Legacy Room v4 / encrypted .thbackup import into Trend2 Next: NOT IMPLEMENTED. The old app/database/backups remain untouched.
+- Saved-link rotation, per-store durable cycle scheduler and remote Telegram start/pause/stop of the Android scanner: NOT IMPLEMENTED.
+- Production scanner adapters for Trendyol scheduled mode, Amazon Türkiye, Hepsiburada, Teknosa and MediaMarkt: NOT READY. The current Trendyol function is a manually started visible-page proof of concept only.
+- Production product-image retrieval worker with SSRF/redirect/DNS protections: NOT IMPLEMENTED.
 - 24-hour battery/resource/cost test: NOT RUN.
 
-No PASS status is claimed for any item in the second section. The successful debug APK build proves compilation and package/signature checks in GitHub's runner; it does not prove installation or correct behavior on a physical phone or production readiness.
+No PASS status is claimed for any item in the second section. The successful debug APK build proves compilation and automated contract verification only; it does not prove physical device behavior, live services or production readiness.
