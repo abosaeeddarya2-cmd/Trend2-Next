@@ -12,6 +12,33 @@ connection.row_factory = sqlite3.Row
 connection.execute("PRAGMA foreign_keys = ON")
 for migration_file in migration_files:
     connection.executescript(migration_file.read_text(encoding="utf-8"))
+
+# Prove migration 0007 upgrades a populated 0004 session without losing rows or its batch ledger.
+upgrade = sqlite3.connect(":memory:")
+upgrade.row_factory = sqlite3.Row
+upgrade.execute("PRAGMA foreign_keys = ON")
+for migration_file in migration_files[:-1]:
+    upgrade.executescript(migration_file.read_text(encoding="utf-8"))
+upgrade_start = "2026-12-20T00:00:00.000Z"
+upgrade.execute(
+    "INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?)",
+    ("upgrade-session", "device-upgrade", "trendyol", "https://www.trendyol.com/sr", upgrade_start, upgrade_start)
+)
+upgrade.execute(
+    "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+    ("upgrade-session", "upgrade-batch-0", "device-upgrade", "trendyol", "https://www.trendyol.com/sr", 10, upgrade_start)
+)
+upgrade.executescript(migration_files[-1].read_text(encoding="utf-8"))
+for index in range(1, 12):
+    upgrade.execute(
+        "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+        ("upgrade-session", f"upgrade-batch-{index}", "device-upgrade", "trendyol", "https://www.trendyol.com/sr", 10, upgrade_start)
+    )
+upgraded_counts = upgrade.execute("SELECT product_count,batch_count FROM scan_sessions WHERE session_id='upgrade-session'").fetchone()
+assert upgraded_counts["product_count"] == 120 and upgraded_counts["batch_count"] == 12
+assert not upgrade.execute("PRAGMA foreign_key_check").fetchall(), "migration 0007 left broken scan-session foreign keys"
+upgrade.close()
+
 tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 expected = {
     "store_profiles", "search_links", "listings", "price_observations",
