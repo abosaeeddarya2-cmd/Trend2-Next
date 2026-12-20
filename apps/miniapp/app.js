@@ -1,7 +1,7 @@
 const tg = window.Telegram?.WebApp;
 tg?.ready?.();
 tg?.expand?.();
-const state = { stores: [], selected: null, dirty: false, pendingSettings: null };
+const state = { stores: [], selected: null, dirty: false, pendingSettings: null, health: null };
 const $ = (id) => document.getElementById(id);
 const API = '/api/v1';
 const readinessNames = {
@@ -184,6 +184,9 @@ async function restoreStore(storeId) {
 async function createPairCode() {
   $('create-pair-code').disabled = true; $('pair-code').textContent = '…';
   try {
+    const health = state.health ?? await refreshHealth();
+    if (!health?.databaseConfigured) throw new Error('قاعدة D1 غير مهيأة على Worker. افحص ربط DB وشغّل migrations.');
+    if (!health?.telegramConfigured) throw new Error('إعدادات Telegram غير مكتملة: تحقق من TELEGRAM_BOT_TOKEN وOWNER_TELEGRAM_IDS في Cloudflare.');
     const result = await api('/devices/pair-codes', { method: 'POST', body: '{}' });
     $('pair-code').textContent = result.code;
     $('pair-expiry').textContent = `ينتهي: ${new Date(result.expiresAt).toLocaleTimeString('tr-TR')}`;
@@ -430,15 +433,25 @@ async function refreshHealth() {
   try {
     const response = await fetch('/health', { headers: { accept: 'application/json' }, cache: 'no-store' });
     const data = await response.json();
-    $('worker-health').textContent = response.ok ? 'الخادم متصل' : 'خطأ في الخادم';
-    $('worker-health').className = 'status ' + (response.ok ? 'ready' : 'warn');
-    $('worker-health-details').textContent = 'الخدمة: ' + (data.service ?? '—') + ' · قاعدة البيانات: ' +
-      (data.databaseConfigured ? 'مهيأة' : 'غير مهيأة') + ' · ماسح المنتجات: ' +
-      (data.scannerConfigured ? 'مهيأ' : 'غير مهيأ') + ' · ' + (data.timestamp ?? '');
+    state.health = data;
+    const ok = response.ok && data.databaseConfigured === true;
+    $('worker-health').textContent = ok ? 'الخادم وقاعدة البيانات متصلان' : 'الخادم يحتاج إعدادًا';
+    $('worker-health').className = 'status ' + (ok ? 'ready' : 'warn');
+    const capabilities = [
+      'D1: ' + (data.databaseConfigured ? 'جاهزة' : 'غير مرتبطة'),
+      'Telegram Bot/Owner: ' + (data.telegramConfigured ? 'مهيأ' : 'غير مهيأ'),
+      'Mini App URL: ' + (data.miniAppConfigured ? 'مهيأ' : 'غير مهيأ'),
+      'Hunter Runner: ' + (data.scannerConfigured ? 'مهيأ' : 'غير منشور'),
+      'Image Worker: ' + (data.capabilities?.imageWorker ? 'مهيأ' : 'غير منشور')
+    ];
+    $('worker-health-details').textContent = capabilities.join(' · ') + ' · ' + (data.timestamp ?? '');
+    return data;
   } catch (error) {
+    state.health = null;
     $('worker-health').textContent = 'غير متصل';
     $('worker-health').className = 'status warn';
     $('worker-health-details').textContent = 'تعذر الاتصال بالخادم: ' + error.message;
+    return null;
   }
 }
 async function loadBulkLinks() {
@@ -618,10 +631,12 @@ $('copy-report').addEventListener('click', async () => {
 
 (async function init() {
   try {
+    // Health is public and should remain visible even when the Mini App is opened outside Telegram.
+    await refreshHealth();
     if (!tg?.initData) throw new Error('افتح اللوحة من Telegram Mini App لتسجيل الدخول بأمان.');
     await reloadStores();
     populateStoreSelectors();
-    await Promise.all([loadDevices(), loadDashboard(), refreshHealth()]);
+    await Promise.all([loadDevices(), loadDashboard()]);
     let previous = 'control';
     try { previous = sessionStorage.getItem('trend2_active_tab') || 'control'; } catch {}
     switchTab(previous);
