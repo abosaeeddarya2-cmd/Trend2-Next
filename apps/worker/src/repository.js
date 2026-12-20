@@ -294,4 +294,75 @@ export class D1StoreRepository {
     } catch { return { ok: false, error: 'STORE_ALREADY_EXISTS' }; }
     return { ok: true, profile: await this.get(id) };
   }
+  async dashboardSummary() {
+    const queries = await Promise.all([
+      this.db.prepare("SELECT COUNT(*) AS n FROM store_profiles WHERE archived=0").first(),
+      this.db.prepare("SELECT COUNT(*) AS n FROM store_profiles WHERE archived=0 AND readiness='SCAN_READY'").first(),
+      this.db.prepare("SELECT COUNT(*) AS n FROM search_links").first(),
+      this.db.prepare("SELECT COUNT(*) AS n FROM search_links WHERE enabled=1").first(),
+      this.db.prepare("SELECT COUNT(*) AS n FROM listings").first(),
+      this.db.prepare("SELECT COUNT(*) AS n FROM price_observations").first(),
+      this.db.prepare("SELECT COUNT(*) AS n FROM price_observations WHERE confirmed=1").first(),
+      this.db.prepare("SELECT state,COUNT(*) AS n FROM delivery_outbox GROUP BY state").all(),
+      this.db.prepare("SELECT COUNT(*) AS n FROM event_log").first(),
+    ]);
+    const outbox = Object.fromEntries((queries[7].results ?? []).map((x) => [x.state, Number(x.n ?? 0)]));
+    return {
+      stores: Number(queries[0]?.n ?? 0), scanReadyStores: Number(queries[1]?.n ?? 0),
+      links: Number(queries[2]?.n ?? 0), enabledLinks: Number(queries[3]?.n ?? 0),
+      listings: Number(queries[4]?.n ?? 0), observations: Number(queries[5]?.n ?? 0),
+      confirmedObservations: Number(queries[6]?.n ?? 0), outbox,
+      events: Number(queries[8]?.n ?? 0),
+      scannerConfigured: false,
+      scannerStatus: 'NOT_IMPLEMENTED',
+      generatedAt: nowIso(),
+    };
+  }
+
+  async listListings({ storeId = null, limit = 60 } = {}) {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 60)));
+    const result = storeId
+      ? await this.db.prepare(`SELECT l.listing_key,l.store_id,l.listing_id,l.seller_key,l.variant_key,l.condition_key,l.currency,l.price_basis,l.title,l.canonical_url,l.image_url,l.first_seen_at,l.last_seen_at,l.parser_version,
+          (SELECT p.price_minor FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC LIMIT 1) AS latest_price_minor,
+          (SELECT p.observed_at FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC LIMIT 1) AS latest_observed_at,
+          (SELECT p.confirmed FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC LIMIT 1) AS latest_confirmed
+        FROM listings l WHERE l.store_id=? ORDER BY l.last_seen_at DESC LIMIT ?`).bind(storeId, safeLimit).all()
+      : await this.db.prepare(`SELECT l.listing_key,l.store_id,l.listing_id,l.seller_key,l.variant_key,l.condition_key,l.currency,l.price_basis,l.title,l.canonical_url,l.image_url,l.first_seen_at,l.last_seen_at,l.parser_version,
+          (SELECT p.price_minor FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC LIMIT 1) AS latest_price_minor,
+          (SELECT p.observed_at FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC LIMIT 1) AS latest_observed_at,
+          (SELECT p.confirmed FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC LIMIT 1) AS latest_confirmed
+        FROM listings l ORDER BY l.last_seen_at DESC LIMIT ?`).bind(safeLimit).all();
+    return (result.results ?? []).map((row) => ({
+      listingKey: row.listing_key, storeId: row.store_id, listingId: row.listing_id,
+      sellerKey: row.seller_key, variantKey: row.variant_key, conditionKey: row.condition_key,
+      currency: row.currency, priceBasis: row.price_basis, title: row.title,
+      url: row.canonical_url, imageUrl: row.image_url, firstSeenAt: row.first_seen_at,
+      lastSeenAt: row.last_seen_at, parserVersion: row.parser_version,
+      latestPriceMinor: row.latest_price_minor == null ? null : Number(row.latest_price_minor),
+      latestObservedAt: row.latest_observed_at ?? null, latestConfirmed: row.latest_confirmed == null ? null : Boolean(row.latest_confirmed),
+    }));
+  }
+
+  async listEvents({ actorId = null, limit = 100 } = {}) {
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(Number(limit) || 100)));
+    const result = actorId == null
+      ? await this.db.prepare('SELECT event_id,component,severity,event_type,details_json,created_at FROM event_log ORDER BY created_at DESC LIMIT ?').bind(safeLimit).all()
+      : await this.db.prepare('SELECT event_id,component,severity,event_type,details_json,created_at FROM event_log WHERE actor_id=? ORDER BY created_at DESC LIMIT ?').bind(String(actorId), safeLimit).all();
+    return (result.results ?? []).map((row) => ({
+      eventId: row.event_id, component: row.component, severity: row.severity,
+      eventType: row.event_type, details: parse(row.details_json, {}), createdAt: row.created_at,
+    }));
+  }
+
+  async recordEvent({ actorId = null, component = 'api', severity = 'info', eventType, details = {} }) {
+    const allowedSeverity = new Set(['debug','info','warning','error','critical']);
+    if (typeof eventType !== 'string' || !/^[a-z0-9_.-]{1,80}$/i.test(eventType)) return false;
+    const safeDetails = details && typeof details === 'object' && !Array.isArray(details) ? details : {};
+    const serialized = JSON.stringify(safeDetails).slice(0, 4000);
+    await this.db.prepare('INSERT INTO event_log(event_id,actor_id,component,severity,event_type,details_json,created_at) VALUES(?,?,?,?,?,?,?)')
+      .bind(crypto.randomUUID(), actorId == null ? null : String(actorId), String(component).slice(0,40),
+        allowedSeverity.has(severity) ? severity : 'info', eventType, serialized, nowIso()).run();
+    return true;
+  }
+
 }
