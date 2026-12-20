@@ -6,13 +6,13 @@ A clean-room rebuild of Trend2: Android native browser shell, native floating co
 
 The source tree, Cloudflare server package and an Android **debug APK** have been built through GitHub Actions. The latest CI run passed the source/contract test suite, built the Android debug APK, verified package identity and debug APK signature, generated SHA-256, and created source/server ZIP artifacts.
 
-This is **not yet a production price-monitoring release**. There are no production retailer scanner adapters, no approved/live price sources, no Cloudflare deployment, no live Telegram webhook and no physical-device test. The debug APK is for testing; it is not a persistent-key signed production release.
+This is **not yet a production price-monitoring release**. The current branch adds a **manual, visible-page Trendyol scanner proof of concept** inside Android WebView. It can scan the Trendyol search/category page currently open in the app, then submit bounded batches to the Worker when the store is enabled and the device is paired. This is not a background runner, scheduled link rotation, or a production-approved retailer adapter. There is still no approved/live production source, Cloudflare deployment, live Telegram webhook, real-store end-to-end test, or physical-device test. The debug APK is for testing; it is not a persistent-key signed production release.
 
 ## Seven-section control center
 
 The Android overlay and Telegram Mini App are being aligned around the same seven sections: Control, Links, Offers, Monitoring, More, Backup and Stores. Both clients use the shared Worker APIs for per-store links, saved listings, D1 monitoring counters, owner-scoped event history and encrypted backup export/restore. See [docs/CONTROL_CENTER_PARITY.md](docs/CONTROL_CENTER_PARITY.md) for the contract and limitations.
 
-The current UI does not imply an operational scanner: retailer adapters, approved source routes, a scan runner/queue and a production image worker are still not implemented. Scan controls remain closed. "Keep screen on" only applies while the Android activity is visible; it is not a 24/7 background guarantee.
+The manual Trendyol proof of concept is deliberately separate from the server-side scan_start runner. The server health field scannerConfigured=false still means that no approved server-side/scheduled runner is configured; it does not describe the manual WebView scanner. Saved-link rotation, durable per-store cursor scheduling, Telegram remote start/pause/stop for the phone scanner, image fetching, price-history drop notifications and adapters for other retailers remain unimplemented. Keep screen on only applies while the Android activity is visible; it is not a 24/7 background guarantee.
 
 ## Dynamic store administration
 
@@ -31,20 +31,21 @@ See `docs/IMPLEMENTATION_STATUS.md`, `docs/TEST_RESULTS.md`, `docs/SERVER_DEPLOY
 
 ## Verification
 
-Latest GitHub Actions CI:
-- Node tests: **45/45 PASS**.
-- Android static integration contracts: **28/28 PASS**.
-- SQLite migration smoke test: PASS.
-- Operations config/deployment script checks: PASS.
+Latest feature-branch GitHub Actions CI (#128, commit bce7c6c234616b3030601ed1982ca02a2a259c50):
+- Complete source and contract verification: PASS, including Node tests, SQLite migration smoke test, Android static contracts, operations checks and control-center checks.
+- D1 scan-session quota triggers and idempotent duplicate-batch behavior in SQLite migration verification: PASS.
 - Android Gradle debug APK build: PASS.
-- Package ID / debug signature / SHA-256 / APK artifact: PASS.
-- Source and server ZIP packaging: PASS.
+- Package ID (com.trend2.app) and debug signature verification: PASS.
+- APK SHA-256 generation and artifact upload: PASS.
+- Source ZIP and Cloudflare Worker server ZIP packaging: PASS.
+
+The feature-branch CI result verifies compilation and automated contracts only. It does not verify physical-device behavior or live services.
 
 These automated checks do not prove live Cloudflare D1 deployment, Telegram delivery, retailer scanning, physical Android touch/lifecycle behavior, battery/Doze operation, or 24/7 uptime.
 
 ## Server deployment
 
-Read `docs/SERVER_DEPLOY_AR.md`. The server package deploys the control plane only to Cloudflare Workers + D1. The owner must create the dedicated D1 database and delivery Queue, set its database ID, authenticate Wrangler, and enter Telegram secrets. The Worker intentionally reports `scannerConfigured=false` until an approved scan runner exists.
+Read `docs/SERVER_DEPLOY_AR.md`. The server package deploys the control plane only to Cloudflare Workers + D1. The owner must create the dedicated D1 database and delivery Queue, set its database ID, authenticate Wrangler, and enter Telegram secrets. The Worker intentionally reports scannerConfigured=false until an approved server-side/scheduled scan runner exists. The manual visible-page Trendyol proof of concept does not change that status.
 
 ## Local verification
 
