@@ -6,6 +6,9 @@ import org.json.JSONObject
 import java.net.URI
 import java.util.UUID
 
+private const val MAX_PENDING_SCAN_QUEUE_BYTES = 8 * 1024 * 1024
+private const val MAX_LOCAL_PENDING_BATCHES_FOR_DISPLAY = 250
+
 internal class LocalFirstStore(context: Context) {
     private val prefs = context.getSharedPreferences("trend2_local_first_v1", Context.MODE_PRIVATE)
     private val lock = Any()
@@ -188,16 +191,18 @@ internal class LocalFirstStore(context: Context) {
         if ((0 until batches.length()).any { batches.optJSONObject(it)?.optString("batchId") == id }) {
             return@synchronized JSONObject().put("duplicate", true).put("stored", products.length())
         }
-        require(batches.length() < 10) { "LOCAL_SCAN_QUEUE_FULL" }
         batches.put(JSONObject().put("batchId", id).put("payload", payload)
             .put("productCount", products.length()).put("createdAt", System.currentTimeMillis()))
+        require(batches.toString().toByteArray(Charsets.UTF_8).size <= MAX_PENDING_SCAN_QUEUE_BYTES) {
+            "LOCAL_SCAN_QUEUE_STORAGE_LIMIT"
+        }
         check(writeBatches(batches)) { "LOCAL_SCAN_QUEUE_SAVE_FAILED" }
         JSONObject().put("duplicate", false).put("stored", products.length()).put("pendingBatches", batches.length())
     }
 
     fun pendingBatches(limit: Int = 2): List<JSONObject> = synchronized(lock) {
         val batches = readBatches()
-        (0 until minOf(limit.coerceIn(1, 10), batches.length())).mapNotNull {
+        (0 until minOf(limit.coerceIn(1, MAX_LOCAL_PENDING_BATCHES_FOR_DISPLAY), batches.length())).mapNotNull {
             batches.optJSONObject(it)?.let { row -> JSONObject(row.toString()) }
         }
     }
@@ -287,7 +292,18 @@ internal class LocalFirstStore(context: Context) {
         val links = snapshot.optJSONArray("savedLinks") ?: JSONArray()
         val batches = snapshot.optJSONArray("pendingScanBatches") ?: JSONArray()
         val rejected = snapshot.optJSONArray("rejectedScanBatches") ?: JSONArray()
-        require(links.length() <= 500 && batches.length() <= 10 && rejected.length() <= 50) { "LOCAL_BACKUP_LIMIT_EXCEEDED" }
+        require(links.length() <= 500 && rejected.length() <= 50) { "LOCAL_BACKUP_LIMIT_EXCEEDED" }
+        require(batches.toString().toByteArray(Charsets.UTF_8).size <= MAX_PENDING_SCAN_QUEUE_BYTES) {
+            "LOCAL_BACKUP_PENDING_QUEUE_TOO_LARGE"
+        }
+        require((0 until batches.length()).all { index ->
+            val row = batches.optJSONObject(index)
+            val payload = row?.optJSONObject("payload")
+            val items = payload?.optJSONArray("items") ?: payload?.optJSONArray("products")
+            row != null && row.optString("batchId").isNotBlank() && payload != null &&
+                payload.toString().toByteArray(Charsets.UTF_8).size <= 32 * 1024 &&
+                items != null && items.length() in 1..10
+        }) { "LOCAL_BACKUP_PENDING_BATCHES_INVALID" }
         require((0 until links.length()).all { index ->
             val row = links.optJSONObject(index)
             row != null && row.optString("localId").isNotBlank() && row.optString("storeId").isNotBlank() &&
