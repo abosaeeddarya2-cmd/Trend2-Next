@@ -165,50 +165,133 @@
         /-p-\d+/i.test(url.pathname) ? url : null;
     } catch (_) { return null; }
   }
-  function extractCard(anchor) {
-    var card = null;
-    try { card = anchor.closest(CARD_SELECTOR); } catch (_) {}
-    if (!card || isHidden(card)) return null;
+  function uniqueProductIds(root) {
     var links = [];
-    try { links = Array.from(card.querySelectorAll(PRODUCT_LINK_SELECTOR)); } catch (_) {}
-    var ids = Array.from(new Set(links.map(function (link) {
+    try { links = Array.from(root.querySelectorAll(PRODUCT_LINK_SELECTOR)); } catch (_) {}
+    return Array.from(new Set(links.map(function (link) {
       var parsed = allowedProductUrl(link.href || link.getAttribute('href'));
       return parsed ? productIdFromUrl(parsed.pathname) : '';
     }).filter(Boolean)));
-    if (ids.length !== 1) return null;
+  }
+  function findProductCard(anchor, expectedId) {
+    var node = anchor;
+    var best = null;
+    var bestScore = -Infinity;
+    var depth = 0;
+    while (node && node !== document.body && depth < 12) {
+      node = node.parentElement;
+      depth++;
+      if (!node) break;
+      if (isHidden(node)) continue;
+      var ids = uniqueProductIds(node);
+      if (ids.length > 1) break;
+      if (ids.length !== 1 || ids[0] !== expectedId) continue;
+      var className = '';
+      try { className = String(node.className && node.className.baseVal || node.className || '').toLowerCase(); } catch (_) {}
+      var text = String(node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+      var score = 0;
+      if (/(?:p-card|product|card|item)/i.test(className)) score += 18;
+      if (node.querySelector('img')) score += 4;
+      if (node.querySelector('h3,[class*="name"],[class*="title"],[data-testid*="product-title"]')) score += 7;
+      if (CURRENT_PRICE_SELECTORS.some(function (selector) { try { return !!node.querySelector(selector); } catch (_) { return false; } })) score += 24;
+      if (/(?:\d[\d.,\s]*\s*(?:TL|₺)|(?:TL|₺)\s*\d)/i.test(text)) score += 9;
+      if (text.length >= 18 && text.length <= 1200) score += 3;
+      score -= depth * 1.5;
+      if (score > bestScore) { best = node; bestScore = score; }
+      // A price-bearing, product-specific node is normally the most reliable card boundary.
+      if (score >= 42 && depth >= 2) break;
+    }
+    return best;
+  }
+  function fallbackPriceCandidates(card) {
+    var nodes = [];
+    try {
+      nodes = Array.from(card.querySelectorAll('span,div,p,strong,b,del,s,[itemprop="price"],[data-sale-price],[data-current-price],[data-discounted-price]'));
+    } catch (_) {}
+    var found = [];
+    var seen = new Set();
+    for (var i = 0; i < nodes.length && i < 160; i++) {
+      var node = nodes[i];
+      if (isHidden(node)) continue;
+      var text = String(node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text || text.length > 90 || NON_PRODUCT_CONTEXT.test(text)) continue;
+      var className = '';
+      try { className = String(node.className && node.className.baseVal || node.className || '').toLowerCase(); } catch (_) {}
+      var semantic = String(node.getAttribute('itemprop') || '').toLowerCase() === 'price' ||
+        node.hasAttribute('data-sale-price') || node.hasAttribute('data-current-price') ||
+        node.hasAttribute('data-discounted-price') || /(?:price|prc)/i.test(className);
+      if (!semantic && !/(?:TL|₺)/i.test(text)) continue;
+      var value = readPrice(node);
+      if (!value || seen.has(value.minor)) continue;
+      seen.add(value.minor);
+      found.push({minor:value.minor,text:value.text,node:node});
+    }
+    return found;
+  }
+  function fallbackDiscount(card) {
+    var nodes = [];
+    try { nodes = Array.from(card.querySelectorAll('[class*="discount"],[class*="Discount"],[aria-label*="%"],[data-testid*="discount"],span,strong,b')); } catch (_) {}
+    var best = null;
+    for (var i = 0; i < nodes.length && i < 120; i++) {
+      if (isHidden(nodes[i])) continue;
+      var raw = String(nodes[i].textContent || '') + ' ' + String(nodes[i].getAttribute('aria-label') || '');
+      if (raw.length > 100 || NON_PRODUCT_CONTEXT.test(raw)) continue;
+      var value = parseBadge(raw);
+      if (value != null) best = best == null ? value : Math.max(best,value);
+    }
+    return best;
+  }
+  function extractCard(anchor, expectedId) {
     var productUrl = allowedProductUrl(anchor.href || anchor.getAttribute('href'));
-    if (!productUrl) return null;
+    if (!productUrl) return {item:null,reason:'PRODUCT_URL_INVALID'};
     var productId = productIdFromUrl(productUrl.pathname);
-    if (productId !== ids[0]) return null;
-
+    if (!productId || (expectedId && productId !== expectedId)) return {item:null,reason:'PRODUCT_ID_INVALID'};
+    var card = findProductCard(anchor, productId);
+    if (!card) return {item:null,reason:'CARD_NOT_FOUND'};
     var current = firstPrice(card, CURRENT_PRICE_SELECTORS);
-    if (!current) return null;
     var original = firstPrice(card, ORIGINAL_PRICE_SELECTORS);
+    var candidates = fallbackPriceCandidates(card);
+    if (!current && candidates.length) {
+      // When classes change, use the lowest currency-bearing value as current; only a
+      // distinct higher value may be used as a reference and badge reconciliation still applies.
+      var sorted = candidates.slice().sort(function (a,b) { return a.minor - b.minor; });
+      current = {minor:sorted[0].minor,text:sorted[0].text};
+      if (!original && sorted.length > 1) {
+        var highest = sorted[sorted.length - 1];
+        if (highest.minor > current.minor) original = {minor:highest.minor,text:highest.text};
+      }
+    } else if (current && !original && candidates.length > 1) {
+      var higher = candidates.filter(function (item) { return item.minor > current.minor; })
+        .sort(function (a,b) { return b.minor - a.minor; })[0];
+      if (higher) original = {minor:higher.minor,text:higher.text};
+    }
+    if (!current) return {item:null,reason:'PRICE_NOT_FOUND'};
     if (original && original.minor <= current.minor) original = null;
     var discount = readBadge(card);
+    if (discount == null) discount = fallbackDiscount(card);
     var titleNode = null;
-    try { titleNode = card.querySelector('h3,[class*="product-name"],[class*="productName"],[data-testid*="product-title"]'); } catch (_) {}
+    try { titleNode = card.querySelector('h3,[class*="product-name"],[class*="productName"],[class*="title"],[data-testid*="product-title"]'); } catch (_) {}
     var title = String((anchor.getAttribute('aria-label') || anchor.getAttribute('title') ||
       (titleNode && (titleNode.innerText || titleNode.textContent)) || anchor.innerText || anchor.textContent || 'Trendyol product'))
       .replace(/\s+/g,' ').trim().slice(0,240);
     var image = null;
     try {
       var img = card.querySelector('img');
-      var imageUrl = img && (img.currentSrc || img.src || img.getAttribute('data-src'));
+      var imageUrl = img && (img.currentSrc || img.src || img.getAttribute('data-src') || img.getAttribute('data-lazy-src'));
       if (imageUrl) {
         var parsedImage = new URL(imageUrl, location.href);
-        if (parsedImage.protocol === 'https:') image = parsedImage.href.slice(0,2048);
+        if (parsedImage.protocol === 'https:' && (parsedImage.hostname === 'cdn.dsmcdn.com' || parsedImage.hostname.endsWith('.trendyol.com'))) image = parsedImage.href.slice(0,2048);
       }
     } catch (_) {}
     var priceContext = (current.text || '') + ' ' + (original ? original.text : '');
-    if (NON_PRODUCT_CONTEXT.test(priceContext)) return null;
-    return {
+    if (NON_PRODUCT_CONTEXT.test(priceContext)) return {item:null,reason:'NON_PRODUCT_PRICE_CONTEXT'};
+    return {item:{
       listingId: productId, title: title, productUrl: productUrl.href.split('#')[0],
       currentPriceMinor: current.minor, referencePriceMinor: original ? original.minor : null,
       advertisedDiscountPercent: discount, currency: 'TRY', sellerKey: 'unknown',
       variantKey: 'default', condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW',
       priceContextText: priceContext.slice(0,240), imageUrl: image, observedAt: new Date().toISOString()
-    };
+    },reason:null};
   }
   function delay(ms) { return new Promise(function (resolve) { setTimeout(resolve,ms); }); }
   function event(type, extra) {
