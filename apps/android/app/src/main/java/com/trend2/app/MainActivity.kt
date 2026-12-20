@@ -1360,11 +1360,12 @@ private fun Trend2Browser() {
                                             Text(if (minor > 0) (minor / 100.0).toString() + " " + item.optString("currency", "TRY") else "السعر غير متاح", color = Muted, style = MaterialTheme.typography.bodySmall)
                                             Text(
                                                 when {
+                                                    item.optBoolean("localRejected", false) -> "تم الاحتفاظ بالمنتج محليًا؛ رفض الخادم: " + item.optString("rejectionReason", "غير معروف")
                                                     item.optBoolean("localPending", false) -> "نتيجة محلية محفوظة · بانتظار المزامنة والتحقق"
                                                     item.optBoolean("latestConfirmed", false) -> "آخر سعر مؤكد"
                                                     else -> "لا يوجد سعر مؤكد"
                                                 },
-                                                color = if (item.optBoolean("localPending", false)) Orange else Muted,
+                                                color = if (item.optBoolean("localPending", false) || item.optBoolean("localRejected", false)) Orange else Muted,
                                                 style = MaterialTheme.typography.labelSmall
                                             )
                                             TextButton(onClick = { loadAddress(webView, item.optString("url")) }) { Text("فتح صفحة المنتج") }
