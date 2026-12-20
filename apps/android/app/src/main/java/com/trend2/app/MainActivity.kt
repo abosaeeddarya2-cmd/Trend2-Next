@@ -644,7 +644,7 @@ private fun Trend2Browser() {
         view.reload()
     }
 
-    LaunchedEffect(panelLeftDp, panelTopDp, panelWidth, panelHeightDp, expanded, selectedPanelTab) {
+    LaunchedEffect(panelLeftDp, panelTopDp, panelWidth, panelHeightDp, expanded, selectedPanelTab, selectedStoreId) {
         panelPrefs.edit()
             .putFloat("leftDp", panelLeftDp)
             .putFloat("topDp", panelTopDp)
