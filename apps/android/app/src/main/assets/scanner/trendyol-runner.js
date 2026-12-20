@@ -367,18 +367,27 @@
   function onVisibilityChange() {
     if (run && run.running && document.visibilityState !== 'visible') stop('PAGE_HIDDEN');
   }
+  function progressPayload(state) {
+    return {
+      scanned:state.scanned,extracted:state.extracted,stored:state.stored,qualified:state.qualified,
+      enqueued:state.enqueued,steps:state.steps,cardNotFound:state.cardNotFound,
+      priceNotFound:state.priceNotFound,otherRejected:state.otherRejected,
+      discountUnknown:state.discountUnknown,duplicateAnchors:state.duplicateAnchors,
+      uploadFailed:state.uploadFailed
+    };
+  }
   async function runLoop(state) {
     var delays = [2000,1650,1400,1200,1000,850,700,600,500,450];
-    var stepHeight = Math.max(360,Math.min(900,Math.floor((window.innerHeight || 700) * 0.78)));
+    var stepHeight = Math.max(360,Math.min(900,Math.floor((window.innerHeight || 700) * 0.72)));
     var buffer = [];
     var bottomStable = 0;
     while (state.running) {
       if (state.paused) {
-        event('paused',{scanned:state.scanned,stored:state.stored,qualified:state.qualified,steps:state.steps});
+        event('paused',progressPayload(state));
         await new Promise(function (resolve) { state.resumeWaiter = resolve; });
         state.resumeWaiter = null;
         if (!state.running) break;
-        event('resumed',{scanned:state.scanned,stored:state.stored,qualified:state.qualified,steps:state.steps});
+        event('resumed',progressPayload(state));
       }
       if (Date.now() - state.startedAt >= state.maxDurationMs) { state.reason='TIME_BUDGET_REACHED'; break; }
       if (document.visibilityState !== 'visible') { state.reason='PAGE_HIDDEN'; break; }
@@ -388,39 +397,83 @@
 
       var anchors = [];
       try { anchors = Array.from(document.querySelectorAll(PRODUCT_LINK_SELECTOR)); } catch (_) {}
-      var processedThisStep = 0;
-      for (var i = 0; i < anchors.length && i < 500 && state.running && !state.paused; i++) {
-        var candidateUrl = allowedProductUrl(anchors[i].href || anchors[i].getAttribute('href'));
-        var id = candidateUrl ? productIdFromUrl(candidateUrl.pathname) : '';
-        if (!id || state.completed.has(id) || state.ignored.has(id)) continue;
-        if (!state.discovered.has(id)) {
-          if (state.discovered.size >= state.maxProducts) { state.reason = 'PRODUCT_BUDGET_REACHED'; break; }
-          state.discovered.add(id);
+      var uniqueAnchors = new Map();
+      for (var ai = 0; ai < anchors.length && ai < 1200; ai++) {
+        var candidateUrl = allowedProductUrl(anchors[ai].href || anchors[ai].getAttribute('href'));
+        var candidateId = candidateUrl ? productIdFromUrl(candidateUrl.pathname) : '';
+        if (!candidateId || state.completed.has(candidateId) || state.ignored.has(candidateId)) continue;
+        if (!state.discovered.has(candidateId)) {
+          if (state.discovered.size >= state.maxProducts) continue;
+          state.discovered.add(candidateId);
+          state.discoveredAt.set(candidateId,Date.now());
+          state.lastNewProductAt = Date.now();
           state.scanned++;
         }
-        var lastTry = state.lastAttemptAt.get(id) || 0;
-        if (lastTry && Date.now() - lastTry < 500) continue;
-        state.lastAttemptAt.set(id, Date.now());
-        state.attempts.set(id, (state.attempts.get(id) || 0) + 1);
-        processedThisStep++;
-        var cardItem = extractCard(anchors[i]);
-        if (cardItem) {
-          state.completed.add(id);
-          buffer.push(cardItem);
-        } else if (state.attempts.get(id) >= 3) {
-          state.ignored.add(id);
+        if (uniqueAnchors.has(candidateId)) {
+          state.duplicateAnchors++;
+          var previous = uniqueAnchors.get(candidateId);
+          if (isHidden(previous) && !isHidden(anchors[ai])) uniqueAnchors.set(candidateId,anchors[ai]);
+        } else {
+          uniqueAnchors.set(candidateId,anchors[ai]);
         }
+      }
+      var processedThisStep = 0;
+      var entries = Array.from(uniqueAnchors.entries());
+      for (var i = 0; i < entries.length && state.running && !state.paused; i++) {
+        var id = entries[i][0];
+        var anchor = entries[i][1];
+        if (state.completed.has(id) || state.ignored.has(id)) continue;
+        var now = Date.now();
+        var retryAt = state.nextAttemptAt.get(id) || 0;
+        if (now < retryAt) continue;
+        var attemptNo = (state.attempts.get(id) || 0) + 1;
+        state.attempts.set(id,attemptNo);
+        state.lastAttemptAt.set(id,now);
+        processedThisStep++;
+        var result = extractCard(anchor,id);
+        if (result && result.item) {
+          state.completed.add(id);
+          state.extracted++;
+          if (result.item.advertisedDiscountPercent == null || result.item.referencePriceMinor == null) state.discountUnknown++;
+          buffer.push(result.item);
+          state.nextAttemptAt.delete(id);
+        } else {
+          var reason = result && result.reason || 'CARD_PARSE_FAILED';
+          if (reason === 'CARD_NOT_FOUND') state.cardNotFound++;
+          else if (reason === 'PRICE_NOT_FOUND') state.priceNotFound++;
+          else state.otherRejected++;
+          var firstSeen = state.discoveredAt.get(id) || state.startedAt;
+          if (attemptNo < 5 && now - firstSeen < 12000) {
+            var retryDelays = [700,1300,2100,3200];
+            state.nextAttemptAt.set(id,now + retryDelays[Math.min(attemptNo - 1,retryDelays.length - 1)]);
+          } else {
+            state.ignored.add(id);
+            state.unresolved.set(id,reason);
+          }
+        }
+
         if (buffer.length >= 10) {
-          var batch = buffer.splice(0,10);
-          var outcome = await sendBatch(batch,state);
-          state.stored += Number(outcome.stored || 0);
-          state.qualified += Number(outcome.qualified || 0);
-          state.enqueued += Number(outcome.enqueued || 0);
-          event('progress',{scanned:state.scanned,stored:state.stored,qualified:state.qualified,enqueued:state.enqueued,steps:state.steps});
+          var batch = buffer.slice(0,10);
+          try {
+            var outcome = await sendBatch(batch,state);
+            buffer.splice(0,batch.length);
+            state.stored += Number(outcome.stored || 0);
+            state.qualified += Number(outcome.qualified || 0);
+            state.enqueued += Number(outcome.enqueued || 0);
+            event('progress',progressPayload(state));
+          } catch (error) {
+            // Keep this batch in memory until the cycle terminates; never silently count it as saved.
+            state.reason = 'BATCH_UPLOAD_FAILED';
+            state.uploadFailed = buffer.length;
+            state.uploadError = String(error && error.message || 'BATCH_UPLOAD_FAILED').slice(0,120);
+            event('upload-error',progressPayload(state));
+            break;
+          }
         }
         if (state.scanned >= state.maxProducts) break;
       }
       if (state.paused) continue;
+      if (state.reason === 'BATCH_UPLOAD_FAILED') break;
       if (state.scanned >= state.maxProducts || state.steps >= state.maxScrollSteps) {
         state.reason = state.scanned >= state.maxProducts ? 'PRODUCT_BUDGET_REACHED' : 'SCROLL_BUDGET_REACHED';
         break;
@@ -433,24 +486,29 @@
       if (!state.running) break;
       var afterY = window.scrollY || window.pageYOffset || 0;
       var afterHeight = document.documentElement ? document.documentElement.scrollHeight : beforeHeight;
-      var atBottom = (window.innerHeight + afterY) >= afterHeight - 120;
-      if (atBottom && Math.abs(afterY - beforeY) < 2 && afterHeight === beforeHeight && processedThisStep === 0) bottomStable++;
+      var atBottom = (window.innerHeight + afterY) >= afterHeight - 140;
+      if (atBottom && Math.abs(afterY - beforeY) < 2 && afterHeight === beforeHeight && processedThisStep === 0 &&
+          Date.now() - state.lastNewProductAt >= 2500) bottomStable++;
       else bottomStable = 0;
-      if (bottomStable >= 3) { state.reason='PAGE_END_CONFIRMED'; break; }
-      event('progress',{scanned:state.scanned,stored:state.stored,qualified:state.qualified,enqueued:state.enqueued,steps:state.steps});
+      if (bottomStable >= 4) { state.reason='PAGE_END_CONFIRMED'; break; }
+      event('progress',progressPayload(state));
     }
-    if (buffer.length) {
+    if (buffer.length && state.reason !== 'BATCH_UPLOAD_FAILED') {
+      var lastBatch = buffer.slice(0,10);
       try {
-        var lastOutcome = await sendBatch(buffer.splice(0,10),state);
+        var lastOutcome = await sendBatch(lastBatch,state);
+        buffer.splice(0,lastBatch.length);
         state.stored += Number(lastOutcome.stored || 0);
         state.qualified += Number(lastOutcome.qualified || 0);
         state.enqueued += Number(lastOutcome.enqueued || 0);
       } catch (error) {
-        state.reason = state.reason || String(error && error.message || 'BATCH_UPLOAD_FAILED');
+        state.reason = state.reason || 'BATCH_UPLOAD_FAILED';
+        state.uploadError = String(error && error.message || 'BATCH_UPLOAD_FAILED').slice(0,120);
       }
     }
+    state.uploadFailed = buffer.length;
     state.running = false;
-    event('finished',{reason:state.reason || 'COMPLETED',scanned:state.scanned,stored:state.stored,qualified:state.qualified,enqueued:state.enqueued,pages:state.steps});
+    event('finished',Object.assign({reason:state.reason || 'COMPLETED',uploadError:state.uploadError || ''},progressPayload(state)));
     cleanup();
   }
   function start(options) {
@@ -472,7 +530,7 @@
     run = {
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
       speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps,maxDurationMs:duration,
-      startedAt:Date.now(),discovered:new Set(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),scanned:0,stored:0,qualified:0,enqueued:0,steps:0,reason:'',paused:false,resumeWaiter:null
+      startedAt:Date.now(),lastNewProductAt:Date.now(),discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),scanned:0,extracted:0,stored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
     document.addEventListener('visibilitychange',onVisibilityChange);
     event('started',{sessionId:run.sessionId,speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps});
