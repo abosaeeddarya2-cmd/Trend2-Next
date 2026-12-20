@@ -226,6 +226,11 @@ test('paired-device UI preferences are owner-scoped, versioned and range-validat
   });
   assert.equal(invalid.status, 400);
 
+  const invalidTab = await call('/api/v1/devices/' + deviceId + '/preferences', {
+    method: 'PUT', body: JSON.stringify({ expectedRevision: 2, preferences: { activePanelTab: 'unknown' } })
+  });
+  assert.equal(invalidTab.status, 400);
+
   const wrongOwner = await call('/api/v1/devices/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/preferences');
   assert.equal(wrongOwner.status, 404);
   const ownerOnDeviceRoute = await call('/api/v1/device/preferences');
