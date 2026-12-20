@@ -9,9 +9,9 @@ The Trendyol proof-of-concept scans only the search/category page that the user 
 | Active WebView scanner | 1 | Single scanner instance in current WebView |
 | Active upload batch | 1 | Native bridge acknowledges each batch before scanner proceeds |
 | Manual session duration | 120 seconds | Client runner + D1 session age limit of 180 seconds |
-| Unique product links discovered | 100 | Client runner hard cap |
-| Submitted observations per session | 100 | D1 trigger-backed cumulative budget |
-| Batches per session | 10 | D1 trigger-backed cumulative budget |
+| Unique product links discovered | No fixed total count | Bounded by page scroll/time and memory-safe incremental processing |
+| Submitted observations per session | No cumulative product ceiling | D1 session age is bounded; each request remains a 10-product batch |
+| Batches per session | No cumulative batch ceiling | Each batch is limited to 10 products; duplicate batch IDs remain idempotent |
 | Products per API batch | 10 | Worker request validation and D1 batch validation |
 | API request body | 32 KiB | Worker bounded JSON reader |
 | Page scroll steps per run | 10 | Client runner hard cap |
@@ -28,11 +28,11 @@ The Trendyol proof-of-concept scans only the search/category page that the user 
 
 ## Stop conditions
 
-The scanner stops when the user stops it, the WebView page becomes hidden, navigation starts, the host changes, a challenge/CAPTCHA is detected, the user leaves Trendyol, a main-frame HTTP 403/429/503 is received, 120 seconds elapse, 100 product IDs are discovered, 10 scroll steps are reached, or the end of the page is stable. It does not solve challenges, rotate identities, bypass throttling, or continue in the background.
+The scanner stops when the user stops it, the WebView page becomes hidden, navigation starts, the host changes, a challenge/CAPTCHA is detected, the user leaves Trendyol, a main-frame HTTP 403/429/503 is received, 120 seconds elapse, 10 scroll steps are reached, or the end of the page is stable. There is no fixed per-session product-count stop condition. It does not solve challenges, rotate identities, bypass throttling, or continue in the background.
 
 ## Server-enforced session budget
 
-D1 migration `0004_scan_session_budgets.sql` adds a scan-session table, unique batch ledger, and SQLite triggers. A paired device can submit at most 100 product entries across at most 10 distinct batches for one session, and the session must remain within 180 seconds of its first batch. Duplicate batch IDs do not increment the counters a second time. Each batch stores a SHA-256 payload hash and a `reserved`/`completed` state: a completed replay is ignored, an incomplete reservation can be retried without consuming quota again, and reusing an ID with different content is rejected. Old session rows are pruned after seven days when a new session begins.
+`0004_scan_session_budgets.sql` originally imposed 100 products and 10 batches per session. Migration `0007_unbounded_scan_session_products.sql` upgrades existing D1 databases and removes those cumulative ceilings while preserving session/device/store/page identity checks, a 180-second session age, duplicate-batch idempotency, SHA-256 payload hashes, and `reserved`/`completed` retry states. Each request remains limited to 10 products and 32 KiB. Session rows older than seven days are pruned when a new session begins. Product and batch counters remain diagnostic totals, not stop limits.
 
 The authenticated device is still a client. The Worker validates the claimed page mode, URL, timestamp, product identity, price context and source host, but cannot cryptographically prove what pixels were visible on the physical screen. Physical-device tests remain required.
 
@@ -47,14 +47,14 @@ Before introducing multi-link scheduling, image fetching, a server runner or hig
 
 - Foreground Android command poll: one GET every 12 seconds while Activity is STARTED only; no polling while app backgrounded.
 - Telegram/Mini App commands: newest active paired device only, one outstanding command per device, 90-second expiration. Ack/status request bodies are capped at 4 KiB.
-- Scan limits unchanged: max 100 products/session, max 10 batches of 10, 10 scroll steps, 120-second device runner cap, one in-flight batch; no server-side browser/fetch jobs and no scheduled/24/7 mode.
+- Scan limits: no cumulative product or batch count ceiling; 10 products per API batch, 10 scroll steps per page, 120-second device runner cap, one in-flight batch and 180-second server session age; no server-side browser/fetch jobs and no scheduled/24/7 mode.
 - Staging was not deployed. The Wrangler D1 database ID remains a setup placeholder, and authenticated Cloudflare account plus staging Telegram secrets are required before remote migration/deployment.
 
 
 ## 2026-12-20 — Offline result display and bounded sync
 
 - No additional Worker browser jobs or store fetch jobs were introduced.
-- Offline results are read from the existing local scan outbox; maximum remains 10 batches × 10 products per manual session. UI read limit was raised from 5 to 10 batches to show the full bounded local session.
+- Offline results are read from the existing local scan outbox. Each sync/read request is paged in bounded groups of up to 10 batches; this is a transfer/page size, not a per-session ceiling. A session can continue producing additional batches while the foreground runner remains within its time and scroll budgets.
 - Pairing/manual sync may upload pending batches through the existing bounded Worker endpoint; no scheduled sync or background polling was added by this repair.
 - Local result merge is in-memory only; server traffic occurs only when the user has paired the device and the existing foreground sync action runs.
 
