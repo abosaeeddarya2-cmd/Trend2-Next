@@ -31,7 +31,7 @@ The scanner stops when the user stops it, the WebView page becomes hidden, navig
 
 ## Server-enforced session budget
 
-D1 migration `0004_scan_session_budgets.sql` adds a scan-session table, unique batch ledger, and SQLite triggers. A paired device can submit at most 100 product entries across at most 10 distinct batches for one session, and the session must remain within 180 seconds of its first batch. Duplicate batch IDs do not increment the counters a second time. Old session rows are pruned after seven days when a new session begins.
+D1 migration `0004_scan_session_budgets.sql` adds a scan-session table, unique batch ledger, and SQLite triggers. A paired device can submit at most 100 product entries across at most 10 distinct batches for one session, and the session must remain within 180 seconds of its first batch. Duplicate batch IDs do not increment the counters a second time. Each batch stores a SHA-256 payload hash and a `reserved`/`completed` state: a completed replay is ignored, an incomplete reservation can be retried without consuming quota again, and reusing an ID with different content is rejected. Old session rows are pruned after seven days when a new session begins.
 
 The authenticated device is still a client. The Worker validates the claimed page mode, URL, timestamp, product identity, price context and source host, but cannot cryptographically prove what pixels were visible on the physical screen. Physical-device tests remain required.
 
