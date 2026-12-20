@@ -123,39 +123,46 @@ stale = connection.execute(
 )
 assert stale.rowcount == 0, "stale device preference revision was accepted"
 
-# The scan session quota is enforced by D1-compatible SQLite triggers, not client settings alone.
+# Session counters are retained for diagnostics, but no cumulative product or batch ceiling remains.
 session_start = "2026-12-20T00:00:00.000Z"
 connection.execute(
     "INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?)",
-    ("session-budget", "device-1", "trendyol", "https://www.trendyol.com/sr", session_start, session_start)
+    ("session-unbounded", "device-1", "trendyol", "https://www.trendyol.com/sr", session_start, session_start)
 )
-for index in range(10):
+for index in range(12):
     connection.execute(
-        "INSERT OR IGNORE INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
-        ("session-budget", f"batch-{index}", "device-1", "trendyol", "https://www.trendyol.com/sr", 10, session_start)
+        "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+        ("session-unbounded", f"batch-{index}", "device-1", "trendyol", "https://www.trendyol.com/sr", 10, session_start)
     )
-budget = connection.execute("SELECT product_count,batch_count FROM scan_sessions WHERE session_id='session-budget'").fetchone()
-assert budget["product_count"] == 100 and budget["batch_count"] == 10
-# Replaying an identical batch is idempotent even after the hard cap is reached.
+budget = connection.execute("SELECT product_count,batch_count FROM scan_sessions WHERE session_id='session-unbounded'").fetchone()
+assert budget["product_count"] == 120 and budget["batch_count"] == 12, "session still has a 100-product / 10-batch ceiling"
+# Replaying the same batch remains idempotent after exceeding the previous caps.
 connection.execute(
     "INSERT OR IGNORE INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
-    ("session-budget", "batch-9", "device-1", "trendyol", "https://www.trendyol.com/sr", 10, session_start)
+    ("session-unbounded", "batch-11", "device-1", "trendyol", "https://www.trendyol.com/sr", 10, session_start)
 )
-replayed = connection.execute("SELECT product_count,batch_count FROM scan_sessions WHERE session_id='session-budget'").fetchone()
-assert replayed["product_count"] == 100 and replayed["batch_count"] == 10
+replayed = connection.execute("SELECT product_count,batch_count FROM scan_sessions WHERE session_id='session-unbounded'").fetchone()
+assert replayed["product_count"] == 120 and replayed["batch_count"] == 12
+connection.execute(
+    "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+    ("session-unbounded", "batch-12", "device-1", "trendyol", "https://www.trendyol.com/sr", 1, session_start)
+)
+beyond_previous_cap = connection.execute("SELECT product_count,batch_count FROM scan_sessions WHERE session_id='session-unbounded'").fetchone()
+assert beyond_previous_cap["product_count"] == 121 and beyond_previous_cap["batch_count"] == 13
+# The per-request batch size remains capped at 10 to bound memory and request cost.
 try:
     connection.execute(
         "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
-        ("session-budget", "batch-overflow", "device-1", "trendyol", "https://www.trendyol.com/sr", 1, session_start)
+        ("session-unbounded", "batch-too-large", "device-1", "trendyol", "https://www.trendyol.com/sr", 11, session_start)
     )
 except sqlite3.IntegrityError:
     pass
 else:
-    raise AssertionError("scan session accepted more than 100 products / 10 batches")
+    raise AssertionError("scan API batch accepted more than 10 products")
 try:
     connection.execute(
         "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
-        ("session-budget", "batch-other-device", "device-2", "trendyol", "https://www.trendyol.com/sr", 1, session_start)
+        ("session-unbounded", "batch-other-device", "device-2", "trendyol", "https://www.trendyol.com/sr", 1, session_start)
     )
 except sqlite3.IntegrityError:
     pass
