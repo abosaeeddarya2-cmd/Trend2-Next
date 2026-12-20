@@ -62,6 +62,12 @@ checks = {
     "page_zoom_is_persisted_and_applied_to_document": 'putFloat("page_zoom", pageZoomPercent)' in source and "document.documentElement.style.zoom" in source,
     "product_card_size_is_persisted_and_scoped_to_card_selectors": 'putFloat("card_scale", cardScalePercent)' in source and ".p-card-wrppr" in source,
     "battery_settings_open_android_app_settings_not_fake_background": "Settings.ACTION_APPLICATION_DETAILS_SETTINGS" in source and "الفحص بالخلفية غير متاح" in source,
+    "paired_device_preferences_read_and_write_use_worker_revision": '"/api/v1/device/preferences"' in source and "fetchRemoteDevicePreferences" in source and "updateRemoteDevicePreferences" in source,
+    "telegram_preferences_can_be_applied_to_android_controls": "applyRemoteDevicePreferences" in source and "putString(\"activeTab\", selectedPanelTab)" in source,
+    "android_exposes_explicit_two_way_preference_sync": "تحديث إعدادات Telegram" in source and "مزامنة إلى Telegram" in source,
+    "remote_preferences_are_revisioned": "expectedRevision" in source and "devicePreferencesRevision" in source and "DEVICE_PREFERENCES_CONFLICT" in source,
+    "remote_panel_position_reset_is_applied_once": "resetPanelPositionAt" in source and "lastRemotePanelResetAt" in source,
+
 }
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():
