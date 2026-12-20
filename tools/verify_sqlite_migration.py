@@ -17,6 +17,7 @@ expected = {
     "store_profiles", "search_links", "listings", "price_observations",
     "delivery_outbox", "command_ledger", "event_log", "devices",
     "device_pair_codes", "telegram_updates", "scan_leases", "device_preferences", "backup_downloads", "backup_download_chunks",
+    "scan_sessions", "scan_session_batches",
 }
 missing = expected - tables
 assert not missing, f"missing tables: {sorted(missing)}"
@@ -120,5 +121,58 @@ stale = connection.execute(
 )
 assert stale.rowcount == 0, "stale device preference revision was accepted"
 
+# The scan session quota is enforced by D1-compatible SQLite triggers, not client settings alone.
+session_start = "2026-12-20T00:00:00.000Z"
+connection.execute(
+    "INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?)",
+    ("session-budget", "device-1", "trendyol", "https://www.trendyol.com/sr", session_start, session_start)
+)
+for index in range(10):
+    connection.execute(
+        "INSERT OR IGNORE INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+        ("session-budget", f"batch-{index}", "device-1", "trendyol", "https://www.trendyol.com/sr", 10, session_start)
+    )
+budget = connection.execute("SELECT product_count,batch_count FROM scan_sessions WHERE session_id='session-budget'").fetchone()
+assert budget["product_count"] == 100 and budget["batch_count"] == 10
+# Replaying an identical batch is idempotent even after the hard cap is reached.
+connection.execute(
+    "INSERT OR IGNORE INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+    ("session-budget", "batch-9", "device-1", "trendyol", "https://www.trendyol.com/sr", 10, session_start)
+)
+replayed = connection.execute("SELECT product_count,batch_count FROM scan_sessions WHERE session_id='session-budget'").fetchone()
+assert replayed["product_count"] == 100 and replayed["batch_count"] == 10
+try:
+    connection.execute(
+        "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+        ("session-budget", "batch-overflow", "device-1", "trendyol", "https://www.trendyol.com/sr", 1, session_start)
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("scan session accepted more than 100 products / 10 batches")
+try:
+    connection.execute(
+        "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+        ("session-budget", "batch-other-device", "device-2", "trendyol", "https://www.trendyol.com/sr", 1, session_start)
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("scan session accepted another device identity")
+# Session expiry guard is tested separately to prove that old sessions cannot be extended.
+connection.execute(
+    "INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?)",
+    ("session-expired", "device-1", "trendyol", "https://www.trendyol.com/sr", session_start, session_start)
+)
+try:
+    connection.execute(
+        "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+        ("session-expired", "batch-expired", "device-1", "trendyol", "https://www.trendyol.com/sr", 1, "2026-12-20T00:04:00.000Z")
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("expired scan session accepted a new batch")
+
 connection.close()
-print("SQLITE_MIGRATION_PASS: schema, FK, unique links, device preferences, fencing leases, outbox claims, uncertain state, Telegram dedupe")
+print("SQLITE_MIGRATION_PASS: schema, FK, scan-session quotas, duplicate-batch idempotency, session expiry, unique links, device preferences, fencing leases, outbox claims, uncertain state, Telegram dedupe")
