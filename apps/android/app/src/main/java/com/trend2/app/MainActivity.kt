@@ -1300,7 +1300,7 @@ private fun Trend2Browser() {
                             }
                             "offers" -> {
                                 Text("العروض وصور المنتجات", color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("سياسة الصور ثابتة: تحميل الصورة بعد التأهل والحفظ فقط. لا يوجد ماسح أو عامل صور إنتاجي منشور.", color = Orange, style = MaterialTheme.typography.bodySmall)
+                                Text("الفحص اليدوي المحلي على الهاتف متاح؛ لا يوجد ماسح سحابي أو عامل جلب صور منشور. النتائج المحلية تبقى ظاهرة حتى المزامنة.", color = Orange, style = MaterialTheme.typography.bodySmall)
                                 OutlinedButton(onClick = {
                                     scope.launch {
                                         try {
