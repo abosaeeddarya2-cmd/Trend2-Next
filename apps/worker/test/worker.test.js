@@ -220,7 +220,8 @@ test('Telegram Mini App owner can queue manual scan control to paired Android de
   const {repository,call}=setup();
   const deviceId='12345678-1234-1234-1234-123456789012';
   repository.devices.set(deviceId,{deviceId,deviceName:'Test Android',ownerTelegramId:'100',status:'active'});
-  const profile=repository.get('trendyol'); profile.settings.enabled=true;
+  const originalGet=repository.get.bind(repository);
+  repository.get=(id)=>{const profile=originalGet(id);if(profile&&id==='trendyol')profile.settings.enabled=true;return profile;};
   const start=await call('/api/v1/device-scan/commands',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'scan_start',storeId:'trendyol'})});
   assert.equal(start.status,202); assert.equal((await start.json()).status,'QUEUED_TO_DEVICE');
   const duplicate=await call('/api/v1/device-scan/commands',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'scan_pause',storeId:'trendyol'})});
@@ -229,6 +230,8 @@ test('Telegram Mini App owner can queue manual scan control to paired Android de
 
 test('Mini App command endpoint blocks unapproved retailer scanning and requires paired device', async () => {
   const {repository,call}=setup();
+  const originalGet=repository.get.bind(repository);
+  repository.get=(id)=>{const profile=originalGet(id);if(profile&&id==='trendyol')profile.settings.enabled=true;return profile;};
   const unsupported=await call('/api/v1/device-scan/commands',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'scan_start',storeId:'amazon_tr'})});
   assert.equal(unsupported.status,400);
   const noDevice=await call('/api/v1/device-scan/commands',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'scan_start',storeId:'trendyol'})});
