@@ -59,7 +59,7 @@ checks.update({
     "worker_device_preferences_use_revision_conflicts": "DEVICE_PREFERENCES_CONFLICT" in repository and "expectedRevision" in repository,
     "telegram_lists_device_preferences_per_paired_device": "device.preferences" in mini_js and "device.preferences_revision" in mini_js,
     "telegram_saves_revisioned_device_preferences": "'/devices/' + device.device_id + '/preferences'" in mini_js and "expectedRevision" in mini_js,
-    "telegram_exposes_screen_desktop_night_zoom_and_card_size": all(field in mini_js for field in ("keepScreenOn", "desktopMode", "websiteNightMode", "pageZoomPercent", "cardScalePercent", "panelWidthDp", "panelExpanded")),
+    "telegram_exposes_screen_desktop_night_zoom_card_size_and_tab": all(field in mini_js for field in ("keepScreenOn", "desktopMode", "websiteNightMode", "pageZoomPercent", "cardScalePercent", "panelWidthDp", "panelExpanded", "activePanelTab")),
     "android_reads_device_preferences_from_worker": '"/api/v1/device/preferences"' in android and "fetchRemoteDevicePreferences" in android,
     "android_pushes_revisioned_device_preferences_to_worker": "updateRemoteDevicePreferences" in android and "devicePreferencesRevision" in android,
     "android_applies_remote_panel_and_display_settings": all(field in android for field in ("applyRemoteDevicePreferences", "panelExpanded", "panelWidthDp", "resetPanelPositionAt")),
