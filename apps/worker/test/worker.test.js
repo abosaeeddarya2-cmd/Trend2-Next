@@ -23,18 +23,27 @@ class FakeRepository extends StoreProfileRepository {
   async dashboardSummary() { return { stores: 5, scanReadyStores: 0, links: 2, enabledLinks: 1, listings: 0, observations: 0, confirmedObservations: 0, outbox: {}, events: 0, scannerConfigured: false, scannerStatus: 'NOT_IMPLEMENTED', generatedAt: new Date().toISOString() }; }
   async listListings({ storeId = null } = {}) { return storeId ? [] : []; }
   async persistScannedObservations(rows) { this.scannedRows = [...(this.scannedRows ?? []), ...structuredClone(rows)]; return { ok: true, listings: rows.length, observationsInserted: rows.length }; }
-  async reserveVisibleScanBatch({ sessionId, batchId, deviceId, storeId, pageUrl, productCount, createdAt }) {
-    this.scanSessions ??= new Map(); this.scanBatchIds ??= new Set();
+  async reserveVisibleScanBatch({ sessionId, batchId, deviceId, storeId, pageUrl, productCount, payloadHash, createdAt }) {
+    this.scanSessions ??= new Map(); this.scanBatchIds ??= new Map();
     const batchKey = sessionId + '|' + batchId;
-    if (this.scanBatchIds.has(batchKey)) return { ok: true, duplicate: true };
+    if (this.scanBatchIds.has(batchKey)) {
+      const existing = this.scanBatchIds.get(batchKey);
+      if (existing.deviceId !== deviceId || existing.storeId !== storeId || existing.pageUrl !== pageUrl || existing.productCount !== productCount || existing.payloadHash !== payloadHash) return { ok: false, error: 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT' };
+      return existing.state === 'completed' ? { ok: true, duplicate: true } : { ok: true, duplicate: false, retry: true };
+    }
     const current = this.scanSessions.get(sessionId) ?? { deviceId, storeId, pageUrl, productCount: 0, batchCount: 0, startedAt: Date.parse(createdAt) };
     if (current.deviceId !== deviceId || current.storeId !== storeId || current.pageUrl !== pageUrl ||
         Date.parse(createdAt) - current.startedAt > 180000 || current.productCount + productCount > 100 || current.batchCount >= 10) {
       return { ok: false, error: 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT' };
     }
     current.productCount += productCount; current.batchCount += 1;
-    this.scanSessions.set(sessionId, current); this.scanBatchIds.add(batchKey);
+    this.scanSessions.set(sessionId, current); this.scanBatchIds.set(batchKey, { deviceId, storeId, pageUrl, productCount, payloadHash, state: 'reserved' });
     return { ok: true, duplicate: false, productCount: current.productCount, batchCount: current.batchCount };
+  }
+  async markVisibleScanBatchCompleted({ sessionId, batchId, deviceId, payloadHash }) {
+    const batch = this.scanBatchIds?.get(sessionId + '|' + batchId);
+    if (!batch || batch.deviceId !== deviceId || batch.payloadHash !== payloadHash) return { ok:false, error:'SCAN_BATCH_COMPLETION_CONFLICT' };
+    batch.state = 'completed'; return { ok:true };
   }
   async listEvents({ actorId = null } = {}) { return this.events?.filter((event) => actorId == null || event.actorId === String(actorId)) ?? []; }
   async recordEvent(event) { this.events ??= []; this.events.push({ ...event, actorId: event.actorId == null ? null : String(event.actorId) }); return true; }
@@ -712,4 +721,59 @@ test('visible Trendyol scan rejects non-HTTPS origins', async () => {
   });
   assert.equal(response.status, 400);
   assert.equal((await response.json()).error, 'TRENDYOL_LISTING_PAGE_REQUIRED');
+});
+
+
+test('visible Trendyol batch can retry after persistence failure without consuming session budget again', async () => {
+  const { repository, handler } = setup();
+  const originalGet = repository.get.bind(repository);
+  repository.get = (id) => {
+    const store = originalGet(id);
+    if (store && id === 'trendyol') store.settings.enabled = true;
+    return store;
+  };
+  const originalPersist = repository.persistScannedObservations.bind(repository);
+  let shouldFail = true;
+  repository.persistScannedObservations = async (rows) => {
+    if (shouldFail) { shouldFail = false; return { ok:false, error:'SIMULATED_D1_WRITE_FAILURE' }; }
+    return originalPersist(rows);
+  };
+  const payload = { mode:'visible_page_manual', pageVisible:true, sessionId:'session-retry-123',
+    batchId:'batch-retry-123', pageUrl:'https://www.trendyol.com/sr',
+    items:[{ listingId:'98765', productUrl:'https://www.trendyol.com/item-p-98765', title:'Retry phone',
+      currentPriceMinor:10000, referencePriceMinor:100000, advertisedDiscountPercent:90, currency:'TRY',
+      sellerKey:'unknown', variantKey:'default', condition:'NEW', priceBasis:'STANDARD_BUY_NOW',
+      priceContextText:'100 TL', observedAt:new Date().toISOString() }] };
+  const request = () => new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method:'POST', headers:{'x-test-auth':'device','content-type':'application/json'}, body:JSON.stringify(payload)
+  });
+  const first = await handler(request(), {});
+  assert.equal(first.status,500);
+  assert.equal(repository.scanSessions.get(payload.sessionId).productCount,1);
+  const retry = await handler(request(), {});
+  const result = await retry.json();
+  assert.equal(retry.status,200);
+  assert.equal(result.stored,1);
+  assert.equal(repository.scanSessions.get(payload.sessionId).productCount,1);
+  assert.equal(repository.scanBatchIds.get(payload.sessionId+'|'+payload.batchId).state,'completed');
+});
+
+test('visible Trendyol batch ID cannot be reused with different content', async () => {
+  const { repository, handler } = setup();
+  const originalGet = repository.get.bind(repository);
+  repository.get = (id) => {
+    const store = originalGet(id);
+    if (store && id === 'trendyol') store.settings.enabled = true;
+    return store;
+  };
+  const base = { mode:'visible_page_manual', pageVisible:true, sessionId:'session-hash-123',
+    batchId:'batch-hash-123', pageUrl:'https://www.trendyol.com/sr', items:[{ listingId:'invalid' }] };
+  const make = (payload) => new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method:'POST',headers:{'x-test-auth':'device','content-type':'application/json'},body:JSON.stringify(payload)
+  });
+  assert.equal((await handler(make(base),{})).status,200);
+  const altered = { ...base, items:[{ listingId:'changed' }] };
+  const conflict = await handler(make(altered),{});
+  assert.equal(conflict.status,429);
+  assert.equal((await conflict.json()).error,'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT');
 });
