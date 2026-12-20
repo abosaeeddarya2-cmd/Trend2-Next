@@ -621,7 +621,8 @@ export class D1StoreRepository {
       confirmedObservations: Number(queries[6]?.n ?? 0), outbox,
       events: Number(queries[8]?.n ?? 0),
       scannerConfigured: false,
-      scannerStatus: 'NOT_IMPLEMENTED',
+      scannerStatus: 'ANDROID_VISIBLE_PAGE_ONLY',
+      androidVisiblePageScanner: true,
       generatedAt: nowIso(),
     };
   }
