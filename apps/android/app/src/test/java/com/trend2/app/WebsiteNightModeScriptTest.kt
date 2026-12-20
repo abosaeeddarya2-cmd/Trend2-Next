@@ -5,18 +5,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebsiteNightModeScriptTest {
-    @Test fun enabledScriptHasDarkCssAndIdempotentObserver() {
+    @Test fun enabledThemeUsesTrend2RootClassAndPreservesProductImages() {
         val script = WebsiteNightModeScript.build(true)
-        assertTrue(script.contains("color-scheme:dark"))
-        assertTrue(script.contains("style.textContent!==css"))
-        assertTrue(script.contains("onlyOwnStyleChanges"))
-        assertTrue(script.contains("window.__trend2NightObserver.observe(root"))
-        assertFalse(script.contains("style.textContent=JSON.parse"))
+        assertTrue(script.contains("trend2-next-browser-dark"))
+        assertTrue(script.contains("[class*='prdct']"))
+        assertTrue(script.contains("[class*='srch']"))
+        assertTrue(script.contains("filter:none!important"))
+        assertTrue(script.contains("root.classList.add(className)"))
+        assertFalse(script.contains("filter:invert"))
     }
 
-    @Test fun disabledScriptRemovesTheInjectedThemeAndDisconnectsObserver() {
+    @Test fun disabledThemeRemovesClassAndInjectedStyle() {
         val script = WebsiteNightModeScript.build(false)
+        assertTrue(script.contains("root.classList.remove(className)"))
         assertTrue(script.contains("style.parentNode.removeChild(style)"))
-        assertTrue(script.contains("window.__trend2NightObserver.disconnect()"))
+        assertTrue(script.contains("root.style.colorScheme=''"))
     }
 }

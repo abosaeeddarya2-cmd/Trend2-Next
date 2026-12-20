@@ -15,18 +15,16 @@ internal object SearchUrlPolicy {
             "يجب وضع رابط واحد صحيح في كل سطر."
         }
 
-        val candidate = when {
-            value.startsWith("//") -> "https:$value"
-            Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://").containsMatchIn(value) -> value
-            else -> "https://$value"
+        require(value.startsWith("https://", ignoreCase = true)) {
+            "رابط البحث يجب أن يبدأ بـ HTTPS."
         }
-        val uri = try { URI(candidate) } catch (_: Exception) {
+        val uri = try { URI(value) } catch (_: Exception) {
             throw IllegalArgumentException("صيغة رابط البحث غير صالحة.")
         }
         require(uri.userInfo == null) { "لا يُسمح بروابط تحتوي على اسم مستخدم أو كلمة مرور." }
 
         val scheme = uri.scheme?.lowercase()
-        require(scheme == "https" || scheme == "http") { "الرابط يجب أن يستخدم HTTPS." }
+        require(scheme == "https") { "الرابط يجب أن يستخدم HTTPS." }
         val host = uri.host?.lowercase()?.removeSuffix(".")
             ?: throw IllegalArgumentException("اسم نطاق الرابط غير صالح.")
         val configuredHosts = allowedHosts.map { it.lowercase().removeSuffix(".") }.toSet()

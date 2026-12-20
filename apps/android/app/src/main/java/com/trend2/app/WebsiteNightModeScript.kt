@@ -1,20 +1,27 @@
 package com.trend2.app
 
 /**
- * Idempotent site-level night theme for WebView pages and SPA DOM updates.
- * The MutationObserver ignores its own style-node updates to avoid recursive callbacks.
+ * Site-level dark theme adapted from the working Trend2 browser mode.
+ * A class on <html> styles current and future SPA nodes without polling the DOM.
  */
 internal object WebsiteNightModeScript {
+    private const val ROOT_CLASS = "trend2-next-browser-dark"
+    private const val STYLE_ID = "trend2-next-browser-dark-style"
+
     fun build(enabled: Boolean): String {
-        val css = if (enabled) """
-            :root{color-scheme:dark!important;background:#101821!important}
-            html,body,#container,.layout,.main-content{background:#101821!important;color:#e6edf3!important}
-            body,main,header,footer,nav,aside,section,article,li,td,th,div,span,p,h1,h2,h3,h4,h5,h6,label{color:inherit!important;border-color:#354455!important}
-            .p-card-wrppr,.product-card,.product-card-wrapper,.searchResultItem,.search-result,.filter-container,.search-filter,.modal,.drawer,.overlay{background-color:#182432!important}
-            input,textarea,select,button{color-scheme:dark!important;background-color:#182432!important;color:#e6edf3!important}
-            a{color:#8ab4f8!important}
-            img,video,canvas,svg{filter:none!important}
-        """.trimIndent() else ""
+        val css = if (enabled) listOf(
+            "html.$ROOT_CLASS{color-scheme:dark!important;background:#101318!important}",
+            "html.$ROOT_CLASS body{background-color:#101318!important;color:#e8edf4!important}",
+            "html.$ROOT_CLASS body :is(header,nav,footer,[role='banner'],[role='navigation'],[role='dialog'],[class*='header'],[class*='container'],[class*='wrapper'],[class*='content'],[class*='card'],[class*='Card'],[class*='prdct'],[class*='srch'],[class*='filter'],[class*='Filter'],[class*='drawer'],[class*='modal'],[class*='dropdown'],[class*='menu']){background-color:#171c24!important;color:#e8edf4!important}",
+            "html.$ROOT_CLASS body :is(h1,h2,h3,h4,h5,p,li,label,small,strong,span,em,dt,dd,th,td){color:#e8edf4!important}",
+            "html.$ROOT_CLASS body :is([class*='discount'],[class*='Discount'],[class*='price'],[class*='Price'],[class*='rating'],[class*='Rating']){color:inherit!important}",
+            "html.$ROOT_CLASS body a{color:#ffb36b!important}",
+            "html.$ROOT_CLASS body input,html.$ROOT_CLASS body textarea,html.$ROOT_CLASS body select{background-color:#121821!important;color:#e8edf4!important;border-color:#46515f!important}",
+            "html.$ROOT_CLASS body button{border-color:#46515f!important}",
+            "html.$ROOT_CLASS body img,html.$ROOT_CLASS body video,html.$ROOT_CLASS body canvas,html.$ROOT_CLASS body svg{filter:none!important}",
+            "html.$ROOT_CLASS #trendyol-hunter-291{color:#e8edf4!important;background:#101820!important}",
+            "html.$ROOT_CLASS #trendyol-hunter-291 button{color:#fff!important}"
+        ).joinToString("\n") else ""
 
         val cssLiteral = buildString {
             append('"')
@@ -36,40 +43,27 @@ internal object WebsiteNightModeScript {
         return """
             (function(){
               try{
-                var id='trend2-next-night-mode';
-                var css=$cssLiteral;
                 var root=document.documentElement;
-                var style=null;
-                var apply=function(){
-                  var head=document.head||root;
-                  if(!head||!root)return;
-                  style=document.getElementById(id);
-                  if(!$active){
-                    if(style&&style.parentNode)style.parentNode.removeChild(style);
-                    if(root.style.colorScheme!=='')root.style.colorScheme='';
-                    return;
-                  }
-                  if(!style){style=document.createElement('style');style.id=id;}
-                  if(style.parentNode!==head)head.appendChild(style);
-                  if(style.textContent!==css)style.textContent=css;
-                  if(root.style.colorScheme!=='dark')root.style.colorScheme='dark';
-                };
-                if(window.__trend2NightObserver)window.__trend2NightObserver.disconnect();
-                if($active&&window.MutationObserver){
-                  window.__trend2NightObserver=new MutationObserver(function(records){
-                    var onlyOwnStyleChanges=records.length>0&&records.every(function(record){
-                      if(style&&(record.target===style||style.contains(record.target)))return true;
-                      if(record.addedNodes&&record.addedNodes.length){
-                        for(var i=0;i<record.addedNodes.length;i++)if(record.addedNodes[i]===style)return true;
-                      }
-                      return false;
-                    });
-                    if(!onlyOwnStyleChanges)apply();
-                  });
-                  window.__trend2NightObserver.observe(root,{childList:true,subtree:true});
+                if(!root)return false;
+                var id='$STYLE_ID';
+                var className='$ROOT_CLASS';
+                var style=document.getElementById(id);
+                if(!$active){
+                  root.classList.remove(className);
+                  if(style&&style.parentNode)style.parentNode.removeChild(style);
+                  root.style.colorScheme='';
+                  return true;
                 }
-                apply();
-              }catch(e){}
+                if(!style){
+                  style=document.createElement('style');
+                  style.id=id;
+                  (document.head||root).appendChild(style);
+                }
+                if(style.textContent!==$cssLiteral)style.textContent=$cssLiteral;
+                root.classList.add(className);
+                root.style.colorScheme='dark';
+                return true;
+              }catch(e){return false;}
             })();
         """.trimIndent()
     }

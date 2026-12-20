@@ -201,6 +201,8 @@ private fun Trend2Browser() {
     var pairingMessage by remember { mutableStateOf("أدخل عنوان Worker ورمزًا صالحًا من Telegram.") }
     var serverBase by remember { mutableStateOf(context.getSharedPreferences("trend2_server", 0).getString("base", "") ?: "") }
     var deviceToken by remember { mutableStateOf(DeviceTokenVault(context).load()) }
+    // Prevent startup sync effects from racing the explicit sync performed by pairing.
+    var pairingSyncToken by remember { mutableStateOf("") }
     var syncMessage by remember { mutableStateOf(if (deviceToken.isNullOrBlank()) "غير مربوط بالخادم" else "جارٍ التحقق من جلسة الجهاز") }
     var updateManifest by remember { mutableStateOf<AppUpdateManifest?>(null) }
     var downloadedUpdatePath by remember { mutableStateOf("") }
@@ -315,11 +317,50 @@ private fun Trend2Browser() {
                             is Int -> edit.putInt(key, value)
                             is Long -> edit.putLong(key, value)
                             is Float -> edit.putFloat(key, value)
+                            is Double -> edit.putFloat(key, value.toFloat())
                             is String -> edit.putString(key, value)
                         }
                     }
                     check(edit.commit()) { "BACKUP_PANEL_SETTINGS_RESTORE_FAILED" }
+                    expanded = panelSnapshot.optBoolean("expanded", expanded)
+                    selectedPanelTab = panelSnapshot.optString("activeTab", selectedPanelTab)
+                        .takeIf { it in setOf("control","links","offers","monitor","more","backup","stores") } ?: selectedPanelTab
+                    panelLeftDp = panelSnapshot.optDouble("leftDp", panelLeftDp.toDouble()).toFloat().coerceIn(12f, 420f)
+                    panelTopDp = panelSnapshot.optDouble("topDp", panelTopDp.toDouble()).toFloat().coerceIn(72f, 900f)
+                    panelWidth = panelSnapshot.optDouble("widthDp", panelWidth.toDouble()).toFloat().coerceIn(190f, 420f)
+                    panelHeightDp = panelSnapshot.optDouble("heightDp", panelHeightDp.toDouble()).toFloat().coerceIn(220f, 900f)
                 }
+                val browserSnapshot = backup.optJSONObject("browserPreferences")
+                if (browserSnapshot != null) {
+                    val edit = browserPrefs.edit()
+                    val keys = browserSnapshot.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        when (val value = browserSnapshot.opt(key)) {
+                            is Boolean -> edit.putBoolean(key, value)
+                            is Int -> edit.putInt(key, value)
+                            is Long -> edit.putLong(key, value)
+                            is Float -> edit.putFloat(key, value)
+                            is Double -> edit.putFloat(key, value.toFloat())
+                            is String -> edit.putString(key, value)
+                        }
+                    }
+                    check(edit.commit()) { "BACKUP_BROWSER_SETTINGS_RESTORE_FAILED" }
+                    keepScreenOn = browserPrefs.getBoolean("keep_screen_on", keepScreenOn)
+                    desktopMode = browserPrefs.getBoolean("desktop_mode", desktopMode)
+                    pageZoomPercent = browserPrefs.getFloat("page_zoom", pageZoomPercent).coerceIn(50f, 200f)
+                    cardScalePercent = browserPrefs.getFloat("card_scale", cardScalePercent).coerceIn(80f, 140f)
+                    websiteNightMode = browserPrefs.getBoolean("website_night_mode", websiteNightMode)
+                    val restoredUrl = browserPrefs.getString("last_url", null)
+                    if (!restoredUrl.isNullOrBlank() && restoredUrl.startsWith("https://")) {
+                        address = restoredUrl
+                        currentUrl = restoredUrl
+                        webView?.post { webView?.loadUrl(restoredUrl) }
+                    }
+                }
+                val restoredStoreId = backup.optString("selectedStoreId", selectedStoreId)
+                if (stores.any { it.id == restoredStoreId }) selectedStoreId = restoredStoreId
+                remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
                 val savedLogs = backup.optJSONArray("browserLogs")
                 if (savedLogs != null) browserLogs = (0 until savedLogs.length()).mapNotNull { savedLogs.optString(it).takeIf(String::isNotBlank) }.takeLast(200)
                 val remoteBackup = backup.optJSONObject("remoteBackup")
@@ -586,9 +627,8 @@ private fun Trend2Browser() {
         val view = webView ?: return@LaunchedEffect
         // Use an app-owned CSS theme on every WebView version; relying only on API 29
         // algorithmic darkening leaves older Android WebViews unchanged.
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
-            view.settings.forceDark = if (websiteNightMode) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
-        }
+        // Use the app-owned Trend2 CSS theme only; engine inversion can recolor product images.
+        if (android.os.Build.VERSION.SDK_INT >= 29) view.settings.forceDark = WebSettings.FORCE_DARK_OFF
         view.evaluateJavascript(pageDisplayScript(pageZoomPercent, cardScalePercent), null)
         view.evaluateJavascript(WebsiteNightModeScript.build(websiteNightMode), null)
     }
@@ -612,8 +652,8 @@ private fun Trend2Browser() {
             .apply()
     }
 
-    LaunchedEffect(serverBase, deviceToken) {
-        if (!serverBase.isBlank() && !deviceToken.isNullOrBlank()) {
+    LaunchedEffect(serverBase, deviceToken, pairingSyncToken) {
+        if (!serverBase.isBlank() && !deviceToken.isNullOrBlank() && deviceToken != pairingSyncToken) {
             try {
                 val remote = withContext(Dispatchers.IO) { fetchRemoteStores(serverBase, deviceToken!!) }
                 val synced = withContext(Dispatchers.IO) { syncPendingStoreProfiles(context, serverBase, deviceToken!!, remote) }
@@ -661,7 +701,7 @@ private fun Trend2Browser() {
         }
     }
 
-    LaunchedEffect(selectedPanelTab, selectedStoreId, serverBase, deviceToken) {
+    LaunchedEffect(selectedPanelTab, selectedStoreId, serverBase, deviceToken, pairingSyncToken) {
         if (selectedPanelTab == "links") {
             // Always render the local saved-link list first, whether paired or offline.
             remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
@@ -669,7 +709,7 @@ private fun Trend2Browser() {
             linkCursorMessage = "المؤشر المحلي: " + localCursor.optInt("position") + " من " +
                 localCursor.optInt("total") + " · الدورة " + localCursor.optLong("cycleCount")
         }
-        if (serverBase.isBlank() || deviceToken.isNullOrBlank()) return@LaunchedEffect
+        if (serverBase.isBlank() || deviceToken.isNullOrBlank() || deviceToken == pairingSyncToken) return@LaunchedEffect
         try {
             when (selectedPanelTab) {
                 "links" -> {
@@ -999,7 +1039,7 @@ private fun Trend2Browser() {
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Column(Modifier.weight(1f)) {
                                         Text("الوضع الليلي للموقع", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                                        Text("تفعيل التعتيم في محرك WebView على إصدارات Android المدعومة.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        Text("ألوان داكنة لصفحة المتجر مع الحفاظ على ألوان صور المنتجات، حتى مع تحديث محتوى الصفحة.", color = Muted, style = MaterialTheme.typography.labelSmall)
                                     }
                                     Switch(checked = websiteNightMode, onCheckedChange = { websiteNightMode = it })
                                 }
@@ -1066,6 +1106,9 @@ private fun Trend2Browser() {
                             "links" -> {
                                 Text("مدير الروابط — " + selectedStore.name, color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("اختر المتجر ثم أضف روابط البحث، رابطًا في كل سطر. تُحفظ الروابط على الجهاز حتى دون إقران الخادم.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                OutlinedButton(onClick = { showStoresSheet = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("اختيار المتجر: " + selectedStore.name)
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(enabled = !linkCursorBusy, onClick = {
                                         scope.launch {
@@ -1396,11 +1439,25 @@ private fun Trend2Browser() {
                                                     is Boolean, is Int, is Long, is Float, is String -> panelSnapshot.put(key, value)
                                                 }
                                             }
+                                            val browserSnapshot = JSONObject()
+                                            browserPrefs.all.forEach { (key, value) ->
+                                                when (value) {
+                                                    is Boolean, is Int, is Long, is Float, is String -> browserSnapshot.put(key, value)
+                                                }
+                                            }
+                                            browserSnapshot.put("keep_screen_on", keepScreenOn)
+                                                .put("desktop_mode", desktopMode)
+                                                .put("page_zoom", pageZoomPercent)
+                                                .put("card_scale", cardScalePercent)
+                                                .put("website_night_mode", websiteNightMode)
+                                                .put("last_url", currentUrl)
                                             val backup = JSONObject()
                                                 .put("format", "trend2-next-backup").put("schemaVersion", 1)
                                                 .put("scope", "local-device").put("createdAt", System.currentTimeMillis())
+                                                .put("selectedStoreId", selectedStoreId)
                                                 .put("localFirst", localSnapshot).put("storeSettings", settings)
                                                 .put("panelPreferences", panelSnapshot)
+                                                .put("browserPreferences", browserSnapshot)
                                                 .put("browserLogs", JSONArray(browserLogs))
                                             if (!serverBase.isBlank() && !deviceToken.isNullOrBlank()) {
                                                 try {
@@ -1575,6 +1632,7 @@ private fun Trend2Browser() {
                             val token = withContext(Dispatchers.IO) { enrollDevice(normalizedBase, code) }
                             // Pair codes are single-use. Persist the device token before catalogue or link sync.
                             check(DeviceTokenVault(context).save(token)) { "DEVICE_TOKEN_SAVE_FAILED" }
+                            pairingSyncToken = token
                             check(context.getSharedPreferences("trend2_server", 0).edit().putString("base", normalizedBase).commit()) {
                                 "SERVER_BASE_SAVE_FAILED"
                             }
@@ -1646,7 +1704,7 @@ private fun Trend2Browser() {
                         } finally { pairingBusy = false }
                     }
                 }, onUnpair = {
-                    DeviceTokenVault(context).clear(); deviceToken = null; syncMessage = "تم فصل جلسة الجهاز محليًا"; pairingMessage = syncMessage; showPairing = false
+                    DeviceTokenVault(context).clear(); pairingSyncToken = ""; deviceToken = null; syncMessage = "تم فصل جلسة الجهاز محليًا"; pairingMessage = syncMessage; showPairing = false
                 })
             }
         }
@@ -2275,11 +2333,13 @@ private class DeviceTokenVault(private val context: Context) {
             .setRandomizedEncryptionRequired(true).setUserAuthenticationRequired(false).build())
         return generator.generateKey()
     }
-    fun save(token: String) {
+    fun save(token: String): Boolean {
+        require(token.isNotBlank()) { "DEVICE_TOKEN_EMPTY" }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE, key())
-        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        val tokenBytes = token.toByteArray(Charsets.UTF_8)
+        val encrypted = try { cipher.doFinal(tokenBytes) } finally { tokenBytes.fill(0) }
         val combined = cipher.iv + encrypted
-        prefs.edit().putString("token", Base64.encodeToString(combined, Base64.NO_WRAP)).apply()
+        return prefs.edit().putString("token", Base64.encodeToString(combined, Base64.NO_WRAP)).commit()
     }
     fun load(): String? {
         return try {
