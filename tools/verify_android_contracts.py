@@ -37,7 +37,7 @@ checks = {
     "android_scanner_uses_currency_bearing_fallback_price_nodes": "function fallbackPriceCandidates(card)" in scanner and "PRICE_NOT_FOUND" in scanner,
     "android_scanner_preserves_unacknowledged_batches": "var batch = buffer.slice(0,10)" in scanner and "buffer.splice(0,batch.length)" in scanner and "state.reason = 'BATCH_UPLOAD_FAILED'" in scanner,
     "android_scanner_emits_bounded_failure_examples_and_counters": "unresolvedSamples" in scanner and "cardNotFound" in scanner and "priceNotFound" in scanner and "duplicateAnchors" in scanner,
-    "android_scanner_drains_pending_extraction_retries_before_budget_exit": "pendingRetryCount(state) > 0" in scanner and "await delay(180)" in scanner and "state.attempted++" in scanner,
+    "android_scanner_drains_pending_extraction_retries_before_budget_exit": "var pendingRetry = pendingRetryCount(state)" in scanner and "if (pendingRetry > 0" in scanner and "await delay(180)" in scanner and "state.attempted++" in scanner,
     "android_scanner_does_not_confirm_page_end_while_retries_are_pending": "pendingRetryCount(state) === 0" in scanner,
     "android_scanner_progress_reports_attempted_pending_and_failure_reason": "attempted:state.attempted" in scanner and "pendingRetry:pendingRetryCount(state)" in scanner and "lastFailureReason:state.lastFailureReason" in scanner,
     "worker_persists_diagnostic_events_when_all_products_are_rejected": "trendyol.visible_batch.no_products_saved" in worker_source and "parseDiagnostics" in worker_source and "rejected.slice(0, 25)" in worker_source,
