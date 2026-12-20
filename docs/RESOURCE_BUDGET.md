@@ -1,18 +1,42 @@
-# Resource Budget — Initial Guardrails
+# Resource Budget — Visible Trendyol Scanner
 
-No cloud runner is active in v0.1.0. These are safe starting caps, not measured production capacity.
+The Trendyol proof-of-concept scans only the search/category page that the user has opened in the Android WebView. Cloudflare Worker does not open a retailer URL, fetch retailer HTML, run a headless browser or schedule retailer scans. The values below are hard caps in the Android runner and/or D1 session guardrails; they are conservative initial limits, not a claim about measured throughput.
 
-| Resource | Initial guardrail | Status |
+| Resource | Guardrail | Enforcement |
 |---|---:|---|
-| Links per store | 100 default, 500 hard cap | validated in settings schema |
-| Pages per cycle/store | 10 default, 100 hard cap | validated in settings schema |
-| WebView simultaneous adapters | 1 | architecture invariant |
-| Active page jobs per WebView | 1 | architecture invariant |
-| Speed control | 1–10, navigation pace only | setting implemented; effect in scanner pending |
-| Per-page parser budget | TBD after adapter PoC | BLOCKED |
-| Server browser minutes | 0 until approved runner deployed | NOT RUN |
-| Monthly cost ceiling | user deployment decision | OPEN |
-| Image bytes/day | TBD; no image worker yet | BLOCKED |
-| Outbox batch size | 5 initial test batch | model tests 5+5+2 |
+| Server-side browser minutes | **0** | No Playwright/Puppeteer, remote browser, or crawler |
+| Server-side retailer HTTP fetches | **0** | Worker accepts only submitted visible-page observations |
+| Active WebView scanner | 1 | Single scanner instance in current WebView |
+| Active upload batch | 1 | Native bridge acknowledges each batch before scanner proceeds |
+| Manual session duration | 120 seconds | Client runner + D1 session age limit of 180 seconds |
+| Unique product links discovered | 100 | Client runner hard cap |
+| Submitted observations per session | 100 | D1 trigger-backed cumulative budget |
+| Batches per session | 10 | D1 trigger-backed cumulative budget |
+| Products per API batch | 10 | Worker request validation and D1 batch validation |
+| API request body | 32 KiB | Worker bounded JSON reader |
+| Page scroll steps per run | 10 | Client runner hard cap |
+| Product-link candidates inspected per scroll step | 500 | Client-side per-step cap |
+| Lazy-loaded card retries | 3 attempts | At least 500 ms between retries for a given product |
+| D1 rows written per accepted product | up to 2 | listing upsert + idempotent observation insert |
+| Telegram queue consumer concurrency | 2 | Existing Queue configuration unchanged |
+| Telegram delivery batch size | 5 | Existing Queue configuration unchanged |
+| Image downloads / proxy | 0 | No image worker; no server image fetch |
+| Speed levels | 1–10 | Changes scroll wait only; it does not increase concurrency |
+| Links per store | 100 default, 500 hard cap | Existing settings schema |
+| Pages per cycle/store | 10 default, 100 hard cap | Existing settings schema; no server crawler uses this setting |
 
-Before enabling a server runner, record page open/parse duration, requests, memory, CPU, browser minutes, 403/429 rates and cost per confirmed offer. Add monthly budget enforcement and stop-on-budget behavior before scheduling.
+## Stop conditions
+
+The scanner stops when the user stops it, the WebView page becomes hidden, navigation starts, the host changes, a challenge/CAPTCHA is detected, the user leaves Trendyol, a main-frame HTTP 403/429/503 is received, 120 seconds elapse, 100 product IDs are discovered, 10 scroll steps are reached, or the end of the page is stable. It does not solve challenges, rotate identities, bypass throttling, or continue in the background.
+
+## Server-enforced session budget
+
+D1 migration `0004_scan_session_budgets.sql` adds a scan-session table, unique batch ledger, and SQLite triggers. A paired device can submit at most 100 product entries across at most 10 distinct batches for one session, and the session must remain within 180 seconds of its first batch. Duplicate batch IDs do not increment the counters a second time. Old session rows are pruned after seven days when a new session begins.
+
+The authenticated device is still a client. The Worker validates the claimed page mode, URL, timestamp, product identity, price context and source host, but cannot cryptographically prove what pixels were visible on the physical screen. Physical-device tests remain required.
+
+## Cost boundaries and future expansion
+
+The Worker performs authentication, bounded evidence validation, at most 20 D1 listing/observation statements per request, and publication to the existing Telegram delivery Queue after the outbox is persisted. Queue consumer batch size and concurrency are unchanged. No scheduled scan cycle, saved-link rotation, remote browser, image proxy, or background scan is enabled.
+
+Before introducing multi-link scheduling, image fetching, a server runner or higher caps, measure Worker CPU, D1 reads/writes/storage, Queue depth and retries, 403/429 rates, memory and Android battery/heat on real devices. Add owner-defined monthly cost limits and stop-on-budget behavior before any scheduled server work. Cloudflare plan quotas and deployed binding limits must be confirmed against the owner's actual account; they are not inferred from source code.
