@@ -211,8 +211,7 @@
             "key": "imageAfterMatch",
             "label": "صور المنتجات بعد المطابقة فقط (إيقافه يعطل تحميل الصور)",
             "type": "boolean",
-            "default": true,
-            "locked": false
+            "default": true
           },
           {
             "key": "discountEvidence",
@@ -457,8 +456,7 @@
             "key": "imageAfterMatch",
             "label": "صور المنتجات بعد المطابقة فقط (إيقافه يعطل تحميل الصور)",
             "type": "boolean",
-            "default": true,
-            "locked": false
+            "default": true
           }
         ],
         "supportedModes": [],
@@ -678,8 +676,7 @@
             "key": "imageAfterMatch",
             "label": "صور المنتجات بعد المطابقة فقط (إيقافه يعطل تحميل الصور)",
             "type": "boolean",
-            "default": true,
-            "locked": false
+            "default": true
           }
         ],
         "supportedModes": [],
@@ -899,8 +896,7 @@
             "key": "imageAfterMatch",
             "label": "صور المنتجات بعد المطابقة فقط (إيقافه يعطل تحميل الصور)",
             "type": "boolean",
-            "default": true,
-            "locked": false
+            "default": true
           }
         ],
         "supportedModes": [],
@@ -1120,8 +1116,7 @@
             "key": "imageAfterMatch",
             "label": "صور المنتجات بعد المطابقة فقط (إيقافه يعطل تحميل الصور)",
             "type": "boolean",
-            "default": true,
-            "locked": false
+            "default": true
           }
         ],
         "supportedModes": [],
