@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.util.concurrent.atomic.AtomicInteger
@@ -1541,7 +1542,7 @@ private fun Trend2Browser() {
                             withContext(Dispatchers.IO) { checkWorkerHealth(normalizedBase) }
                             val token = withContext(Dispatchers.IO) { enrollDevice(normalizedBase, code) }
                             // Keep a valid pairing even when catalog/link synchronization later fails.
-                            check(DeviceTokenVault(context).save(token)) { "DEVICE_TOKEN_SAVE_FAILED" }
+                            DeviceTokenVault(context).save(token)
                             check(context.getSharedPreferences("trend2_server", 0).edit().putString("base", normalizedBase).commit()) {
                                 "SERVER_BASE_SAVE_FAILED"
                             }
