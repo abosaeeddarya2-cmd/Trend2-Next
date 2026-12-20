@@ -146,9 +146,11 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
   if (!store) return response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
   if (store.settings?.enabled !== true) return response({ ok: false, error: 'STORE_MONITOR_DISABLED' }, 409);
   const parsedPageUrl = new URL(body.pageUrl);
+  const payloadHash = await sha256Hex(JSON.stringify(body.items));
   const budget = await repository.reserveVisibleScanBatch({
     sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, storeId: 'trendyol',
-    pageUrl: parsedPageUrl.origin + parsedPageUrl.pathname, productCount: body.items.length, createdAt: new Date().toISOString()
+    pageUrl: parsedPageUrl.origin + parsedPageUrl.pathname, productCount: body.items.length, payloadHash,
+    createdAt: new Date().toISOString()
   });
   if (!budget.ok) return response({ ok: false, error: budget.error || 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT' }, 429);
   if (budget.duplicate) return response({ ok: true, sessionId: body.sessionId, duplicateBatch: true, stored: 0, qualified: 0, enqueued: 0 });
@@ -198,7 +200,11 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
       currentPriceMinor: identity.currentPriceMinor, confirmed: true, evidence });
     if (qualification.qualified) deals.push({ listingKey, observationId, evidence, qualification });
   }
-  if (!rows.length) return response({ ok: true, received: body.items.length, stored: 0, qualified: 0, enqueued: 0, rejected });
+  if (!rows.length) {
+    const completed = await repository.markVisibleScanBatchCompleted({ sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, payloadHash });
+    if (!completed.ok) return response({ ok: false, error: completed.error }, 500);
+    return response({ ok: true, received: body.items.length, stored: 0, qualified: 0, enqueued: 0, rejected });
+  }
   const persisted = await repository.persistScannedObservations(rows);
   if (!persisted.ok) return response({ ok: false, error: persisted.error || 'SCAN_PERSIST_FAILED' }, 500);
   const quiet = isQuietHours(store.settings); let enqueued = 0; let queuePending = 0; let suppressed = 0;
@@ -223,6 +229,8 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
     details: { sessionId: body.sessionId, received: body.items.length, stored: rows.length,
       observationsInserted: persisted.observationsInserted, qualified: deals.length, enqueued, queuePending,
       quietHoursSuppressed: suppressed, rejected: rejected.length } });
+  const completed = await repository.markVisibleScanBatchCompleted({ sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, payloadHash });
+  if (!completed.ok) return response({ ok: false, error: completed.error }, 500);
   return response({ ok: true, sessionId: body.sessionId, received: body.items.length, stored: rows.length,
     observationsInserted: persisted.observationsInserted, confirmed: rows.length, qualified: deals.length,
     enqueued, queuePending, quietHoursSuppressed: suppressed, rejected });
