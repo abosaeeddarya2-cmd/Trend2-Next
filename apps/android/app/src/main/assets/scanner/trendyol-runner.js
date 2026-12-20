@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.3') return;
+  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.4') return;
 
   var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
   var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,.p-card-chldrn-cntnr,.prdct-cntnr-wrppr,.p-card-wrppr,[data-testid="product-card"],[data-testid*="product-card"],article';
@@ -517,7 +517,6 @@
         var candidateId = candidateUrl ? productIdFromUrl(candidateUrl.pathname) : '';
         if (!candidateId || state.completed.has(candidateId) || state.ignored.has(candidateId)) continue;
         if (!state.discovered.has(candidateId)) {
-          if (state.discovered.size >= state.maxProducts) continue;
           state.discovered.add(candidateId);
           state.discoveredAt.set(candidateId,Date.now());
           state.lastNewProductAt = Date.now();
@@ -605,7 +604,7 @@
       }
       if (state.paused) continue;
       if (state.reason === 'BATCH_UPLOAD_FAILED') break;
-      if (state.scanned >= state.maxProducts || state.steps >= state.maxScrollSteps) {
+      if (state.steps >= state.maxScrollSteps) {
         var pendingRetry = pendingRetryCount(state);
         if (pendingRetry > 0 && Date.now() - state.startedAt < state.maxDurationMs) {
           // Do not end a page while discovered cards still have scheduled extraction retries.
@@ -613,7 +612,7 @@
           await delay(180);
           continue;
         }
-        state.reason = state.scanned >= state.maxProducts ? 'PRODUCT_BUDGET_REACHED' : 'SCROLL_BUDGET_REACHED';
+        state.reason = 'SCROLL_BUDGET_REACHED';
         break;
       }
       var beforeY = window.scrollY || window.pageYOffset || 0;
@@ -660,22 +659,20 @@
     var config = options || {};
     var speed = Math.floor(Number(config.speedLevel) || 5);
     speed = Math.max(1,Math.min(10,speed));
-    var maxProducts = Math.floor(Number(config.maxProducts) || 100);
-    maxProducts = Math.max(1,Math.min(100,maxProducts));
     var maxSteps = Math.floor(Number(config.maxScrollSteps) || 10);
     maxSteps = Math.max(1,Math.min(10,maxSteps));
     var duration = Math.floor(Number(config.maxDurationMs) || 120000);
     duration = Math.max(10000,Math.min(120000,duration));
     run = {
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
-      speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps,maxDurationMs:duration,
+      speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,
       startedAt:Date.now(),lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,
       minimumDiscountPercent:Math.max(0,Math.min(100,Number.isFinite(Number(config.minimumDiscountPercent)) ? Number(config.minimumDiscountPercent) : 70)),
       applyDiscountThreshold:config.applyDiscountThreshold !== false,thresholdMatched:0,belowThreshold:0,discountUnknownFiltered:0,
       discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
     document.addEventListener('visibilitychange',onVisibilityChange);
-    event('started',{sessionId:run.sessionId,speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps});
+    event('started',{sessionId:run.sessionId,speedLevel:speed,maxScrollSteps:maxSteps});
     runLoop(run).catch(function (error) {
       if (run) { run.running=false; run.reason=String(error && error.message || 'SCANNER_ERROR'); }
       cleanup();
@@ -688,7 +685,7 @@
     parsePriceMinorForTest:function (value) { return amountMinor(value,false); },
     parseDiscountBadgeForTest:function (value) { return parseBadge(value); },
     readDiscountBadgeForTest:function (card) { return readBadge(card); },
-    version:'0.1.3',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    version:'0.1.4',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }
