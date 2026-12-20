@@ -19,7 +19,7 @@
     '[data-testid*="list-price"]','[data-testid*="previous-price"]','[data-original-price]',
     '[data-list-price]','[data-old-price]','[data-previous-price]','[class*="old-price"]','[class*="strikethrough"]','del','s'
   ];
-  var DISCOUNT_SELECTOR = '[class*="discount"],[class*="Discount"],[class*="indirim"],[class*="Indirim"],[class*="badge"],[class*="Badge"],[class*="campaign"],[class*="flash"],[data-testid*="discount"],[data-testid*="badge"],[data-discount],[data-discount-rate],[data-discount-percentage],[aria-label*="%"],[aria-label*="٪"],[title*="%"],[title*="٪"'];
+  var DISCOUNT_SELECTOR = '[class*="discount"],[class*="Discount"],[class*="indirim"],[class*="Indirim"],[class*="badge"],[class*="Badge"],[class*="campaign"],[class*="flash"],[data-testid*="discount"],[data-testid*="badge"],[data-discount],[data-discount-rate],[data-discount-percentage],[aria-label*="%"],[aria-label*="٪"],[title*="%"],[title*="٪"]';
   var NON_PRODUCT_CONTEXT = /coupon|voucher|shipping|delivery|installment|monthly|cash.?back|puan|point|per\s*(unit|kg|piece|adet)|multi.?buy|2\s*for|3\s*for|kupon|kargo|taksit|bedava/i;
   var run = null;
   var pending = new Map();
