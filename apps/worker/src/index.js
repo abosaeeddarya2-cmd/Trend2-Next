@@ -104,7 +104,30 @@ export function createHandler({ repository, authorize }) {
     const url = new URL(request.url);
     if (url.pathname === '/telegram/webhook' && request.method === 'POST') return handleTelegramWebhook(request, env, repository);
     if (url.pathname === '/health' && request.method === 'GET') {
-      return response({ status: 'ok', service: 'trend2-next-api', version: '0.1.0', databaseConfigured: Boolean(repository), scannerConfigured: false, timestamp: new Date().toISOString() });
+      const miniAppUrl = String(env.MINI_APP_URL ?? '').trim();
+      let miniAppConfigured = false;
+      try { const parsed = new URL(miniAppUrl); miniAppConfigured = parsed.protocol === 'https:' && !parsed.username && !parsed.password; } catch {}
+      const databaseConfigured = Boolean(env.DB && repository);
+      const telegramConfigured = Boolean(String(env.TELEGRAM_BOT_TOKEN ?? '').trim() && String(env.OWNER_TELEGRAM_IDS ?? '').split(',').some((id) => id.trim()));
+      return response({
+        status: databaseConfigured ? 'ok' : 'degraded',
+        service: 'trend2-next-api',
+        version: '0.1.0',
+        databaseConfigured,
+        telegramConfigured,
+        miniAppConfigured,
+        scannerConfigured: false,
+        scannerStatus: 'RUNNER_NOT_IMPLEMENTED',
+        capabilities: {
+          storeSettings: databaseConfigured,
+          searchLinks: databaseConfigured,
+          devicePairing: databaseConfigured && telegramConfigured,
+          encryptedBackup: databaseConfigured,
+          scannerRunner: false,
+          imageWorker: false
+        },
+        timestamp: new Date().toISOString()
+      });
     }
     if (url.pathname === '/app-updates/android/stable' && request.method === 'GET') {
       const versionCode = Number(env.ANDROID_UPDATE_VERSION_CODE);
@@ -436,7 +459,13 @@ export async function processDeliveryMessage(message, env, repository, fetcher =
 
 export default {
   async fetch(request, env) {
-    if (!env.DB) return response({ ok: false, error: 'DATABASE_BINDING_MISSING' }, 503);
+    if (!env.DB) {
+      const url = new URL(request.url);
+      if (url.pathname === '/health' && request.method === 'GET') {
+        return createHandler({ repository: null, authorize: async () => ({ ok: false, reason: 'DATABASE_BINDING_MISSING' }) })(request, env);
+      }
+      return response({ ok: false, error: 'DATABASE_BINDING_MISSING' }, 503);
+    }
     const repository = new D1StoreRepository(env.DB);
     if (!seededDatabases.has(env.DB)) {
       await repository.seedBuiltins();
