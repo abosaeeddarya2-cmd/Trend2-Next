@@ -180,10 +180,10 @@
     var best = null;
     var bestScore = -1;
     function consider(rawText, semantic) {
-      var text = normalizeDigits(rawText).replace(/[٪％]/g,'%').replace(/[−–—]/g,'-').replace(/\\s+/g,' ').trim();
+      var text = normalizeDigits(rawText).replace(/[٪％]/g,'%').replace(/[−–—]/g,'-').replace(/\s+/g,' ').trim();
       if (!text || text.length > 100 || NON_PRODUCT_CONTEXT.test(text) || NON_DISCOUNT_CONTEXT.test(text)) return;
       var found = parseBadge(text);
-      if (found == null && semantic && /^\\s*\\d{1,2}(?:[.,]\\d{1,2})?\\s*$/.test(text)) {
+      if (found == null && semantic && /^\s*\\d{1,2}(?:[.,]\\d{1,2})?\s*$/.test(text)) {
         var numeric = Number(text.replace(',','.'));
         if (numeric >= 1 && numeric <= 99) found = numeric;
       }
@@ -206,8 +206,8 @@
         /discount|indirim|badge|campaign|flash/.test(testId) ||
         dataKeys.some(function (key) { return node.hasAttribute && node.hasAttribute(key); });
       var visibleText = String(node.innerText || node.textContent || '');
-      visibleText.split(/[\\r\\n]+/).forEach(function (line) { consider(line,semantic); });
-      if (visibleText.indexOf('\\n') < 0 && visibleText.length <= 40) consider(visibleText,semantic);
+      visibleText.split(/[\r\n]+/).forEach(function (line) { consider(line,semantic); });
+      if (visibleText.indexOf('\n') < 0 && visibleText.length <= 40) consider(visibleText,semantic);
       dataKeys.forEach(function (key) {
         var value = node.getAttribute && node.getAttribute(key);
         if (value != null) consider(String(value),true);
@@ -221,7 +221,7 @@
       } catch (_) {}
     }
     // Some Trendyol card variants render the percentage as a direct wrapper text node.
-    String(card.innerText || card.textContent || '').split(/[\\r\\n]+/).slice(0,100).forEach(function (line) {
+    String(card.innerText || card.textContent || '').split(/[\r\n]+/).slice(0,100).forEach(function (line) {
       if (line.length <= 80 && /[%٪％]/.test(line)) consider(line,false);
     });
     return best;
@@ -264,7 +264,7 @@
       try { className = String(node.className && node.className.baseVal || node.className || '').toLowerCase(); } catch (_) {}
       var testId = '';
       try { testId = String(node.getAttribute('data-testid') || '').toLowerCase(); } catch (_) {}
-      var productWrapper = /(?:^|\\s)(?:p-card-wrppr|product-card|productcard|product-card-wrapper|product-card-container)(?:\\s|$)/i.test(className) ||
+      var productWrapper = /(?:^|\s)(?:p-card-wrppr|product-card|productcard|product-card-wrapper|product-card-container)(?:\s|$)/i.test(className) ||
         /product-card/.test(testId) ||
         (typeof node.matches === 'function' && node.matches('article'));
       // Keep the outermost ancestor that still contains exactly this product. This
