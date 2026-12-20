@@ -441,7 +441,7 @@ async function refreshHealth() {
       'D1: ' + (data.databaseConfigured ? 'جاهزة' : 'غير مرتبطة'),
       'Telegram Bot/Owner: ' + (data.telegramConfigured ? 'مهيأ' : 'غير مهيأ'),
       'Mini App URL: ' + (data.miniAppConfigured ? 'مهيأ' : 'غير مهيأ'),
-      'Hunter Runner: ' + (data.scannerConfigured ? 'مهيأ' : 'غير منشور'),
+      'Hunter Runner: ' + (data.scannerConfigured ? 'مهيأ' : 'غير منشور (' + (data.scannerStatus ?? 'UNKNOWN') + ')'),
       'Image Worker: ' + (data.capabilities?.imageWorker ? 'مهيأ' : 'غير منشور')
     ];
     $('worker-health-details').textContent = capabilities.join(' · ') + ' · ' + (data.timestamp ?? '');
