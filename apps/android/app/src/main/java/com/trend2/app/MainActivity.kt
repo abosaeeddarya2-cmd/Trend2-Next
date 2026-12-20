@@ -1026,9 +1026,12 @@ private fun Trend2Browser() {
                                     view?.evaluateJavascript(WebsiteNightModeScript.build(websiteNightMode), null)
                                     val host = try { URI(url).host?.lowercase() } catch (_: Exception) { null }
                                     if ((host == "www.trendyol.com" || host == "trendyol.com") && scannerScript.isNotBlank()) {
-                                        view?.evaluateJavascript(scannerScript, null)
                                         if (autoScanAfterNavigation) {
                                             autoScanAfterNavigation = false
+                                            autoScanStartInFlight = true
+                                            scannerBusy = true
+                                            scannerMessage = "تم تحميل رابط البحث المحفوظ؛ جارٍ تهيئة الماسح وبدء قراءة المنتجات والخصومات…"
+                                            recordBrowserEvent(scannerMessage)
                                             val profile = stores.firstOrNull { it.id == "trendyol" }
                                             val settings = runCatching { JSONObject(profile?.settingsJson ?: "{}") }.getOrDefault(JSONObject())
                                             val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
@@ -1044,16 +1047,31 @@ private fun Trend2Browser() {
                                                         val started = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
                                                         if (!started.optBoolean("ok", false)) {
                                                             scannerBusy = false
-                                                            scannerMessage = "تعذر استئناف الفحص على الرابط التالي: " + started.optString("error", "SCANNER_NOT_READY")
+                                                            autoScanStartInFlight = false
+                                                            autoScanGeneration += 1
+                                                            scannerMessage = "تعذر بدء فحص الرابط المحفوظ: " + started.optString("error", "SCANNER_NOT_READY")
+                                                            linkCursorMessage = scannerMessage
                                                             recordBrowserEvent(scannerMessage)
+                                                        } else {
+                                                            scannerBusy = true
+                                                            autoScanStartInFlight = false
+                                                            autoScanGeneration += 1
+                                                            scannerMessage = "بدأ فحص الرابط المحفوظ تلقائيًا؛ حد الخصم ≥" +
+                                                                options.optDouble("minimumDiscountPercent",70.0) + "%."
                                                         }
                                                     }
                                                 }, 1100L)
                                             }
+                                        } else {
+                                            view?.evaluateJavascript(scannerScript, null)
                                         }
                                     } else if (autoScanAfterNavigation) {
                                         autoScanAfterNavigation = false
+                                        autoScanStartInFlight = false
+                                        autoScanGeneration += 1
+                                        scannerBusy = false
                                         scannerMessage = "تعذر متابعة الدورة لأن الرابط التالي ليس صفحة بحث Trendyol."
+                                        linkCursorMessage = scannerMessage
                                     }
                                     recordBrowserEvent("اكتمل التحميل ${safeHostLabel(url)}")
                                 }
