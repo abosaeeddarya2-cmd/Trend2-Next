@@ -224,6 +224,8 @@ private fun Trend2Browser() {
     suspend fun advanceSavedSearchLink(storeId: String, currentPageUrl: String): JSONObject {
         return withContext(Dispatchers.IO) {
             if (!serverBase.isBlank() && !deviceToken.isNullOrBlank()) {
+                val profile = stores.firstOrNull { it.id == storeId } ?: error("STORE_NOT_FOUND")
+                syncLocalSavedLinks(context, serverBase, deviceToken!!, profile)
                 val response = apiRequest(serverBase, "/api/v1/device/link-cursor/advance", "POST", deviceToken,
                     JSONObject().put("storeId", storeId).put("currentUrl", currentPageUrl))
                 val cursor = response.getJSONObject("cursor")
@@ -996,6 +998,7 @@ private fun Trend2Browser() {
                             }
                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
                                 if (request?.isForMainFrame == true) {
+                                    autoScanAfterNavigation = false
                                     loading = false
                                     navigationError = "تعذر تحميل الصفحة: ${error?.description ?: "خطأ اتصال"}"
                                     if (scannerBusy) {
