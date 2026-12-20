@@ -126,7 +126,12 @@ function isQuietHours(settings, now = new Date()) {
 }
 
 function isTrendyolHost(value) {
-  try { const host = new URL(value).hostname.toLowerCase(); return host === 'www.trendyol.com' || host === 'trendyol.com'; } catch { return false; }
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === 'https:' && !url.username && !url.password && (url.port === '' || url.port === '443') &&
+      (host === 'www.trendyol.com' || host === 'trendyol.com');
+  } catch { return false; }
 }
 
 async function handleVisibleTrendyolBatch(request, env, actor, repository) {
