@@ -242,9 +242,9 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
         discountPercent: isPriceDrop ? null : percent,
         priceDropPercent: isPriceDrop ? percent : null,
         productUrl: evidence.productUrl,
-        text: (isPriceDrop ? '📉 Trendyol — هبوط سعر مؤكد ' : '🔥 Trendyol — خصم مؤكد ') + percent + '%\\n' + evidence.title +
-          '\\nالسعر الحالي: ' + formatTryMinor(evidence.currentPriceMinor) +
-          '\\nالسعر المرجعي: ' + formatTryMinor(referencePriceMinor) + '\\n' + evidence.productUrl };
+        text: (isPriceDrop ? '📉 Trendyol — هبوط سعر مؤكد ' : '🔥 Trendyol — خصم مؤكد ') + percent + '%\n' + evidence.title +
+          '\nالسعر الحالي: ' + formatTryMinor(evidence.currentPriceMinor) +
+          '\nالسعر المرجعي: ' + formatTryMinor(referencePriceMinor) + '\n' + evidence.productUrl };
       const queued = await enqueueQualifiedAlert(repository, env.DELIVERY_QUEUE, { eventId: 'trendyol_' + fingerprint,
         idempotencyKey: 'trendyol_' + fingerprint, listingKey: deal.listingKey, payload });
       if (queued.queued) enqueued++; else if (queued.persisted) queuePending++;
