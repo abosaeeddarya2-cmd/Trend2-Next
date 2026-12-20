@@ -416,7 +416,7 @@ export function createHandler({ repository, authorize }) {
         const command = await repository.claimDeviceScanCommand(actor.deviceId);
         return response({ ok: true, command: command ?? null });
       }
-      const deviceCommandAck = url.pathname.match(/^\\/api\\/v1\\/device\\/scan\\/commands\\/([0-9a-f-]{36})\\/ack$/i);
+      const deviceCommandAck = url.pathname.match(/^\/api\/v1\/device\/scan\/commands\/([0-9a-f-]{36})\/ack$/i);
       if (deviceCommandAck && request.method === 'POST') {
         if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
         const body = await readJson(request, 4096);
