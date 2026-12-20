@@ -22,6 +22,8 @@ import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -32,6 +34,8 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -176,6 +180,10 @@ private fun Trend2Browser() {
     var backupBusy by remember { mutableStateOf(false) }
     var scannerMessage by remember { mutableStateOf("افتح صفحة بحث Trendyol، فعّل المتجر، ثم ابدأ فحص الصفحة الظاهرة.") }
     var scannerBusy by remember { mutableStateOf(false) }
+    var scannerPaused by remember { mutableStateOf(false) }
+    var scannerSessionId by remember { mutableStateOf("") }
+    var linkCursorMessage by remember { mutableStateOf("مؤشر الروابط المحفوظة: لم يبدأ بعد.") }
+    var linkCursorBusy by remember { mutableStateOf(false) }
     var pendingBackupEnvelope by remember { mutableStateOf("") }
     var showStoresSheet by remember { mutableStateOf(false) }
     var showImagesSheet by remember { mutableStateOf(false) }
@@ -299,6 +307,90 @@ private fun Trend2Browser() {
         supportedModes = emptyList()
     )
 
+    fun postDeviceScanStatus(state: String, event: JSONObject? = null, lastError: String? = null) {
+        val base=serverBase; val token=deviceToken ?: return
+        if(base.isBlank()) return
+        val payload=JSONObject()
+            .put("storeId","trendyol").put("state",state).put("sessionId",scannerSessionId)
+            .put("pageUrl",webView?.url ?: JSONObject.NULL)
+            .put("scanned",event?.optInt("scanned",0) ?: 0)
+            .put("stored",event?.optInt("stored",0) ?: 0)
+            .put("qualified",event?.optInt("qualified",0) ?: 0)
+            .put("steps",event?.optInt("steps",0) ?: 0)
+            .put("lastError",lastError ?: JSONObject.NULL)
+        scope.launch { runCatching { withContext(Dispatchers.IO) { apiRequest(base,"/api/v1/device/scan/status","POST",token,payload) } } }
+    }
+    fun acknowledgeRemoteCommand(commandId: String, resultStatus: String, detail: String) {
+        val base=serverBase; val token=deviceToken ?: return
+        if(base.isBlank() || commandId.isBlank()) return
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) {
+                apiRequest(base,"/api/v1/device/scan/commands/" + commandId + "/ack","POST",token,
+                    JSONObject().put("status",resultStatus).put("details",JSONObject().put("message",detail.take(160))))
+            } }
+        }
+    }
+    fun dispatchRemoteDeviceCommand(command: JSONObject) {
+        val commandId=command.optString("command_id"), action=command.optString("action")
+        val storeId=command.optString("store_id","trendyol")
+        if(action=="link_next") {
+            scope.launch {
+                try {
+                    val result=withContext(Dispatchers.IO) {
+                        apiRequest(serverBase,"/api/v1/device/link-cursor/advance","POST",deviceToken,JSONObject().put("storeId",storeId))
+                    }
+                    val cursor=result.getJSONObject("cursor"), target=cursor.optString("url")
+                    if(target.isBlank()) error("NEXT_SAVED_LINK_EMPTY")
+                    webView?.post { webView?.loadUrl(target) }
+                    linkCursorMessage="فتح الرابط " + cursor.optInt("position") + " من " + cursor.optInt("total") + " · الدورة " + cursor.optInt("cycleCount")
+                    acknowledgeRemoteCommand(commandId,"completed",linkCursorMessage)
+                } catch(error:Exception) { acknowledgeRemoteCommand(commandId,"failed",error.message ?: "LINK_NEXT_FAILED") }
+            }
+            return
+        }
+        if(action !in setOf("scan_start","scan_pause","scan_resume","scan_stop") || storeId!="trendyol") {
+            acknowledgeRemoteCommand(commandId,"rejected","UNSUPPORTED_DEVICE_COMMAND"); return
+        }
+        selectedStoreId="trendyol"
+        val profile=stores.firstOrNull { it.id=="trendyol" }
+        val settings=runCatching { JSONObject(profile?.settingsJson ?: "{}") }.getOrDefault(JSONObject())
+        val host=try { URI(webView?.url ?: "").host?.lowercase() } catch (_:Exception) { null }
+        val validation=when {
+            webView==null -> "WEBVIEW_NOT_READY"
+            action=="scan_start" && host !in setOf("www.trendyol.com","trendyol.com") -> "OPEN_TRENDYOL_SEARCH_PAGE_FIRST"
+            action=="scan_start" && !settings.optBoolean("enabled",false) -> "TRENDYOL_MONITOR_DISABLED"
+            action=="scan_start" && scannerScript.isBlank() -> "SCANNER_SCRIPT_MISSING"
+            else -> null
+        }
+        if(validation!=null) {
+            acknowledgeRemoteCommand(commandId,"rejected",validation)
+            postDeviceScanStatus("rejected",lastError=validation)
+            scannerMessage="رفض أمر Telegram: " + validation
+            return
+        }
+        val options=JSONObject().put("speedLevel",settings.optInt("speedLevel",5).coerceIn(1,10))
+            .put("maxProducts",100).put("maxScrollSteps",10).put("maxDurationMs",120000)
+        val safe=JSONObject.quote(options.toString())
+        val js=when(action) {
+            "scan_start" -> "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safe + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
+            "scan_pause" -> "({ok:!!(window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.pause())})"
+            "scan_resume" -> "({ok:!!(window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.resume())})"
+            else -> "({ok:!!(window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('REMOTE_STOP'))})"
+        }
+        webView?.evaluateJavascript(js) { raw ->
+            val result=runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
+            if(result.optBoolean("ok",false)) {
+                if(action=="scan_pause") { scannerPaused=true; scannerMessage="أوقف Telegram الفحص مؤقتًا." }
+                if(action=="scan_resume") { scannerPaused=false; scannerMessage="استؤنف الفحص بأمر Telegram." }
+                acknowledgeRemoteCommand(commandId,"accepted",action)
+            } else {
+                val reason=result.optString("error","SCANNER_ACTION_REJECTED")
+                acknowledgeRemoteCommand(commandId,"rejected",reason)
+                scannerMessage="تعذر تنفيذ أمر Telegram: " + reason
+            }
+        } ?: acknowledgeRemoteCommand(commandId,"rejected","WEBVIEW_NOT_READY")
+    }
+
     val scannerBridge = remember {
         Trend2NativeScannerBridge(
             onBatch = { rawPayload ->
@@ -364,11 +456,21 @@ private fun Trend2Browser() {
                     try {
                         val event = JSONObject(rawEvent)
                         when (event.optString("type")) {
-                            "started" -> { scannerBusy = true; scannerMessage = "بدأ فحص الصفحة الظاهرة على الهاتف؛ لا يوجد متصفح على الخادم." }
-                            "progress" -> scannerMessage = "فُحص " + event.optInt("scanned") + " منتج؛ حُفظ " + event.optInt("stored") +
-                                "؛ خصم مؤكد " + event.optInt("qualified") + "؛ خطوات التمرير " + event.optInt("steps")
+                            "started" -> {
+                                scannerBusy=true; scannerPaused=false; scannerSessionId=event.optString("sessionId")
+                                scannerMessage="بدأ فحص الصفحة الظاهرة على الهاتف؛ لا يوجد متصفح على الخادم."
+                                postDeviceScanStatus("running",event)
+                            }
+                            "paused" -> { scannerPaused=true; scannerMessage="الفحص متوقف مؤقتًا."; postDeviceScanStatus("paused",event) }
+                            "resumed" -> { scannerPaused=false; scannerMessage="استؤنف الفحص."; postDeviceScanStatus("running",event) }
+                            "progress" -> {
+                                scannerMessage = "فُحص " + event.optInt("scanned") + " منتج؛ حُفظ " + event.optInt("stored") +
+                                    "؛ خصم مؤكد " + event.optInt("qualified") + "؛ خطوات التمرير " + event.optInt("steps")
+                                postDeviceScanStatus(if(scannerPaused) "paused" else "running",event)
+                            }
                             "finished" -> {
                                 scannerBusy = false
+                                scannerPaused = false
                                 val reason = when (event.optString("reason")) {
                                     "PAGE_END_CONFIRMED" -> "وصل إلى نهاية الصفحة"
                                     "PRODUCT_BUDGET_REACHED" -> "بلغ حد 100 منتج"
@@ -382,6 +484,9 @@ private fun Trend2Browser() {
                                 scannerMessage = reason + "؛ فُحص " + event.optInt("scanned") +
                                     "، حُفظ " + event.optInt("stored") + "، مؤكد " + event.optInt("qualified")
                                 recordBrowserEvent("انتهى ماسح Trendyol: " + reason)
+                                val terminalState=if(event.optString("reason") in setOf("USER_STOP","REMOTE_STOP")) "stopped" else "completed"
+                                postDeviceScanStatus(terminalState,event,
+                                    event.optString("reason").takeIf { it !in setOf("COMPLETED","PAGE_END_CONFIRMED","PRODUCT_BUDGET_REACHED","SCROLL_BUDGET_REACHED","TIME_BUDGET_REACHED","USER_STOP","REMOTE_STOP") })
                             }
                         }
                     } catch (_: Exception) { }
@@ -478,11 +583,34 @@ private fun Trend2Browser() {
         }
     }
 
+    LaunchedEffect(serverBase, deviceToken) {
+        val base=serverBase
+        val token=deviceToken
+        val lifecycleOwner=context.findActivity() as? LifecycleOwner
+        if(base.isBlank() || token.isNullOrBlank() || lifecycleOwner==null) return@LaunchedEffect
+        while(isActive) {
+            if(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                try {
+                    val result=withContext(Dispatchers.IO) { apiRequest(base,"/api/v1/device/scan/commands","GET",token) }
+                    result.optJSONObject("command")?.let { dispatchRemoteDeviceCommand(it) }
+                } catch (_:Exception) { }
+            }
+            delay(12_000)
+        }
+    }
+
     LaunchedEffect(selectedPanelTab, selectedStoreId, serverBase, deviceToken) {
         if (serverBase.isBlank() || deviceToken.isNullOrBlank()) return@LaunchedEffect
         try {
             when (selectedPanelTab) {
-                "links" -> remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStoreId) }
+                "links" -> {
+                    remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStoreId) }
+                    val cursorResponse=withContext(Dispatchers.IO) {
+                        apiRequest(serverBase,"/api/v1/device/link-cursor?storeId=" + selectedStoreId,"GET",deviceToken)
+                    }
+                    val cursor=cursorResponse.optJSONObject("cursor") ?: JSONObject()
+                    linkCursorMessage="المؤشر المحفوظ: " + cursor.optInt("position") + " من " + cursor.optInt("total") + " · الدورة " + cursor.optInt("cycleCount")
+                }
                 "offers" -> remoteListings = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStoreId) }
                 "monitor" -> {
                     val data = withContext(Dispatchers.IO) { fetchDashboardSummary(serverBase, deviceToken!!) }
@@ -684,6 +812,7 @@ private fun Trend2Browser() {
                 elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
             ) {
                 Box(Modifier.fillMaxSize()) {
+                    CompositionLocalProvider(LocalDensity provides density.copy(fontScale = 0.86f)) {
                     Column(
                         Modifier.fillMaxSize()
                             .verticalScroll(rememberScrollState())
@@ -700,6 +829,21 @@ private fun Trend2Browser() {
                             Text("TREND2 NEXT", color = Orange, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                             Text(selectedStore.name, color = Color.White, fontWeight = FontWeight.Bold)
                         }
+                        Box(
+                            Modifier.size(30.dp).pointerInput(viewportWidth,viewportHeight) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val dx=with(density) { dragAmount.x.toDp().value }
+                                    val dy=with(density) { dragAmount.y.toDp().value }
+                                    val maxLeft=(viewportWidth.value-panelWidth-12f).coerceAtLeast(12f)
+                                    val maxTop=(viewportHeight.value-(if(expanded) panelHeightDp else 68f)-12f).coerceAtLeast(72f)
+                                    panelLeftDp=(panelLeftDp+dx).coerceIn(12f,maxLeft)
+                                    panelTopDp=(panelTopDp+dy).coerceIn(72f,maxTop)
+                                    panelPrefs.edit().putFloat("leftDp",panelLeftDp).putFloat("topDp",panelTopDp).apply()
+                                }
+                            },
+                            contentAlignment=Alignment.Center
+                        ) { Text("⠿",color=Orange,fontSize=17.sp,fontWeight=FontWeight.Bold) }
                         TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "طي" else "فتح") }
                     }
                     if (expanded) {
@@ -744,9 +888,15 @@ private fun Trend2Browser() {
                                         }, enabled = !scannerBusy, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9F3336))) {
                                             Text(if (scannerBusy) "Hunter يعمل على الصفحة…" else "بدء فحص الصفحة المفتوحة")
                                         }
+                                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.fillMaxWidth()) {
+                                            OutlinedButton(onClick={ webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.pause()",null) },
+                                                enabled=scannerBusy && !scannerPaused,modifier=Modifier.weight(1f)) { Text("إيقاف مؤقت") }
+                                            OutlinedButton(onClick={ webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.resume()",null) },
+                                                enabled=scannerBusy && scannerPaused,modifier=Modifier.weight(1f)) { Text("استئناف") }
+                                        }
                                         OutlinedButton(onClick = {
                                             webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('USER_STOP')", null)
-                                            scannerBusy = false
+                                            scannerBusy = false; scannerPaused=false
                                             scannerMessage = "تم إرسال أمر الإيقاف."
                                         }, enabled = scannerBusy, modifier = Modifier.fillMaxWidth()) { Text("إيقاف Hunter") }
                                         Text(scannerMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
@@ -838,6 +988,25 @@ private fun Trend2Browser() {
                             "links" -> {
                                 Text("مدير الروابط — " + selectedStore.name, color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("كل رابط في سطر. يتم التحقق من نطاق المتجر في الخادم قبل الحفظ.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(enabled = !linkCursorBusy && !deviceToken.isNullOrBlank(), onClick = {
+                                        scope.launch {
+                                            linkCursorBusy=true
+                                            try {
+                                                val result=withContext(Dispatchers.IO) {
+                                                    apiRequest(serverBase,"/api/v1/device/link-cursor/advance","POST",deviceToken,JSONObject().put("storeId",selectedStore.id))
+                                                }
+                                                val cursor=result.getJSONObject("cursor")
+                                                val target=cursor.optString("url")
+                                                if(target.isBlank()) error("NEXT_SAVED_LINK_EMPTY")
+                                                webView?.loadUrl(target)
+                                                linkCursorMessage="فتح الرابط " + cursor.optInt("position") + " من " + cursor.optInt("total") + " · الدورة " + cursor.optInt("cycleCount")
+                                            } catch(error:Exception) { linkCursorMessage="تعذر فتح الرابط التالي: " + (error.message ?: "خطأ") }
+                                            finally { linkCursorBusy=false }
+                                        }
+                                    }) { Text(if(linkCursorBusy) "جارٍ الفتح…" else "فتح الرابط التالي") }
+                                    Text(linkCursorMessage,color=Muted,style=MaterialTheme.typography.labelSmall)
+                                }
                                 OutlinedTextField(value = bulkLinkUrls, onValueChange = { bulkLinkUrls = it }, modifier = Modifier.fillMaxWidth(), label = { Text("روابط البحث HTTPS") }, minLines = 3, maxLines = 5)
                                 OutlinedTextField(value = bulkLinkLabels, onValueChange = { bulkLinkLabels = it }, modifier = Modifier.fillMaxWidth(), label = { Text("أسماء الروابط — اختياري وبنفس الترتيب") }, minLines = 2, maxLines = 3)
                                 Button(onClick = {
@@ -1102,7 +1271,8 @@ private fun Trend2Browser() {
                                 }, enabled = !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) { Text("تحديث المتاجر") }
                             }
                         }
-                        Text("اسحب أي زاوية لتغيير عرض اللوحة وارتفاعها. يُحفظ المقاس تلقائيًا.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        Text("اسحب ⠿ لتحريك اللوحة، أو اسحب أي زاوية لتغيير حجمها. تم تصغير النصوص لتناسب الهاتف.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    }
                     }
                     }
                     if (expanded) {

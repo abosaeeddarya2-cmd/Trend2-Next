@@ -210,7 +210,9 @@ async function loadDevices() {
       const row = document.createElement('div'); row.className = 'device-row';
       const summary = document.createElement('div'); summary.className = 'device-summary';
       const label = document.createElement('span');
-      label.textContent = (device.device_name ?? 'Android') + ' · ' + device.device_id + ' · ' + device.status + ' · آخر اتصال ' + (device.last_seen_at ?? 'لم يتصل');
+      label.textContent = (device.device_name ?? 'Android') + ' · ' + device.device_id + ' · ' + device.status +
+        ' · آخر اتصال ' + (device.last_seen_at ?? 'لم يتصل') + ' · الفحص: ' + (device.scan_state ?? 'idle') +
+        ' · فُحص ' + Number(device.scan_scanned ?? 0) + ' / حُفظ ' + Number(device.scan_stored ?? 0);
       const revoke = document.createElement('button'); revoke.className = 'danger'; revoke.textContent = 'إلغاء الجلسة';
       revoke.disabled = device.status !== 'active';
       revoke.addEventListener('click', async () => {

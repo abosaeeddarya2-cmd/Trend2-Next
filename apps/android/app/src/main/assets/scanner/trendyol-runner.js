@@ -263,10 +263,22 @@
   function cleanup() {
     try { document.removeEventListener('visibilitychange',onVisibilityChange); } catch (_) {}
   }
+  function pause() {
+    if (!run || !run.running || run.paused) return false;
+    run.paused = true;
+    return true;
+  }
+  function resume() {
+    if (!run || !run.running || !run.paused) return false;
+    run.paused = false;
+    if (typeof run.resumeWaiter === 'function') run.resumeWaiter();
+    return true;
+  }
   function stop(reason) {
     if (!run || !run.running) return false;
     run.running = false;
     run.reason = reason || 'USER_STOP';
+    if (typeof run.resumeWaiter === 'function') run.resumeWaiter();
     return true;
   }
   function onVisibilityChange() {
@@ -278,6 +290,13 @@
     var buffer = [];
     var bottomStable = 0;
     while (state.running) {
+      if (state.paused) {
+        event('paused',{scanned:state.scanned,stored:state.stored,qualified:state.qualified,steps:state.steps});
+        await new Promise(function (resolve) { state.resumeWaiter = resolve; });
+        state.resumeWaiter = null;
+        if (!state.running) break;
+        event('resumed',{scanned:state.scanned,stored:state.stored,qualified:state.qualified,steps:state.steps});
+      }
       if (Date.now() - state.startedAt >= state.maxDurationMs) { state.reason='TIME_BUDGET_REACHED'; break; }
       if (document.visibilityState !== 'visible') { state.reason='PAGE_HIDDEN'; break; }
       if (challengeDetected()) { state.reason='CHALLENGE_DETECTED'; break; }
@@ -287,7 +306,7 @@
       var anchors = [];
       try { anchors = Array.from(document.querySelectorAll(PRODUCT_LINK_SELECTOR)); } catch (_) {}
       var processedThisStep = 0;
-      for (var i = 0; i < anchors.length && i < 500 && state.running; i++) {
+      for (var i = 0; i < anchors.length && i < 500 && state.running && !state.paused; i++) {
         var candidateUrl = allowedProductUrl(anchors[i].href || anchors[i].getAttribute('href'));
         var id = candidateUrl ? productIdFromUrl(candidateUrl.pathname) : '';
         if (!id || state.completed.has(id) || state.ignored.has(id)) continue;
@@ -318,6 +337,7 @@
         }
         if (state.scanned >= state.maxProducts) break;
       }
+      if (state.paused) continue;
       if (state.scanned >= state.maxProducts || state.steps >= state.maxScrollSteps) {
         state.reason = state.scanned >= state.maxProducts ? 'PRODUCT_BUDGET_REACHED' : 'SCROLL_BUDGET_REACHED';
         break;
@@ -369,7 +389,7 @@
     run = {
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
       speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps,maxDurationMs:duration,
-      startedAt:Date.now(),discovered:new Set(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),scanned:0,stored:0,qualified:0,enqueued:0,steps:0,reason:''
+      startedAt:Date.now(),discovered:new Set(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),scanned:0,stored:0,qualified:0,enqueued:0,steps:0,reason:'',paused:false,resumeWaiter:null
     };
     document.addEventListener('visibilitychange',onVisibilityChange);
     event('started',{sessionId:run.sessionId,speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps});
@@ -382,7 +402,7 @@
   }
 
   window.Trend2TrendyolScanner = {
-    version:'0.1.0',start:start,stop:stop,ackBatch:ackBatch,
+    version:'0.1.0',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
       return run ? {running:run.running,scanned:run.scanned,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }
