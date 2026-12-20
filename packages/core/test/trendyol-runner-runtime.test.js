@@ -23,7 +23,7 @@ test('reads Trendyol discount badges from 1 through 100 percent',()=>{
  assert.equal(parse('-%100'),100);assert.equal(parse('100%'),100);assert.equal(parse('% 100'),100);
  assert.equal(parse('1000%'),null);
 });
-test('extracts a product from current p-card Trendyol DOM',async()=>{const e=env(new N('body').append(card()));assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxProducts:1,maxScrollSteps:1,maxDurationMs:10000}).ok,true);const r=await done(e);assert.equal(r.extracted,1);assert.equal(r.pendingRetry,0);assert.equal(r.priceNotFound,0);assert.equal(e.batches.length,1);assert.equal(e.batches[0].items[0].listingId,'123456789');assert.equal(e.batches[0].items[0].currentPriceMinor,129990);assert.equal(e.batches[0].items[0].referencePriceMinor,649950);assert.equal(e.batches[0].items[0].advertisedDiscountPercent,80);});
+test('extracts a product from current p-card Trendyol DOM',async()=>{const e=env(new N('body').append(card()));assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000}).ok,true);const r=await done(e);assert.equal(r.extracted,1);assert.equal(r.pendingRetry,0);assert.equal(r.priceNotFound,0);assert.equal(e.batches.length,1);assert.equal(e.batches[0].items[0].listingId,'123456789');assert.equal(e.batches[0].items[0].currentPriceMinor,129990);assert.equal(e.batches[0].items[0].referencePriceMinor,649950);assert.equal(e.batches[0].items[0].advertisedDiscountPercent,80);});
 test('reads wrapper-level discount attributes after card wrapper class changes',async()=>{
  const root=new N('body');
  const wrapper=card('765432101',true,null,129990,649950);
@@ -31,7 +31,7 @@ test('reads wrapper-level discount attributes after card wrapper class changes',
  wrapper.attributes['data-discount-percent']='78';
  root.append(wrapper);
  const e=env(root);
- assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxProducts:1,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent:70,applyDiscountThreshold:true}).ok,true);
+ assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent:70,applyDiscountThreshold:true}).ok,true);
  const result=await done(e);
  assert.equal(result.extracted,1);
  assert.equal(result.thresholdMatched,1);
@@ -52,7 +52,7 @@ test('accepts every Trendyol discount from the configured minimum through 100 pe
  const products=Array.from({length:31},(_,i)=>[70+i,Math.max(1000,100000-(70+i)*800)]).concat([[69,31000]]);
  async function scan(minimumDiscountPercent){
   const root=new N('body');products.forEach(([badge,price],i)=>root.append(card(String(700000000+i),true,badge,price,100000)));
-  const e=env(root);assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxProducts:100,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent,applyDiscountThreshold:true}).ok,true);
+  const e=env(root);assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent,applyDiscountThreshold:true}).ok,true);
   return {env:e,result:await done(e)};
  }
  const allFrom70=Array.from({length:31},(_,i)=>70+i);
@@ -63,4 +63,18 @@ test('accepts every Trendyol discount from the configured minimum through 100 pe
  const at100=await scan(100);assert.equal(at100.result.thresholdMatched,1);assert.equal(at100.result.belowThreshold,31);
  assert.deepEqual(at100.env.batches.flatMap(x=>x.items.map(y=>y.advertisedDiscountPercent)),[100]);
 });
-test('pauses hidden WebView then resumes pending extraction',async()=>{let e,hidden=false;e=env(new N('body').append(card('987654321',false)),()=>{if(hidden)return;hidden=true;e.visibility('hidden');setTimeout(()=>e.visibility('visible'),850);});assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxProducts:100,maxScrollSteps:1,maxDurationMs:120000}).ok,true);await new Promise(r=>setTimeout(r,600));const s=e.window.Trend2TrendyolScanner.snapshot();assert.equal(s.running,true);assert.equal(s.paused,true);assert.equal(s.pauseReason,'PAGE_HIDDEN');const r=await done(e);assert.equal(r.reason,'SCROLL_BUDGET_REACHED');assert.equal(r.attempted,5);assert.equal(r.pendingRetry,0);assert.equal(r.priceNotFound,1);assert.equal(r.extracted,0);assert.ok(e.events.some(x=>x.type==='paused'&&x.pauseReason==='PAGE_HIDDEN'));assert.ok(e.events.some(x=>x.type==='resumed'));});
+test('scans more than 100 products in one visible-page session',async()=>{
+ const root=new N('body');
+ for(let i=0;i<125;i++) root.append(card(String(800000000+i),true,70,30000,100000));
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:120000,minimumDiscountPercent:70,applyDiscountThreshold:true}).ok,true);
+ const result=await done(e);
+ assert.equal(result.scanned,125);
+ assert.equal(result.extracted,125);
+ assert.equal(result.thresholdMatched,125);
+ assert.equal(result.reason,'SCROLL_BUDGET_REACHED');
+ const submitted=e.batches.flatMap(batch=>batch.items);
+ assert.equal(submitted.length,125);
+ assert.equal(e.batches.length,13);
+});
+test('pauses hidden WebView then resumes pending extraction',async()=>{let e,hidden=false;e=env(new N('body').append(card('987654321',false)),()=>{if(hidden)return;hidden=true;e.visibility('hidden');setTimeout(()=>e.visibility('visible'),850);});assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:120000}).ok,true);await new Promise(r=>setTimeout(r,600));const s=e.window.Trend2TrendyolScanner.snapshot();assert.equal(s.running,true);assert.equal(s.paused,true);assert.equal(s.pauseReason,'PAGE_HIDDEN');const r=await done(e);assert.equal(r.reason,'SCROLL_BUDGET_REACHED');assert.equal(r.attempted,5);assert.equal(r.pendingRetry,0);assert.equal(r.priceNotFound,1);assert.equal(r.extracted,0);assert.ok(e.events.some(x=>x.type==='paused'&&x.pauseReason==='PAGE_HIDDEN'));assert.ok(e.events.some(x=>x.type==='resumed'));});
