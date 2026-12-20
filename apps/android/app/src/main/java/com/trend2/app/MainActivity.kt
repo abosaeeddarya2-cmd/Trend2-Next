@@ -54,6 +54,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -163,6 +164,7 @@ private fun Trend2Browser() {
     var panelTopDp by remember { mutableFloatStateOf(panelPrefs.getFloat("topDp", 82f).coerceIn(72f, 900f)) }
     var panelWidth by remember { mutableFloatStateOf(panelPrefs.getFloat("widthDp", 320f).coerceIn(190f, 420f)) }
     var panelHeightDp by remember { mutableFloatStateOf(panelPrefs.getFloat("heightDp", 560f).coerceIn(220f, 900f)) }
+    var panelUiScalePercent by remember { mutableFloatStateOf(panelPrefs.getFloat("uiScalePercent", 85f).coerceIn(65f, 100f)) }
     var panelDimensionsCustomized by remember {
         mutableStateOf(panelPrefs.getBoolean("dimensionsCustomized", panelPrefs.contains("widthDp")))
     }
@@ -271,6 +273,8 @@ private fun Trend2Browser() {
         keepScreenOn = preferences.optBoolean("keepScreenOn", keepScreenOn)
         desktopMode = preferences.optBoolean("desktopMode", desktopMode)
         websiteNightMode = preferences.optBoolean("websiteNightMode", websiteNightMode)
+        panelUiScalePercent = preferences.optDouble("panelUiScalePercent", panelUiScalePercent.toDouble()).toFloat().coerceIn(65f, 100f)
+        panelPrefs.edit().putFloat("uiScalePercent", panelUiScalePercent).apply()
         pageZoomPercent = preferences.optDouble("pageZoomPercent", pageZoomPercent.toDouble()).toFloat().coerceIn(50f, 200f)
         cardScalePercent = preferences.optDouble("cardScalePercent", cardScalePercent.toDouble()).toFloat().coerceIn(80f, 140f)
         val remoteResetAt = preferences.optLong("resetPanelPositionAt", 0L)
@@ -292,6 +296,7 @@ private fun Trend2Browser() {
         .put("activePanelTab", selectedPanelTab)
         .put("panelWidthDp", panelWidth.toInt().coerceIn(190, 420))
         .put("panelHeightDp", panelHeightDp.toInt().coerceIn(220, 900))
+        .put("panelUiScalePercent", panelUiScalePercent.toInt().coerceIn(65, 100))
         .put("keepScreenOn", keepScreenOn)
         .put("desktopMode", desktopMode)
         .put("websiteNightMode", websiteNightMode)
@@ -367,6 +372,7 @@ private fun Trend2Browser() {
                     panelWidth = panelSnapshot.optDouble("widthDp", panelWidth.toDouble()).toFloat().coerceIn(190f, 420f)
                     panelHeightDp = panelSnapshot.optDouble("heightDp", panelHeightDp.toDouble()).toFloat().coerceIn(220f, 900f)
                     panelDimensionsCustomized = panelSnapshot.optBoolean("dimensionsCustomized", panelDimensionsCustomized)
+                    panelUiScalePercent = panelSnapshot.optDouble("uiScalePercent", panelUiScalePercent.toDouble()).toFloat().coerceIn(65f, 100f)
                     val panelStoreId = panelSnapshot.optString("selectedStoreId", selectedStoreId)
                     if (stores.any { it.id == panelStoreId }) selectedStoreId = panelStoreId
                 }
@@ -430,6 +436,35 @@ private fun Trend2Browser() {
         settingsFields = emptyList(), configurationModes = listOf("advertised_discount", "price_history_drop"),
         supportedModes = emptyList()
     )
+
+    fun startSavedLinkCycle() {
+        if (linkCursorBusy || scannerBusy || autoScanAfterNavigation || autoScanStartInFlight) return
+        scope.launch {
+            linkCursorBusy = true
+            try {
+                require(selectedStore.id == "trendyol") { "SCANNER_STORE_NOT_SUPPORTED" }
+                val cursor = advanceSavedSearchLink(selectedStore.id, "")
+                val target = cursor.optString("url")
+                require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
+                autoScanAfterNavigation = true
+                autoScanStartInFlight = false
+                scannerMessage = "جارٍ فتح الرابط المحفوظ " + cursor.optInt("position") +
+                    " من " + cursor.optInt("total") + " لبدء الفحص تلقائيًا…"
+                linkCursorMessage = scannerMessage
+                withContext(Dispatchers.Main.immediate) {
+                    require(webView != null) { "WEBVIEW_NOT_READY" }
+                    webView?.loadUrl(target)
+                    armAutoScanWatchdog()
+                }
+            } catch (error: Exception) {
+                autoScanAfterNavigation = false
+                linkCursorMessage = "تعذر بدء دورة الروابط: " + (error.message ?: "خطأ")
+                scannerMessage = linkCursorMessage
+            } finally {
+                linkCursorBusy = false
+            }
+        }
+    }
 
     fun postDeviceScanStatus(state: String, event: JSONObject? = null, lastError: String? = null) {
         val base=serverBase; val token=deviceToken ?: return
