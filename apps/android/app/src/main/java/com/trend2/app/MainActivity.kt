@@ -408,6 +408,14 @@ private fun Trend2Browser() {
             .put("stored",event?.optInt("stored",0) ?: 0)
             .put("qualified",event?.optInt("qualified",0) ?: 0)
             .put("steps",event?.optInt("steps",0) ?: 0)
+            .put("diagnostics",JSONObject()
+                .put("extracted",event?.optInt("extracted",0) ?: 0)
+                .put("cardNotFound",event?.optInt("cardNotFound",0) ?: 0)
+                .put("priceNotFound",event?.optInt("priceNotFound",0) ?: 0)
+                .put("otherRejected",event?.optInt("otherRejected",0) ?: 0)
+                .put("discountUnknown",event?.optInt("discountUnknown",0) ?: 0)
+                .put("duplicateAnchors",event?.optInt("duplicateAnchors",0) ?: 0)
+                .put("uploadFailed",event?.optInt("uploadFailed",0) ?: 0))
             .put("lastError",lastError ?: JSONObject.NULL)
         scope.launch { runCatching { withContext(Dispatchers.IO) { apiRequest(base,"/api/v1/device/scan/status","POST",token,payload) } } }
     }
