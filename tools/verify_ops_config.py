@@ -33,7 +33,12 @@ if databases:
     db = databases[0]
     require(db.get("binding") == "DB", "D1 binding must be DB")
     require(db.get("database_name") == "trend2-next-staging", "Unexpected D1 database name")
-    require((WORKER / db.get("migrations_dir", "")).resolve().is_dir(), "D1 migration directory is missing")
+    migration_dir = (WORKER / db.get("migrations_dir", "")).resolve()
+    require(migration_dir.is_dir(), "D1 migration directory is missing")
+    migrations = sorted(migration_dir.glob("*.sql"))
+    require(len(migrations) >= 2, "Expected versioned initial and device-preferences D1 migrations")
+    require(any(path.name == "0001_initial.sql" for path in migrations), "Initial D1 migration is missing")
+    require(any(path.name == "0002_device_preferences.sql" for path in migrations), "Device preferences D1 migration is missing")
     dbid = str(db.get("database_id", ""))
     require(dbid == "REPLACE_WITH_STAGING_D1_ID" or bool(re.fullmatch(r"[0-9a-fA-F-]{20,}", dbid)),
             "D1 database_id must be a placeholder or a valid-looking ID")
@@ -55,6 +60,10 @@ require((ROOT / "docs" / "SERVER_DEPLOY_AR.md").is_file(), "Arabic server deploy
 for script in ("tools/deploy_cloudflare.sh", "tools/set_telegram_webhook.sh"):
     result = subprocess.run(["bash", "-n", str(ROOT / script)], capture_output=True, text=True)
     require(result.returncode == 0, f"Shell syntax failed for {script}: {result.stderr.strip()}")
+
+deploy_script = (ROOT / "tools" / "deploy_cloudflare.sh").read_text(encoding="utf-8")
+require("d1 migrations apply trend2-next-staging --remote" in deploy_script,
+        "Cloudflare deployment must apply all pending versioned D1 migrations")
 
 manifest = (ROOT / "apps" / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
 require('applicationId = "com.trend2.app"' in manifest, "Android applicationId drifted from update contract")
