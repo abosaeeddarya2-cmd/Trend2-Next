@@ -135,7 +135,7 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
   if (body.mode !== 'visible_page_manual' || body.pageVisible !== true) return response({ ok: false, error: 'VISIBLE_PAGE_MANUAL_MODE_REQUIRED' }, 400);
   if (typeof body.sessionId !== 'string' || !/^[A-Za-z0-9-]{8,80}$/.test(body.sessionId)) return response({ ok: false, error: 'SCAN_SESSION_ID_INVALID' }, 400);
   if (typeof body.batchId !== 'string' || !/^[A-Za-z0-9-]{8,100}$/.test(body.batchId)) return response({ ok: false, error: 'SCAN_BATCH_ID_INVALID' }, 400);
-  if (!isTrendyolHost(body.pageUrl) || /-p-\\d+/i.test(new URL(body.pageUrl).pathname)) return response({ ok: false, error: 'TRENDYOL_LISTING_PAGE_REQUIRED' }, 400);
+  if (!isTrendyolHost(body.pageUrl) || /-p-\d+/i.test(new URL(body.pageUrl).pathname)) return response({ ok: false, error: 'TRENDYOL_LISTING_PAGE_REQUIRED' }, 400);
   if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 10) return response({ ok: false, error: 'SCAN_BATCH_SIZE_INVALID' }, 400);
   const store = await repository.get('trendyol');
   if (!store) return response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
