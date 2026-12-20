@@ -183,7 +183,7 @@
       var text = normalizeDigits(rawText).replace(/[٪％]/g,'%').replace(/[−–—]/g,'-').replace(/\s+/g,' ').trim();
       if (!text || text.length > 100 || NON_PRODUCT_CONTEXT.test(text) || NON_DISCOUNT_CONTEXT.test(text)) return;
       var found = parseBadge(text);
-      if (found == null && semantic && /^\s*\\d{1,2}(?:[.,]\\d{1,2})?\s*$/.test(text)) {
+      if (found == null && semantic && /^\s*\d{1,2}(?:[.,]\d{1,2})?\s*$/.test(text)) {
         var numeric = Number(text.replace(',','.'));
         if (numeric >= 1 && numeric <= 99) found = numeric;
       }
