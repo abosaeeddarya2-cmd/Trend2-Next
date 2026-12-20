@@ -1015,134 +1015,165 @@ private fun Trend2Browser() {
                             }
                             "links" -> {
                                 Text("مدير الروابط — " + selectedStore.name, color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("كل رابط في سطر. يتم التحقق من نطاق المتجر في الخادم قبل الحفظ.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                Text("اختر المتجر ثم أضف روابط البحث، رابطًا في كل سطر. تُحفظ الروابط على الجهاز حتى دون إقران الخادم.", color = Muted, style = MaterialTheme.typography.labelSmall)
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                    OutlinedButton(enabled = !linkCursorBusy && !deviceToken.isNullOrBlank(), onClick = {
+                                    OutlinedButton(enabled = !linkCursorBusy, onClick = {
                                         scope.launch {
-                                            linkCursorBusy=true
+                                            linkCursorBusy = true
                                             try {
-                                                val result=withContext(Dispatchers.IO) {
-                                                    apiRequest(serverBase,"/api/v1/device/link-cursor/advance","POST",deviceToken,JSONObject().put("storeId",selectedStore.id))
-                                                }
-                                                val cursor=result.getJSONObject("cursor")
-                                                val target=cursor.optString("url")
-                                                if(target.isBlank()) error("NEXT_SAVED_LINK_EMPTY")
+                                                val cursor = withContext(Dispatchers.IO) { localFirstStore.advanceLink(selectedStore.id) }
+                                                    ?: error("NO_ENABLED_LINKS")
+                                                val target = cursor.optString("url")
+                                                require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
                                                 webView?.loadUrl(target)
-                                                linkCursorMessage="فتح الرابط " + cursor.optInt("position") + " من " + cursor.optInt("total") + " · الدورة " + cursor.optInt("cycleCount")
-                                            } catch(error:Exception) { linkCursorMessage="تعذر فتح الرابط التالي: " + (error.message ?: "خطأ") }
-                                            finally { linkCursorBusy=false }
+                                                linkCursorMessage = "فتح الرابط " + cursor.optInt("position") + " من " +
+                                                    cursor.optInt("total") + " · الدورة " + cursor.optLong("cycleCount")
+                                            } catch (error: Exception) {
+                                                linkCursorMessage = "تعذر فتح الرابط التالي: " + (error.message ?: "خطأ")
+                                            } finally { linkCursorBusy = false }
                                         }
-                                    }) { Text(if(linkCursorBusy) "جارٍ الفتح…" else "فتح الرابط التالي") }
-                                    Text(linkCursorMessage,color=Muted,style=MaterialTheme.typography.labelSmall)
+                                    }) { Text(if (linkCursorBusy) "جارٍ الفتح…" else "فتح الرابط التالي") }
+                                    Text(linkCursorMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 }
-                                OutlinedTextField(value = bulkLinkUrls, onValueChange = { bulkLinkUrls = it }, modifier = Modifier.fillMaxWidth(), label = { Text("روابط البحث HTTPS") }, minLines = 3, maxLines = 5)
-                                OutlinedTextField(value = bulkLinkLabels, onValueChange = { bulkLinkLabels = it }, modifier = Modifier.fillMaxWidth(), label = { Text("أسماء الروابط — اختياري وبنفس الترتيب") }, minLines = 2, maxLines = 3)
+                                OutlinedTextField(value = bulkLinkUrls, onValueChange = { bulkLinkUrls = it },
+                                    modifier = Modifier.fillMaxWidth(), label = { Text("اختر المتجر ثم أضف روابط البحث، رابطًا في كل سطر") },
+                                    minLines = 3, maxLines = 5)
+                                OutlinedTextField(value = bulkLinkLabels, onValueChange = { bulkLinkLabels = it },
+                                    modifier = Modifier.fillMaxWidth(), label = { Text("أسماء الروابط — اختياري وبنفس الترتيب") },
+                                    minLines = 2, maxLines = 3)
                                 Button(onClick = {
                                     scope.launch {
                                         val labelLines = bulkLinkLabels.lines()
                                         val entries = bulkLinkUrls.lines().mapIndexedNotNull { lineIndex, line ->
                                             line.trim().takeIf { it.isNotBlank() }?.let { lineIndex to it }
                                         }
-                                        val urls = entries.map { it.second }
                                         val targetStore = selectedStore
                                         val targetStoreId = targetStore.id
-                                        val apiBase = serverBase
-                                        val token = deviceToken
-                                        if (urls.isEmpty()) { linksMessage = "أدخل رابطًا واحدًا على الأقل."; return@launch }
-                                        if (urls.size > 50) { linksMessage = "الحد الأقصى 50 رابطًا في العملية الواحدة."; return@launch }
-                                        if (apiBase.isBlank() || token.isNullOrBlank()) { linksMessage = "اربط الجهاز بالخادم أولًا من قسم المزيد."; return@launch }
+                                        if (entries.isEmpty()) { linksMessage = "أدخل رابطًا واحدًا على الأقل."; return@launch }
+                                        if (entries.size > 50) { linksMessage = "الحد الأقصى 50 رابطًا في العملية الواحدة."; return@launch }
                                         val allowedHosts = targetStore.origins.mapNotNull { origin ->
                                             try { URI(origin).host?.lowercase() } catch (_: Exception) { null }
                                         }.toSet()
                                         linksBusy = true
-                                        linksMessage = "جارٍ تحليل الروابط والتحقق من نطاق " + targetStore.name + " ثم الحفظ…"
+                                        linksMessage = "جارٍ تحليل الروابط وحفظها على الجهاز…"
                                         var saved = 0
+                                        var duplicates = 0
+                                        var synced = 0
                                         val errors = mutableListOf<String>()
                                         val failedEntries = mutableListOf<Pair<Int, String>>()
                                         try {
-                                            for ((index, rawUrl) in urls.withIndex()) {
+                                            for ((originalLine, rawUrl) in entries) {
                                                 try {
-                                                    val uri = URI(rawUrl)
-                                                    require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null &&
-                                                        (uri.port == -1 || uri.port == 443)) { "رابط HTTPS غير صالح أو غير آمن" }
-                                                    require(uri.host.lowercase() in allowedHosts) { "النطاق لا يطابق المتجر المحدد" }
-                                                    val normalizedUrl = uri.toASCIIString().substringBefore("#")
-                                                    val originalLineIndex = entries[index].first
-                                                    val body = JSONObject().put("url", normalizedUrl).put("label", labelLines.getOrNull(originalLineIndex)?.trim() ?: "")
-                                                    withContext(Dispatchers.IO) {
-                                                        apiRequest(apiBase, "/api/v1/stores/$targetStoreId/links", "POST", token, body)
+                                                    val normalized = SearchUrlPolicy.validate(targetStoreId, rawUrl, allowedHosts)
+                                                    val label = labelLines.getOrNull(originalLine)?.trim().orEmpty()
+                                                    val local = withContext(Dispatchers.IO) {
+                                                        localFirstStore.addLink(targetStoreId, normalized, label, allowedHosts)
                                                     }
-                                                    saved++
+                                                    if (local.optBoolean("duplicate", false)) duplicates++ else saved++
+                                                    val localId = local.optString("localId")
+                                                    val remoteId = local.optString("remoteId")
+                                                    if (!serverBase.isBlank() && !deviceToken.isNullOrBlank() && remoteId.isBlank()) {
+                                                        try {
+                                                            val result = withContext(Dispatchers.IO) {
+                                                                apiRequest(serverBase, "/api/v1/stores/$targetStoreId/links", "POST",
+                                                                    deviceToken, JSONObject().put("url", normalized).put("label", label))
+                                                            }
+                                                            val remote = result.optJSONObject("link")
+                                                            val id = remote?.optString("linkId").orEmpty()
+                                                            if (id.isNotBlank() && withContext(Dispatchers.IO) {
+                                                                localFirstStore.markLinkSynced(targetStoreId, localId, id)
+                                                            }) synced++
+                                                        } catch (syncError: Exception) {
+                                                            // The local record is durable and remains pending; retry after reconnect.
+                                                            errors += "السطر " + (originalLine + 1) + " محفوظ محليًا وينتظر المزامنة."
+                                                        }
+                                                    }
                                                 } catch (error: Exception) {
-                                                    failedEntries += entries[index]
-                                                    errors += "السطر " + (entries[index].first + 1) + ": " + (error.message ?: "فشل التحقق")
+                                                    failedEntries += originalLine to rawUrl
+                                                    errors += "السطر " + (originalLine + 1) + ": " + (error.message ?: "فشل التحقق")
                                                 }
                                             }
-                                            linksMessage = "حُفظ $saved من " + urls.size + " رابطًا." +
-                                                if (errors.isEmpty()) "" else " تعذّر " + errors.size + " وستبقى الروابط الفاشلة في الحقل لإعادة المحاولة: " + errors.take(5).joinToString("؛ ")
-                                            if (saved > 0) {
-                                                bulkLinkUrls = failedEntries.joinToString("\n") { it.second }
-                                                bulkLinkLabels = failedEntries.joinToString("\n") { (originalLineIndex, _) -> labelLines.getOrNull(originalLineIndex).orEmpty() }
-                                            }
-                                            try {
-                                                remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(apiBase, token, targetStoreId) }
-                                                if (saved > 0) linksMessage += " وتم تحديث القائمة من الخادم."
-                                            } catch (refreshError: Exception) {
-                                                linksMessage += " لكن تعذّر تحديث القائمة بعد الحفظ: " + (refreshError.message ?: "خطأ اتصال")
-                                            }
-                                        } finally {
-                                            linksBusy = false
-                                        }
+                                            remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(targetStoreId) }
+                                            bulkLinkUrls = failedEntries.joinToString("\n") { it.second }
+                                            bulkLinkLabels = failedEntries.joinToString("\n") { (line, _) -> labelLines.getOrNull(line).orEmpty() }
+                                            linksMessage = "حُفظ محليًا: $saved · مكرر: $duplicates" +
+                                                (if (synced > 0) " · تزامن مع الخادم: $synced" else "") +
+                                                (if (serverBase.isBlank() || deviceToken.isNullOrBlank()) " · سيُزامن بعد الإقران" else "") +
+                                                (if (errors.isNotEmpty()) " · ملاحظات: " + errors.take(4).joinToString("؛ ") else "")
+                                            recordBrowserEvent("حُفظت روابط بحث محليًا للمتجر " + targetStoreId)
+                                        } finally { linksBusy = false }
                                     }
-                                }, enabled = !linksBusy && !deviceToken.isNullOrBlank() && serverBase.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                                }, enabled = !linksBusy, modifier = Modifier.fillMaxWidth()) {
                                     Text(if (linksBusy) "جارٍ تحليل الروابط والحفظ…" else "تحليل الروابط وحفظها")
                                 }
                                 if (deviceToken.isNullOrBlank() || serverBase.isBlank()) {
-                                    Text("أضف الروابط بعد إقران الجهاز بالخادم من قسم «المزيد».", color = Orange, style = MaterialTheme.typography.labelSmall)
+                                    Text("وضع محلي: يمكنك إضافة الروابط واستخدامها الآن. الإقران مطلوب للمزامنة البعيدة وTelegram فقط.",
+                                        color = Orange, style = MaterialTheme.typography.labelSmall)
                                 }
                                 Text(linksMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 Text("روابط محفوظة: " + remoteLinks.size, color = Color.White, fontWeight = FontWeight.Bold)
-                                if (remoteLinks.isEmpty()) Text("لا توجد روابط محملة لهذا المتجر.", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                remoteLinks.forEachIndexed { index, link ->
+                                if (remoteLinks.isEmpty()) Text("لا توجد روابط محفوظة لهذا المتجر.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                remoteLinks.forEachIndexed { index, row ->
+                                    val localId = row.optString("localId")
+                                    val remoteId = row.optString("remoteId", row.optString("linkId"))
                                     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)), modifier = Modifier.fillMaxWidth()) {
                                         Column(Modifier.padding(8.dp)) {
-                                            Text(link.optString("label"), color = Color.White, fontWeight = FontWeight.Bold)
-                                            Text(link.optString("url"), color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 2)
+                                            Text(row.optString("label"), color = Color.White, fontWeight = FontWeight.Bold)
+                                            Text(row.optString("url"), color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 2)
+                                            Text(when (row.optString("syncState")) {
+                                                "synced" -> "متزامن مع الخادم"
+                                                "pending_delete" -> "بانتظار حذف النسخة البعيدة"
+                                                else -> "محفوظ على الجهاز · بانتظار المزامنة"
+                                            }, color = if (row.optString("syncState") == "synced") Muted else Orange, style = MaterialTheme.typography.labelSmall)
                                             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 TextButton(onClick = {
                                                     scope.launch {
                                                         try {
-                                                            withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/links/" + link.optString("linkId"), "PATCH", deviceToken, JSONObject().put("enabled", !link.optBoolean("enabled", true))) }
-                                                            remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStore.id) }
-                                                        } catch (error: Exception) { linksMessage = error.message ?: "فشل تحديث الرابط" }
+                                                            withContext(Dispatchers.IO) {
+                                                                localFirstStore.setLinkEnabled(selectedStore.id, localId, !row.optBoolean("enabled", true))
+                                                            }
+                                                            if (remoteId.isNotBlank() && !deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
+                                                                try { withContext(Dispatchers.IO) {
+                                                                    apiRequest(serverBase, "/api/v1/links/$remoteId", "PATCH", deviceToken,
+                                                                        JSONObject().put("enabled", !row.optBoolean("enabled", true)))
+                                                                } } catch (_: Exception) { }
+                                                            }
+                                                            remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStore.id) }
+                                                        } catch (error: Exception) { linksMessage = error.message ?: "فشل تحديث الرابط محليًا" }
                                                     }
-                                                }) { Text(if (link.optBoolean("enabled", true)) "إيقاف" else "تفعيل") }
+                                                }) { Text(if (row.optBoolean("enabled", true)) "إيقاف" else "تفعيل") }
                                                 TextButton(onClick = {
                                                     scope.launch {
                                                         try {
-                                                            withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/links/" + link.optString("linkId"), "DELETE", deviceToken) }
-                                                            remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStore.id) }
+                                                            withContext(Dispatchers.IO) { localFirstStore.deleteLink(selectedStore.id, localId) }
+                                                            if (remoteId.isNotBlank() && !deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
+                                                                try {
+                                                                    withContext(Dispatchers.IO) {
+                                                                        apiRequest(serverBase, "/api/v1/links/$remoteId", "DELETE", deviceToken)
+                                                                        localFirstStore.removeDeletedLink(selectedStore.id, localId)
+                                                                    }
+                                                                } catch (_: Exception) { }
+                                                            }
+                                                            remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStore.id) }
                                                         } catch (error: Exception) { linksMessage = error.message ?: "فشل حذف الرابط" }
                                                     }
                                                 }) { Text("حذف", color = Orange) }
                                                 TextButton(enabled = index > 0, onClick = {
                                                     scope.launch {
-                                                        try {
-                                                            val ids = remoteLinks.map { it.optString("linkId") }.toMutableList()
-                                                            val temp = ids[index - 1]; ids[index - 1] = ids[index]; ids[index] = temp
-                                                            withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/stores/" + selectedStore.id + "/links/order", "PUT", deviceToken, JSONObject().put("linkIds", org.json.JSONArray(ids))) }
-                                                            remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStore.id) }
-                                                        } catch (error: Exception) { linksMessage = error.message ?: "فشل تغيير الترتيب" }
+                                                        val ids = remoteLinks.map { it.optString("localId") }.toMutableList()
+                                                        val temp = ids[index - 1]; ids[index - 1] = ids[index]; ids[index] = temp
+                                                        if (withContext(Dispatchers.IO) { localFirstStore.reorderLinks(selectedStore.id, ids) }) {
+                                                            remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStore.id) }
+                                                        }
                                                     }
                                                 }) { Text("↑") }
                                                 TextButton(enabled = index < remoteLinks.lastIndex, onClick = {
                                                     scope.launch {
-                                                        try {
-                                                            val ids = remoteLinks.map { it.optString("linkId") }.toMutableList()
-                                                            val temp = ids[index + 1]; ids[index + 1] = ids[index]; ids[index] = temp
-                                                            withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/stores/" + selectedStore.id + "/links/order", "PUT", deviceToken, JSONObject().put("linkIds", org.json.JSONArray(ids))) }
-                                                            remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStore.id) }
-                                                        } catch (error: Exception) { linksMessage = error.message ?: "فشل تغيير الترتيب" }
+                                                        val ids = remoteLinks.map { it.optString("localId") }.toMutableList()
+                                                        val temp = ids[index + 1]; ids[index + 1] = ids[index]; ids[index] = temp
+                                                        if (withContext(Dispatchers.IO) { localFirstStore.reorderLinks(selectedStore.id, ids) }) {
+                                                            remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStore.id) }
+                                                        }
                                                     }
                                                 }) { Text("↓") }
                                             }
