@@ -34,13 +34,29 @@ class SearchUrlPolicyTest {
         }
     }
 
-    @Test fun rejectsInsecureMalformedAndCredentialedLinks() {
-        assertThrows(IllegalArgumentException::class.java) {
-            SearchUrlPolicy.validate("trendyol", "http://www.trendyol.com/sr?q=x", trendyolHosts)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            SearchUrlPolicy.validate("trendyol", "www.trendyol.com/sr?q=x", trendyolHosts)
-        }
+    @Test fun acceptsPastedHostWithoutSchemeAndUpgradesTrustedHttpToHttps() {
+        assertEquals(
+            "https://www.trendyol.com/sr?q=phone",
+            SearchUrlPolicy.validate("trendyol", "www.trendyol.com/sr?q=phone", trendyolHosts)
+        )
+        assertEquals(
+            "https://www.trendyol.com/sr?q=phone",
+            SearchUrlPolicy.validate("trendyol", "http://trendyol.com/sr?q=phone", trendyolHosts)
+        )
+    }
+
+    @Test fun stripsClipboardWrappersAndAcceptsSearchAliases() {
+        assertEquals(
+            "https://www.trendyol.com/arama?q=telefon",
+            SearchUrlPolicy.validate("trendyol", " <trendyol.com/arama?q=telefon> ", trendyolHosts)
+        )
+        assertEquals(
+            "https://www.trendyol.com/search?q=phone",
+            SearchUrlPolicy.validate("trendyol", "www.trendyol.com/search?q=phone", trendyolHosts)
+        )
+    }
+
+    @Test fun rejectsMalformedAndCredentialedLinks() {
         assertThrows(IllegalArgumentException::class.java) {
             SearchUrlPolicy.validate("trendyol", "https://www.trendyol.com/space path", trendyolHosts)
         }
