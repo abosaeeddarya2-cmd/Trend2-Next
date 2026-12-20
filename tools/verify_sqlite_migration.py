@@ -16,13 +16,21 @@ tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master W
 expected = {
     "store_profiles", "search_links", "listings", "price_observations",
     "delivery_outbox", "command_ledger", "event_log", "devices",
-    "device_pair_codes", "telegram_updates", "scan_leases", "device_preferences",
+    "device_pair_codes", "telegram_updates", "scan_leases", "device_preferences", "backup_downloads", "backup_download_chunks",
 }
 missing = expected - tables
 assert not missing, f"missing tables: {sorted(missing)}"
 columns = {row[1] for row in connection.execute("PRAGMA table_info(devices)")}
 assert {"device_name", "token_hash", "owner_telegram_id"}.issubset(columns)
 
+# Temporary encrypted download files are split into bounded rows and cascade-delete with their owner record.
+connection.execute("INSERT INTO backup_downloads(download_id,owner_telegram_id,token_hash,file_name,chunk_count,size_chars,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                   ("backup-1", "100", "b" * 64, "Trend2-Next-2026-12-20.trend2backup", 2, 8, "2026-12-20T00:10:00Z", now))
+connection.execute("INSERT INTO backup_download_chunks(download_id,chunk_index,content) VALUES(?,?,?)", ("backup-1", 0, "1234"))
+connection.execute("INSERT INTO backup_download_chunks(download_id,chunk_index,content) VALUES(?,?,?)", ("backup-1", 1, "5678"))
+assert connection.execute("SELECT group_concat(content, '') FROM (SELECT content FROM backup_download_chunks WHERE download_id=? ORDER BY chunk_index)", ("backup-1",)).fetchone()[0] == "12345678"
+connection.execute("DELETE FROM backup_downloads WHERE download_id=?", ("backup-1",))
+assert connection.execute("SELECT COUNT(*) FROM backup_download_chunks WHERE download_id=?", ("backup-1",)).fetchone()[0] == 0
 # Versioned device preferences are tied to an active device identity, not shared store settings.
 connection.execute(
     "INSERT INTO devices(device_id,owner_telegram_id,device_name,token_hash,status,expires_at,created_at) VALUES(?,?,?,?,?,?,?)",
