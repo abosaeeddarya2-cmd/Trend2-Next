@@ -103,6 +103,11 @@ test('evidence validation rejects invalid price context and image URL schemes', 
   const base = { listingId: 'p1', title: 'Product', currentPriceMinor: 1000, currency: 'TRY', sellerKey: 's1', variantKey: 'v1', condition: 'new', priceBasis: 'item', imageUrl: 'https://cdn.example/img.jpg' };
   assert.equal(validatePriceEvidence(base).ok, true);
   assert.equal(validatePriceEvidence({ ...base, priceContextText: 'price per unit' }).ok, false);
+  assert.equal(validatePriceEvidence({ ...base, priceContextText: 'kupon ile 99 TL' }).ok, false);
+  assert.equal(validatePriceEvidence({ ...base, priceContextText: 'kargo dahil 99 TL' }).ok, false);
+  assert.equal(validatePriceEvidence({ ...base, priceContextText: '12 x 99 TL taksit' }).ok, false);
+  assert.equal(validatePriceEvidence({ ...base, priceContextText: '39,87 TL / adet' }).ok, false);
+  assert.equal(validatePriceEvidence({ ...base, priceContextText: '39,87 TL / kg' }).ok, false);
   assert.equal(validatePriceEvidence({ ...base, imageUrl: 'http://127.0.0.1/secret' }).ok, false);
 });
 
