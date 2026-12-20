@@ -21,6 +21,7 @@
   ];
   var DISCOUNT_SELECTOR = '[class*="discount"],[class*="Discount"],[class*="indirim"],[class*="Indirim"],[class*="badge"],[class*="Badge"],[class*="campaign"],[class*="flash"],[data-testid*="discount"],[data-testid*="badge"],[data-discount],[data-discount-rate],[data-discount-percentage],[aria-label*="%"],[aria-label*="٪"],[title*="%"],[title*="٪"]';
   var NON_PRODUCT_CONTEXT = /coupon|voucher|shipping|delivery|installment|monthly|cash.?back|puan|point|per\s*(unit|kg|piece|adet)|multi.?buy|2\s*for|3\s*for|kupon|kargo|taksit|bedava/i;
+  var NON_DISCOUNT_CONTEXT = /\b(?:cotton|polyester|elastane|elastan|viscose|lycra|spandex|wool|linen|fabric|material|composition|pamuk|polyamid|poliamid|yün|yun|keten|kumaş|kumas|likra)\b/i;
   var run = null;
   var pending = new Map();
 
@@ -164,8 +165,13 @@
   function readBadge(card) {
     var explicit = [];
     var fallback = [];
-    try { explicit = Array.from(card.querySelectorAll(DISCOUNT_SELECTOR)); } catch (_) {}
-    try { fallback = Array.from(card.querySelectorAll('span,small,strong,b,em,i,div,p')); } catch (_) {}
+    var dataKeys = ['data-discount','data-discount-rate','data-discount-percentage','data-discount-percent'];
+    try {
+      if (card.matches && card.matches(DISCOUNT_SELECTOR)) explicit.push(card);
+      if (dataKeys.some(function (key) { return card.hasAttribute && card.hasAttribute(key); }) && explicit.indexOf(card) < 0) explicit.push(card);
+    } catch (_) {}
+    try { explicit = explicit.concat(Array.from(card.querySelectorAll(DISCOUNT_SELECTOR))); } catch (_) {}
+    try { fallback = Array.from(card.querySelectorAll('span,small,strong,b,em,i,div,p,label')); } catch (_) {}
     var nodes = [];
     var seenNodes = new Set();
     explicit.concat(fallback).forEach(function (node) {
@@ -173,32 +179,51 @@
     });
     var best = null;
     var bestScore = -1;
+    function consider(rawText, semantic) {
+      var text = normalizeDigits(rawText).replace(/[٪％]/g,'%').replace(/[−–—]/g,'-').replace(/\\s+/g,' ').trim();
+      if (!text || text.length > 100 || NON_PRODUCT_CONTEXT.test(text) || NON_DISCOUNT_CONTEXT.test(text)) return;
+      var found = parseBadge(text);
+      if (found == null && semantic && /^\\s*\\d{1,2}(?:[.,]\\d{1,2})?\\s*$/.test(text)) {
+        var numeric = Number(text.replace(',','.'));
+        if (numeric >= 1 && numeric <= 99) found = numeric;
+      }
+      if (found == null) return;
+      var score = semantic ? 100 : (/%/.test(text) ? 24 : 0);
+      score += text.length <= 14 ? 12 : (text.length <= 32 ? 6 : 0);
+      if (score > bestScore || (score === bestScore && found > best)) {
+        best = found;
+        bestScore = score;
+      }
+    }
     for (var i = 0; i < nodes.length && i < 240; i++) {
       var node = nodes[i];
       if (isHidden(node)) continue;
-      var text = badgeNodeText(node);
-      if (!text || text.length > 160 || NON_PRODUCT_CONTEXT.test(text)) continue;
       var className = '';
       try { className = String(node.className && node.className.baseVal || node.className || '').toLowerCase(); } catch (_) {}
       var testId = '';
       try { testId = String(node.getAttribute('data-testid') || '').toLowerCase(); } catch (_) {}
       var semantic = /discount|indirim|badge|campaign|flash|promotion/.test(className) ||
         /discount|indirim|badge|campaign|flash/.test(testId) ||
-        ['data-discount','data-discount-rate','data-discount-percentage','data-discount-percent'].some(function (key) { return node.hasAttribute(key); });
-      var found = parseBadge(text);
-      if (found == null && semantic && /^\s*\d{1,2}(?:[.,]\d{1,2})?\s*$/.test(normalizeDigits(text))) {
-        var numeric = Number(normalizeDigits(text).replace(',','.'));
-        if (numeric >= 1 && numeric <= 99) found = numeric;
-      }
-      if (found == null) continue;
-      var score = semantic ? 100 : (/%|٪|％/.test(text) ? 20 : 0);
-      score += text.length <= 14 ? 12 : (text.length <= 32 ? 6 : 0);
-      if (node.children && node.children.length > 4) score -= 8;
-      if (score > bestScore || (score === bestScore && found > best)) {
-        best = found;
-        bestScore = score;
-      }
+        dataKeys.some(function (key) { return node.hasAttribute && node.hasAttribute(key); });
+      var visibleText = String(node.innerText || node.textContent || '');
+      visibleText.split(/[\\r\\n]+/).forEach(function (line) { consider(line,semantic); });
+      if (visibleText.indexOf('\\n') < 0 && visibleText.length <= 40) consider(visibleText,semantic);
+      dataKeys.forEach(function (key) {
+        var value = node.getAttribute && node.getAttribute(key);
+        if (value != null) consider(String(value),true);
+      });
+      try {
+        ['::before','::after'].forEach(function (pseudo) {
+          var style = window.getComputedStyle(node,pseudo);
+          var content = style && style.content ? String(style.content) : '';
+          if (content && content !== 'none' && content !== 'normal') consider(content.replace(/^["']|["']$/g,''),semantic);
+        });
+      } catch (_) {}
     }
+    // Some Trendyol card variants render the percentage as a direct wrapper text node.
+    String(card.innerText || card.textContent || '').split(/[\\r\\n]+/).slice(0,100).forEach(function (line) {
+      if (line.length <= 80 && /[%٪％]/.test(line)) consider(line,false);
+    });
     return best;
   }
   function fallbackDiscount(card) { return readBadge(card); }
@@ -232,7 +257,6 @@
       if (!node || isHidden(node)) continue;
       var ids = uniqueProductIds(node);
       if (ids.indexOf(expectedId) < 0) {
-        // Stop before leaving the current one-product card and entering the multi-product grid.
         if (ids.length > 1) break;
         continue;
       }
@@ -240,14 +264,12 @@
       try { className = String(node.className && node.className.baseVal || node.className || '').toLowerCase(); } catch (_) {}
       var testId = '';
       try { testId = String(node.getAttribute('data-testid') || '').toLowerCase(); } catch (_) {}
-      var productWrapper = /(?:^|\s)(?:p-card-wrppr|product-card|productcard|product-card-wrapper|product-card-container)(?:\s|$)/i.test(className) ||
+      var productWrapper = /(?:^|\\s)(?:p-card-wrppr|product-card|productcard|product-card-wrapper|product-card-container)(?:\\s|$)/i.test(className) ||
         /product-card/.test(testId) ||
         (typeof node.matches === 'function' && node.matches('article'));
-      var innerCard = /(?:^|\s)p-card-chldrn-cntnr(?:\s|$)/i.test(className);
-      var explicitCard = false;
-      try { explicitCard = typeof node.matches === 'function' && node.matches(CARD_SELECTOR); } catch (_) {}
-      if (!fallback && (innerCard || explicitCard || ids.length === 1)) fallback = node;
-      // The outer Trendyol wrapper also contains badges that may sit beside p-card-chldrn-cntnr.
+      // Keep the outermost ancestor that still contains exactly this product. This
+      // retains sibling badges even when Trendyol changes the wrapper class name.
+      if (ids.length === 1) fallback = node;
       if (productWrapper) return node;
     }
     return fallback;
@@ -665,6 +687,7 @@
   window.Trend2TrendyolScanner = {
     parsePriceMinorForTest:function (value) { return amountMinor(value,false); },
     parseDiscountBadgeForTest:function (value) { return parseBadge(value); },
+    readDiscountBadgeForTest:function (card) { return readBadge(card); },
     version:'0.1.3',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
