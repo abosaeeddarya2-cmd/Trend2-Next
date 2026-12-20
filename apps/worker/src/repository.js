@@ -466,6 +466,43 @@ export class D1StoreRepository {
     return true;
   }
 
+  async createTemporaryBackupDownload(ownerTelegramId, fileName, content) {
+    if (typeof content !== 'string' || !content.length || content.length > 7_000_000) return { ok: false, error: 'BACKUP_DOWNLOAD_SIZE_INVALID' };
+    if (typeof fileName !== 'string' || !/^Trend2-Next-[0-9]{4}-[0-9]{2}-[0-9]{2}\.trend2backup$/.test(fileName)) return { ok: false, error: 'BACKUP_DOWNLOAD_FILENAME_INVALID' };
+    const now = nowIso();
+    await this.db.prepare('DELETE FROM backup_downloads WHERE expires_at<=?').bind(now).run();
+    const count = await this.db.prepare('SELECT COUNT(*) AS n FROM backup_downloads WHERE owner_telegram_id=? AND expires_at>?').bind(String(ownerTelegramId), now).first();
+    if (Number(count?.n ?? 0) >= 3) return { ok: false, error: 'BACKUP_DOWNLOAD_LIMIT_REACHED' };
+    const downloadId = crypto.randomUUID();
+    const token = [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+    const tokenHash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    const chunkSize = 96_000; const chunks = [];
+    for (let offset = 0; offset < content.length; offset += chunkSize) chunks.push(content.slice(offset, offset + chunkSize));
+    if (chunks.length < 1 || chunks.length > 80) return { ok: false, error: 'BACKUP_DOWNLOAD_CHUNK_LIMIT' };
+    const statements = [
+      this.db.prepare('INSERT INTO backup_downloads(download_id,owner_telegram_id,token_hash,file_name,chunk_count,size_chars,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)').bind(downloadId, String(ownerTelegramId), tokenHash, fileName, chunks.length, content.length, expiresAt, now),
+      ...chunks.map((chunk, index) => this.db.prepare('INSERT INTO backup_download_chunks(download_id,chunk_index,content) VALUES(?,?,?)').bind(downloadId, index, chunk)),
+    ];
+    await this.db.batch(statements);
+    return { ok: true, downloadId, token, fileName, expiresAt };
+  }
+
+  async getTemporaryBackupDownload(downloadId, token) {
+    if (typeof downloadId !== 'string' || typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return null;
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+    const tokenHash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    const row = await this.db.prepare('SELECT file_name,chunk_count,size_chars FROM backup_downloads WHERE download_id=? AND token_hash=? AND expires_at>?').bind(downloadId, tokenHash, nowIso()).first();
+    if (!row || !Number.isInteger(row.chunk_count) || row.chunk_count < 1 || row.chunk_count > 80 || !Number.isInteger(row.size_chars) || row.size_chars < 1 || row.size_chars > 7_000_000) return null;
+    const result = await this.db.prepare('SELECT chunk_index,content FROM backup_download_chunks WHERE download_id=? ORDER BY chunk_index').bind(downloadId).all();
+    const rows = result.results ?? [];
+    if (rows.length !== row.chunk_count || rows.some((item, index) => item.chunk_index !== index)) return null;
+    const content = rows.map((item) => item.content).join('');
+    if (content.length !== row.size_chars) return null;
+    return { fileName: row.file_name, content };
+  }
+
   async createBackupSnapshot(actorId) {
     const [storeRows, linkRows, listingRows, observationRows, eventRows] = await Promise.all([
       this.db.prepare('SELECT * FROM store_profiles ORDER BY store_id LIMIT 50').all(),
