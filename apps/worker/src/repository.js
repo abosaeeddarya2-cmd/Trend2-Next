@@ -419,8 +419,22 @@ export class D1StoreRepository {
     const existing = new Map((await this.list(true)).map((profile) => [profile.storeId, profile]));
     for (const archived of snapshot.stores) {
       if (!archived || typeof archived.storeId !== 'string' || !/^[a-z][a-z0-9_]{2,39}$/.test(archived.storeId)) return { ok: false, error: 'BACKUP_STORE_INVALID' };
-      const current = existing.get(archived.storeId);
-      if (!current) return { ok: false, error: 'BACKUP_STORE_UNKNOWN', storeId: archived.storeId };
+      let current = existing.get(archived.storeId);
+      if (!current) {
+        const isSafeCustom = archived.readiness === 'BROWSE_ONLY' &&
+          archived.adapterId == null &&
+          (!Array.isArray(archived.supportedModes) || archived.supportedModes.length === 0) &&
+          Array.isArray(archived.origins) && archived.origins.length > 0;
+        if (!isSafeCustom) return { ok: false, error: 'BACKUP_STORE_UNKNOWN', storeId: archived.storeId };
+        const created = await this.addCustomProfile({
+          id: archived.storeId,
+          name: archived.name,
+          origins: archived.origins,
+        });
+        if (!created.ok) return { ok: false, error: 'BACKUP_CUSTOM_STORE_CREATE_FAILED', storeId: archived.storeId, reason: created.error };
+        current = created.profile;
+        existing.set(archived.storeId, current);
+      }
       const normalize = (items) => Array.isArray(items) ? [...items].map(String).sort().join('|') : '';
       if (normalize(current.origins) !== normalize(archived.origins)) return { ok: false, error: 'BACKUP_STORE_ORIGIN_CONFLICT', storeId: archived.storeId };
       const schemaRow = await this.db.prepare('SELECT schema_json FROM store_profiles WHERE store_id=?').bind(archived.storeId).first();
@@ -428,11 +442,17 @@ export class D1StoreRepository {
       const merged = { ...current.settings, ...(archived.settings ?? {}), enabled: false };
       const checked = validateStoreSettings(schema, merged);
       if (!checked.ok) return { ok: false, error: 'BACKUP_SETTINGS_INVALID', storeId: archived.storeId, details: checked.errors };
-      statements.push(this.db.prepare(`UPDATE store_profiles SET settings_json=?,settings_version=settings_version+1,updated_at=? WHERE store_id=? AND settings_version=?`)
-        .bind(json(checked.value), nowIso(), archived.storeId, current.settingsVersion));
-      storeMap.set(archived.storeId, current);
+      statements.push(this.db.prepare(`UPDATE store_profiles SET settings_json=?,archived=CASE WHEN archived=1 OR ?=1 THEN 1 ELSE 0 END,settings_version=settings_version+1,updated_at=? WHERE store_id=? AND settings_version=?`)
+        .bind(json(checked.value), archived.archived === true ? 1 : 0, nowIso(), archived.storeId, current.settingsVersion));
+      storeMap.set(archived.storeId, { ...current, archived: current.archived || archived.archived === true, settings: checked.value });
     }
     const linkKeys = new Set();
+    const restoredLinkCounts = new Map();
+    const existingLinkCounts = new Map();
+    for (const profile of storeMap.values()) {
+      const row = await this.db.prepare('SELECT COUNT(*) AS count FROM search_links WHERE store_id=?').bind(profile.storeId).first();
+      existingLinkCounts.set(profile.storeId, Number(row?.count ?? 0));
+    }
     for (const link of snapshot.links) {
       if (!link || !storeMap.has(link.storeId) || typeof link.url !== 'string' || link.url.length > 2048) return { ok: false, error: 'BACKUP_LINK_INVALID' };
       let url;
@@ -447,12 +467,16 @@ export class D1StoreRepository {
       const key = link.storeId + '|' + normalized;
       if (linkKeys.has(key)) continue;
       linkKeys.add(key);
+      const storeCount = (existingLinkCounts.get(link.storeId) ?? 0) + (restoredLinkCounts.get(link.storeId) ?? 0) + 1;
+      if (storeCount > Number(profile.settings?.maxLinks ?? 100)) return { ok: false, error: 'BACKUP_STORE_LINK_LIMIT', storeId: link.storeId };
+      restoredLinkCounts.set(link.storeId, (restoredLinkCounts.get(link.storeId) ?? 0) + 1);
       const id = crypto.randomUUID();
+      const linkEnabled = link.enabled !== false && profile.archived !== true;
       statements.push(this.db.prepare(`INSERT OR IGNORE INTO search_links(link_id,store_id,url,normalized_url,label,enabled,sort_order,page_type,state,created_at,updated_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(
           id, link.storeId, normalized, normalized,
           typeof link.label === 'string' && link.label.trim() ? link.label.trim().slice(0,100) : url.pathname,
-          link.enabled === false ? 0 : 1, Number.isInteger(link.sortOrder) ? Math.max(0,Math.min(500,link.sortOrder)) : 0,
+          linkEnabled ? 1 : 0, Number.isInteger(link.sortOrder) ? Math.max(0,Math.min(500,link.sortOrder)) : 0,
           'unknown', profile.readiness, nowIso(), nowIso()
         ));
     }
