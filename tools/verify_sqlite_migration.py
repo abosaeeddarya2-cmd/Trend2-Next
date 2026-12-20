@@ -28,7 +28,7 @@ connection.execute(
     "INSERT INTO devices(device_id,owner_telegram_id,device_name,token_hash,status,expires_at,created_at) VALUES(?,?,?,?,?,?,?)",
     ("12345678-1234-1234-1234-123456789012", "100", "Android", "a" * 64, "active", "2027-12-20T00:00:00Z", "2026-12-20T00:00:00Z")
 )
-preferences = '{"panelExpanded":true,"panelWidthDp":320,"keepScreenOn":false,"desktopMode":false,"websiteNightMode":false,"pageZoomPercent":100,"cardScalePercent":100,"resetPanelPositionAt":0}'
+preferences = '{"panelExpanded":true,"activePanelTab":"control","panelWidthDp":320,"keepScreenOn":false,"desktopMode":false,"websiteNightMode":false,"pageZoomPercent":100,"cardScalePercent":100,"resetPanelPositionAt":0}'
 connection.execute(
     "INSERT INTO device_preferences(device_id,revision,preferences_json,updated_at) VALUES(?,?,?,?)",
     ("12345678-1234-1234-1234-123456789012", 1, preferences, "2026-12-20T00:00:00Z")
