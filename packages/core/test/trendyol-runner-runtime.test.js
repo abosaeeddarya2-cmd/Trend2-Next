@@ -23,6 +23,30 @@ test('reads all common Trendyol visible discount badge formats',()=>{
  assert.equal(parse('100%'),null);
 });
 test('extracts a product from current p-card Trendyol DOM',async()=>{const e=env(new N('body').append(card()));assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxProducts:1,maxScrollSteps:1,maxDurationMs:10000}).ok,true);const r=await done(e);assert.equal(r.extracted,1);assert.equal(r.pendingRetry,0);assert.equal(r.priceNotFound,0);assert.equal(e.batches.length,1);assert.equal(e.batches[0].items[0].listingId,'123456789');assert.equal(e.batches[0].items[0].currentPriceMinor,129990);assert.equal(e.batches[0].items[0].referencePriceMinor,649950);assert.equal(e.batches[0].items[0].advertisedDiscountPercent,80);});
+test('reads wrapper-level discount attributes after card wrapper class changes',async()=>{
+ const root=new N('body');
+ const wrapper=card('765432101',true,null,129990,649950);
+ wrapper.className='campaign-product-shell';
+ wrapper.attributes['data-discount-percent']='78';
+ root.append(wrapper);
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxProducts:1,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent:70,applyDiscountThreshold:true}).ok,true);
+ const result=await done(e);
+ assert.equal(result.extracted,1);
+ assert.equal(result.thresholdMatched,1);
+ assert.equal(e.batches[0].items[0].advertisedDiscountPercent,78);
+});
+test('reads visible percentage text on an unknown badge class but ignores material composition',()=>{
+ const root=new N('body');
+ const wrapper=card('765432102',true,null);
+ wrapper.className='campaign-product-shell';
+ wrapper.append(new N('span',{class:'promo-label-unknown'},'-%91'));
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(wrapper),91);
+ const material=new N('div',{class:'campaign-product-shell'});
+ material.append(new N('span',{class:'prdct-desc-cntnr-name'},'قميص 90% قطن'));
+ assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(material),null);
+});
 test('filters Trendyol products inclusively at 70 and 80 percent using badges outside the inner card',async()=>{
  const products=[[70,30000],[78,22000],[80,20000],[90,10000],[91,9000],[69,31000]];
  async function scan(minimumDiscountPercent){
