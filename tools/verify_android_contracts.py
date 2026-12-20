@@ -58,7 +58,7 @@ checks = {
         ("control", "التحكم"), ("links", "الروابط"), ("offers", "العروض"),
         ("monitor", "المراقبة"), ("more", "المزيد"), ("backup", "النسخ"), ("stores", "المتاجر")
     ]),
-    "android_links_tab_uses_bulk_store_scoped_api": '"/api/v1/stores/" + selectedStore.id + "/links"' in source and "urls.size > 50" in source,
+    "android_links_tab_uses_bulk_store_scoped_api": '"/api/v1/stores/$targetStoreId/links"' in source and "val targetStoreId = targetStore.id" in source and "urls.size > 50" in source,
     "android_links_tab_supports_reorder_toggle_and_delete": '"/api/v1/links/" + link.optString("linkId")' in source and '"/api/v1/stores/" + selectedStore.id + "/links/order"' in source,
     "android_offers_tab_reads_real_listing_data": "fetchRemoteListings" in source and '"/api/v1/listings?' in source,
     "android_monitor_tab_reads_dashboard_and_events": "fetchDashboardSummary" in source and "fetchServerEvents" in source,
