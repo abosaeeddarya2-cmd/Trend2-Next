@@ -410,6 +410,7 @@ private fun Trend2Browser() {
             .put("steps",event?.optInt("steps",0) ?: 0)
             .put("diagnostics",JSONObject()
                 .put("extracted",event?.optInt("extracted",0) ?: 0)
+                .put("serverStored",event?.optInt("serverStored",0) ?: 0)
                 .put("cardNotFound",event?.optInt("cardNotFound",0) ?: 0)
                 .put("priceNotFound",event?.optInt("priceNotFound",0) ?: 0)
                 .put("otherRejected",event?.optInt("otherRejected",0) ?: 0)
@@ -621,8 +622,8 @@ private fun Trend2Browser() {
                                         samples.optJSONObject(index)?.let { it.optString("listingId") + "=" + it.optString("reason") }
                                     }.joinToString("، ")
                                 scannerMessage = reason + "؛ روابط " + event.optInt("scanned") +
-                                    "، مستخرج " + extracted + "، محفوظ " + event.optInt("stored") +
-                                    "، خصم مؤكد " + event.optInt("qualified") + "، فشل البطاقة " + cardMiss +
+                                    "، مستخرج " + extracted + "، حفظ محلي " + event.optInt("stored") +
+                                    "، قبل الخادم " + event.optInt("serverStored") + "، خصم مؤكد " + event.optInt("qualified") + "، فشل البطاقة " + cardMiss +
                                     "، فشل السعر " + priceMiss + "، غير محفوظ " + uploadMiss + sampleText
                                 recordBrowserEvent("انتهى ماسح Trendyol: " + scannerMessage)
                                 val terminalState=if(event.optString("reason") in setOf("USER_STOP","REMOTE_STOP")) "stopped" else "completed"
