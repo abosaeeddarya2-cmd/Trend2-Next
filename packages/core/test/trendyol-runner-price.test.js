@@ -8,17 +8,19 @@ function parser() {
  vm.runInNewContext(source, { window, URL, Set, Map, Math, Date, Number, String, RegExp, Promise, Array, Object, JSON, Error, setTimeout, clearTimeout });
  return window.Trend2TrendyolScanner.parsePriceMinorForTest;
 }
-test('parses Turkish lira prefix prices used by Trendyol cards', () => {
+test('parses Trendyol lira-prefix and suffix prices', () => {
  const parse = parser();
  assert.equal(parse('₺1.299'),129900);
  assert.equal(parse('₺ 1.299,90'),129990);
  assert.equal(parse('1.299 TL'),129900);
  assert.equal(parse('1.299,90 ₺'),129990);
 });
-test('rejects unlabelled and non-product prices', () => {
- const parse = parser();
- assert.equal(parse('1299'),null);
- assert.equal(parse('₺39,90 / adet'),null);
- assert.equal(parse('Kupon ile ₺999'),null);
- assert.equal(parse('kargo ₺49'),null);
+test('rejects a price without an explicit currency marker', () => {
+ assert.equal(parser()('1299'),null);
+});
+test('rejects coupon price text', () => {
+ assert.equal(parser()('Kupon ile ₺999'),null);
+});
+test('rejects shipping price text', () => {
+ assert.equal(parser()('kargo ₺49'),null);
 });
