@@ -11,7 +11,7 @@ internal object SearchUrlPolicy {
             .removeSurrounding("'", "'")
             .trim()
         require(value.isNotEmpty() && value.length <= 2048) { "رابط البحث فارغ أو أطول من 2048 حرفًا." }
-        require(!value.contains('\\n') && !value.contains('\\r') && !value.contains(' ')) {
+        require(!value.contains('\n') && !value.contains('\r') && !value.contains(' ')) {
             "يجب وضع رابط واحد صحيح في كل سطر."
         }
         val candidate = when {
