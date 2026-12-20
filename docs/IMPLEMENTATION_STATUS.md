@@ -27,7 +27,8 @@ This status separates source implementation, automated checks, build artifacts, 
 | Amazon TR / Hepsiburada / Teknosa / MediaMarkt scanners | NOT IMPLEMENTED / NOT READY | Source approval and dedicated adapters/fixtures/live checks are absent. |
 | Production product image worker | NOT IMPLEMENTED | UI shows real stored image URLs if present; no server image-fetch worker exists. |
 | Price-history drop alerts | PARTIAL — TRENDYOL MANUAL FLOW | Confirmed same-offer price history is compared with latest/highest baseline, bounded to at most two D1 history rows per listing; no scheduled cycle or all-store alerts. |
-| Saved-link once/continuous rotation | IMPLEMENTED IN SOURCE / NOT DEVICE-TESTED | On confirmed end-of-page, Android can advance from the current URL, open the next enabled saved link and restart the visible scanner. Once stops at wrap; continuous waits scanIntervalMinutes between cycles. |\n| Server-side scheduler / background / 24×7 runner | NOT IMPLEMENTED | No SCAN_QUEUE server runner or Android foreground service is enabled; cycles stop when the app/page is hidden or the process is stopped. |
+| Saved-link once/continuous rotation | IMPLEMENTED IN SOURCE / NOT DEVICE-TESTED | On confirmed end-of-page, Android can advance from the current URL, open the next enabled saved link and restart the visible scanner. Once stops at wrap; continuous waits scanIntervalMinutes between cycles. |
+| Server-side scheduler / background / 24×7 runner | NOT IMPLEMENTED | No SCAN_QUEUE server runner or Android foreground service is enabled; cycles stop when the app/page is hidden or the process is stopped. |
 | Physical-device, battery, Doze and long-run tests | NOT RUN | Requires deployed Cloudflare environment and physical Android device. |
 
 ## Seven-section parity
