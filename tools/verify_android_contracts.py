@@ -22,6 +22,7 @@ checks = {
     "android_bulk_links_preflight_store_origin_and_secure_scheme": "val allowedHosts = targetStore.origins" in source and "uri.scheme == \"https\"" in source and "uri.host.lowercase() in allowedHosts" in source,
     "android_bulk_links_report_save_and_refresh_failures_separately": "لكن تعذّر تحديث القائمة بعد الحفظ" in source and "linksBusy = false" in source,
     "android_backup_export_has_busy_and_cancel_feedback": "backupBusy" in source and "تم إلغاء اختيار مكان حفظ النسخة" in source and "pendingBackupEnvelope = \"\"" in source,
+    "android_image_policy_discloses_unpublished_fetch_worker": 'field.key == "imageAfterMatch"' in source and "عامل جلب الصور غير منشور" in source,
     "store_activation_can_be_saved_before_scan_readiness": "يمكن حفظ تفعيل المتجر كإعداد" in source,
     "renderer_death_recreates_the_webview": "onRenderProcessGone" in source and "webViewGeneration += 1" in source and "key(webViewGeneration)" in source,
     "safe_browsing_enabled": "settings.safeBrowsingEnabled = true" in source,
