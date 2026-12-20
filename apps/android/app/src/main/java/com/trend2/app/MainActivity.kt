@@ -103,6 +103,7 @@ private fun Trend2Browser() {
     }
     var keepScreenOn by remember { mutableStateOf(browserPrefs.getBoolean("keep_screen_on", false)) }
     var desktopMode by remember { mutableStateOf(browserPrefs.getBoolean("desktop_mode", false)) }
+    var pageZoomPercent by remember { mutableFloatStateOf(browserPrefs.getFloat("page_zoom", 100f).coerceIn(50f, 200f)) }
     var selectedPanelTab by remember { mutableStateOf(panelPrefs.getString("activeTab", "control") ?: "control") }
     var bulkLinkUrls by remember { mutableStateOf("") }
     var bulkLinkLabels by remember { mutableStateOf("") }
@@ -201,11 +202,15 @@ private fun Trend2Browser() {
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
 
-    LaunchedEffect(keepScreenOn, desktopMode) {
+    LaunchedEffect(keepScreenOn, desktopMode, pageZoomPercent) {
         browserPrefs.edit()
             .putBoolean("keep_screen_on", keepScreenOn)
             .putBoolean("desktop_mode", desktopMode)
+            .putFloat("page_zoom", pageZoomPercent)
             .apply()
+    }
+    LaunchedEffect(pageZoomPercent, webView) {
+        webView?.settings?.textZoom = pageZoomPercent.toInt().coerceIn(50, 200)
     }
 
     LaunchedEffect(desktopMode, webView) {
