@@ -1,45 +1,52 @@
 # Trend2 Next — implementation and verification status
 
-Updated: 2026-12-20 (Europe/Istanbul) — Android update flow added
+Updated: 2026-12-20 (Europe/Istanbul) — GitHub CI debug APK build completed
 
-This is an honest status snapshot for the initial rebuild foundation. `PASS` means the named automated check actually ran; it does not mean the whole app is production-ready.
+This status distinguishes source implementation, automated tests, build outputs and live deployment. PASS for an automated check does not mean the whole product is production-ready.
 
 | Area | Status | Evidence / limitation |
 |---|---|---|
-| Shared store profile catalog | PASS | Five built-in stores have independent settings profiles and identical common configuration controls. |
-| Custom store profile CRUD | PASS (automated) | Add as `BROWSE_ONLY`, archive and restore; custom origins cannot collide with active built-ins. |
-| Dynamic settings schema | PASS (source) / PARTIAL (runtime) | Mini App and Android render server-provided schema fields; Android includes an explicit registry refresh button. Android compilation/device verification is not run. |
-| Per-store search-link management | PASS (automated) | Add, validate origin, list, enable, disable, reorder and delete. |
-| Price qualification core | PASS (automated) | Integer minor-unit thresholds, evidence checks and exact listing/seller/variant/condition/currency/price-basis matching. |
-| Outbox state machine | PASS (automated) | Durable row before enqueue, receipt required for sent, uncertain is not auto-resent, 12-item 5+5+2 core test. |
-| Telegram Mini App HMAC validation | PASS (unit test) | Uses Telegram's documented WebAppData HMAC derivation and independent known vector. Live Telegram authentication not tested. |
-| Telegram bot webhook | PASS (mocked) | Secret, owner allowlist, update dedupe and basic commands; no live bot token/webhook configured. |
-| Telegram delivery consumer | PASS (mocked) | Receipt, rate-limit retry and uncertain behavior tested; no live Telegram delivery. |
-| D1 migration | PASS (SQLite compatibility test) | Schema, foreign keys, unique links, leases/fencing, outbox and update dedupe. D1 remote deployment not tested. |
-| Worker API | PASS (unit tests) / NOT DEPLOYED | Test handler covers profile, settings, links, devices and command gating. Cloudflare account not connected. |
-| Android native browser + overlay | PARTIAL / NOT BUILT | Compose source is present; standalone Kotlin parser reports no syntax diagnostics. Gradle/Android SDK and AndroidX dependencies are unavailable here; no APK and no physical phone test. |
-| Android device pairing and settings sync | PARTIAL / NOT DEVICE-TESTED | HTTPS API, Keystore-backed token and explicit refresh source implemented; device round-trip not run. |
-| Android in-app upgrade flow | PASS (source contracts) / NOT DEVICE-TESTED | HTTPS manifest, increasing version code, package identity, SHA-256, APK package/version inspection, bounded HTTPS redirects, FileProvider and Package Installer handoff; no APK or device upgrade test yet. |
-| Trendyol scanner adapter | NOT IMPLEMENTED / NOT READY | Store profile remains `FIXTURES_REQUIRED`; scan remains disabled. |
-| Amazon TR scanner adapter | NOT IMPLEMENTED / NOT READY | Store profile remains `SOURCE_APPROVAL_REQUIRED`; scan remains disabled. |
-| Hepsiburada/Teknosa/MediaMarkt scanner adapters | NOT IMPLEMENTED / NOT READY | Configuration profiles exist; no production adapters or approved routes. |
-| Image worker / SSRF-safe retrieval | NOT IMPLEMENTED | Core only creates an image job after qualification and durable persistence; worker fetcher absent. |
-| Backup/restore | NOT IMPLEMENTED | No app backup/restore UI or encrypted backup flow in this rebuild yet. |
-| Continuous scanner scheduler | NOT IMPLEMENTED | `SCAN_QUEUE` intentionally absent; `/api/v1/commands scan_start` fails closed. |
-| Performance / battery / long-run tests | NOT RUN | Requires Android device and deployed runner. |
+| Shared store profile catalog | PASS | Five built-in stores have independent settings profiles and common configuration controls. |
+| Custom store profile CRUD | PASS (automated) | Add as `BROWSE_ONLY`, archive and restore; custom origins are unique. |
+| Dynamic settings schema | PASS (source/contracts) / PARTIAL (runtime) | Mini App and Android render server-provided schema fields; phone sync not device-tested. |
+| Per-store search-link management | PASS (automated) | Add, validate origin, list, enable/disable, reorder and delete. |
+| Price qualification core | PASS (automated) | Integer minor-unit thresholds, evidence validation and exact offer identity checks. |
+| Outbox state machine | PASS (automated) | Durable row before enqueue, receipt required for sent, uncertain is not blindly resent. |
+| Telegram Mini App HMAC validation | PASS (unit test) | Telegram WebAppData HMAC derivation and independent known vector; live Telegram auth not tested. |
+| Telegram bot webhook | PASS (mocked) / NOT DEPLOYED | Secret, owner allowlist, update dedupe and basic commands; live bot/webhook not configured. |
+| Telegram delivery consumer | PASS (mocked) / NOT LIVE | Receipt, retry and uncertain behavior tested; no live Telegram delivery. |
+| D1 migration | PASS (SQLite compatibility test) / NOT REMOTE | Local SQLite validation only; no remote Cloudflare D1 has been created or migrated. |
+| Worker API | PASS (unit tests) / NOT DEPLOYED | Store, settings, links, device and command-gating handlers tested; no Cloudflare account deployment. |
+| Arabic Cloudflare server package | PASS (packaged) / NOT DEPLOYED | Server ZIP, deploy scripts, webhook helper and Arabic deployment guide packaged; owner must configure account/D1/secrets. |
+| Android native browser + overlay source | PASS (Gradle debug compile) / NOT DEVICE-TESTED | GitHub Actions built the debug APK; physical WebView/overlay/touch/lifecycle behavior still needs a phone test. |
+| Android debug APK | PASS (built and artifact uploaded) | Package ID `com.trend2.app`, APK signature check and SHA-256 passed in GitHub Actions. Debug signing only. |
+| Android device pairing and settings sync | PARTIAL / NOT DEVICE-TESTED | HTTPS API, Keystore-backed token and conflict logic implemented; real device round-trip not run. |
+| Android in-app upgrade flow | PASS (source/static contracts) / NOT DEVICE-TESTED | HTTPS manifest, same package, monotonic version, SHA-256, package/version validation and Package Installer handoff; signed-release upgrade not tested. |
+| Persistent signed Android release | NOT PUBLISHED | Release workflow exists, but owner must create a permanent keystore and configure five GitHub Actions secrets, including expected certificate SHA-256. |
+| Trendyol scanner adapter | NOT IMPLEMENTED / NOT READY | Profile remains `FIXTURES_REQUIRED`; scan is disabled. |
+| Amazon TR scanner adapter | NOT IMPLEMENTED / NOT READY | Profile remains `SOURCE_APPROVAL_REQUIRED`; scan is disabled. |
+| Hepsiburada/Teknosa/MediaMarkt adapters | NOT IMPLEMENTED / NOT READY | Configuration profiles exist; no approved source/routes or production adapters. |
+| Image worker / SSRF-safe retrieval | NOT IMPLEMENTED | Core gates image job creation, but no production image-fetch worker is present. |
+| Backup/restore | NOT IMPLEMENTED | No encrypted backup/restore flow in this rebuild yet. |
+| Continuous scanner scheduler | NOT IMPLEMENTED | `SCAN_QUEUE` intentionally absent; scan command fails closed. |
+| Performance / battery / long-run tests | NOT RUN | Requires deployed runner and physical Android device. |
 
 ## Automated verification
 
 Run `npm run verify` from the repository root.
 
-Current result:
-- JavaScript syntax checks: PASS.
+Latest CI result:
+- JavaScript syntax and generated Android catalog consistency: PASS.
 - Node test suite: **45/45 PASS**.
 - Android static integration contracts: **28/28 PASS**.
 - SQLite migration validation: PASS.
-- Android Gradle build: NOT RUN (no Gradle wrapper/system Gradle and no Android SDK in this environment).
-- Live Worker/Telegram/store/browser tests: NOT RUN.
+- Operations configuration/deployment-script checks: PASS.
+- Android Gradle debug APK build: PASS in GitHub Actions.
+- APK package identity, debug signature verification, SHA-256 and artifact upload: PASS.
+- Source and Cloudflare server ZIP artifacts: PASS.
 
-## Release rule
+## Deployment and release boundaries
 
-Do not describe this foundation as a fully functioning price tracker. It is a modular control-plane and core foundation with intentionally disabled scanners. A store becomes `SCAN_READY` only after an adapter exists, its source/routes are approved, fixtures pass, end-to-end tests pass, and a resource budget is measured.
+Cloudflare has not been deployed, and the Telegram bot has not been connected to a live webhook. The staging D1 database ID is still a placeholder. No real store scraper is enabled. The APK delivered from CI is debug-signed and must not be used as a production upgrade baseline.
+
+A store can become `SCAN_READY` only after a reviewed adapter exists, its data source/routes are permitted and documented, fixtures and end-to-end tests pass, and a measured resource/rollback plan exists. Do not claim 24/7 operation before the scheduler and device/server long-run tests pass.
