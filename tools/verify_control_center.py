@@ -8,6 +8,7 @@ mini_js = Path("apps/miniapp/app.js").read_text(encoding="utf-8")
 worker = Path("apps/worker/src/index.js").read_text(encoding="utf-8")
 repository = Path("apps/worker/src/repository.js").read_text(encoding="utf-8")
 migration = Path("apps/worker/migrations/0001_initial.sql").read_text(encoding="utf-8")
+device_preferences_migration = Path("apps/worker/migrations/0002_device_preferences.sql").read_text(encoding="utf-8")
 
 tabs = {
     "control": "التحكم",
@@ -52,6 +53,16 @@ checks.update({
     "server_has_durable_event_log": "CREATE TABLE IF NOT EXISTS event_log" in migration and "INSERT INTO event_log" in repository,
     "scanner_start_remains_fail_closed": "if (!env.SCAN_QUEUE)" in worker and "SCAN_ENGINE_NOT_CONFIGURED" in worker,
     "image_policy_remains_after_match_only": "imageAfterMatch" in android and "imageAfterMatch cannot be disabled" in Path("packages/core/src/settings.js").read_text(encoding="utf-8"),
+    "device_preferences_have_foreign_key_migration": "CREATE TABLE IF NOT EXISTS device_preferences" in device_preferences_migration and "REFERENCES devices(device_id) ON DELETE CASCADE" in device_preferences_migration,
+    "worker_has_owner_scoped_device_preferences": "getDevicePreferencesForOwner" in repository and "updateDevicePreferencesForOwner" in repository and "/preferences" in worker,
+    "worker_has_paired_device_preference_endpoint": "'/api/v1/device/preferences'" in worker and "actor.actorType !== 'device'" in worker,
+    "worker_device_preferences_use_revision_conflicts": "DEVICE_PREFERENCES_CONFLICT" in repository and "expectedRevision" in repository,
+    "telegram_lists_device_preferences_per_paired_device": "device.preferences" in mini_js and "device.preferences_revision" in mini_js,
+    "telegram_saves_revisioned_device_preferences": "'/devices/' + device.device_id + '/preferences'" in mini_js and "expectedRevision" in mini_js,
+    "telegram_exposes_screen_desktop_night_zoom_and_card_size": all(field in mini_js for field in ("keepScreenOn", "desktopMode", "websiteNightMode", "pageZoomPercent", "cardScalePercent", "panelWidthDp", "panelExpanded")),
+    "android_reads_device_preferences_from_worker": '"/api/v1/device/preferences"' in android and "fetchRemoteDevicePreferences" in android,
+    "android_pushes_revisioned_device_preferences_to_worker": "updateRemoteDevicePreferences" in android and "devicePreferencesRevision" in android,
+    "android_applies_remote_panel_and_display_settings": all(field in android for field in ("applyRemoteDevicePreferences", "panelExpanded", "panelWidthDp", "resetPanelPositionAt")),
 })
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():
