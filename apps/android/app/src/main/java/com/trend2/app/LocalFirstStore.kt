@@ -149,6 +149,21 @@ internal class LocalFirstStore(context: Context) {
             .put("cycleCount", cycles).put("wrapped", wrapped)
     }
 
+    fun alignCursorToRemoteLink(storeId: String, remoteLinkId: String, cycleCount: Long): Boolean = synchronized(lock) {
+        if (remoteLinkId.isBlank()) return@synchronized false
+        val row = (0 until readLinks().length()).mapNotNull { readLinks().optJSONObject(it) }
+            .firstOrNull {
+                it.optString("storeId") == storeId &&
+                    (it.optString("remoteId") == remoteLinkId || it.optString("linkId") == remoteLinkId) &&
+                    it.optString("syncState") != "pending_delete"
+            } ?: return@synchronized false
+        check(prefs.edit()
+            .putString("cursor:" + storeId, row.optString("localId"))
+            .putLong("cycle:" + storeId, cycleCount.coerceAtLeast(0L))
+            .commit()) { "LOCAL_CURSOR_SYNC_FAILED" }
+        true
+    }
+
     fun cursorInfo(storeId: String): JSONObject = synchronized(lock) {
         val enabled = listLinks(storeId).filter { it.optBoolean("enabled", true) }
         val last = prefs.getString("cursor:" + storeId, "").orEmpty()
