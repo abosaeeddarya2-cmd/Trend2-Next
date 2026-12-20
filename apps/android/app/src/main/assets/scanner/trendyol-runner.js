@@ -1,11 +1,12 @@
 (function () {
   'use strict';
-  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.1') return;
+  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.2') return;
 
   var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
   var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,.p-card-chldrn-cntnr,.prdct-cntnr-wrppr,.p-card-wrppr,[data-testid="product-card"],[data-testid*="product-card"],article';
   var CURRENT_PRICE_SELECTORS = [
-    '.prc-box-dscntd','[class*="prc-box-dscntd"]','.prc-dsc','.prc-dscntd',
+    '.prc-box-dscntd','[class*="prc-box-dscntd"]','.prc-dsc','.prc-dscntd','.product-price-container .prc-dsc',
+    '.price-promotion-container .prc-box-dscntd','.discountedPriceBox .prc-box-dscntd',
     '.prc-box-sllng','[class*="prc-box-sllng"]','[class*="sellingPrice"]',
     '[class*="price-current"]','[class*="priceCurrent"]','[data-testid*="current-price"]','[data-testid*="currentPrice"]',
     '[data-testid*="sale-price"]','[data-testid*="discounted-price"]','[data-testid*="salePrice"]',
@@ -13,7 +14,7 @@
     '[class*="price-box-current"]','[class*="price__current"]','[data-testid*="price"]','[itemprop="price"]'
   ];
   var ORIGINAL_PRICE_SELECTORS = [
-    '.prc-box-orgnl','[class*="prc-box-orgnl"]','.prc-orgnl','[class*="originalPrice"]','[class*="oldPrice"]',
+    '.prc-box-orgnl','[class*="prc-box-orgnl"]','.prc-orgnl','.prc-org','[class*="originalPrice"]','[class*="oldPrice"]',
     '[class*="price-original"]','[data-testid*="original-price"]','[data-testid*="originalPrice"]',
     '[data-testid*="list-price"]','[data-testid*="previous-price"]','[data-original-price]',
     '[data-list-price]','[data-old-price]','[data-previous-price]','[class*="old-price"]','[class*="strikethrough"]','del','s'
@@ -183,28 +184,45 @@
     var best = null;
     var bestScore = -Infinity;
     var depth = 0;
-    while (node && node !== document.body && depth < 12) {
+    while (node && node !== document.body && depth < 14) {
       node = node.parentElement;
       depth++;
-      if (!node) break;
-      if (isHidden(node)) continue;
+      if (!node || isHidden(node)) continue;
       var ids = uniqueProductIds(node);
-      if (ids.length > 1) break;
-      if (ids.length !== 1 || ids[0] !== expectedId) continue;
+      if (ids.indexOf(expectedId) < 0) {
+        // A multi-product list wrapper is not a product card. Keep the best child card found so far.
+        if (ids.length > 1) break;
+        continue;
+      }
       var className = '';
       try { className = String(node.className && node.className.baseVal || node.className || '').toLowerCase(); } catch (_) {}
-      var text = String(node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+      var testId = '';
+      try { testId = String(node.getAttribute('data-testid') || '').toLowerCase(); } catch (_) {}
+      var strongBoundary = /(?:^|\\s)(?:p-card-chldrn-cntnr|p-card-wrppr|product-card|productcard|product-card-wrapper)(?:\\s|$)/i.test(className) ||
+        /product-card/.test(testId);
+      var explicitCardSelector = false;
+      try { explicitCardSelector = typeof node.matches === 'function' && node.matches(CARD_SELECTOR); } catch (_) {}
+      var mediumBoundary = /(?:^|\\s)(?:prdct-cntnr-wrppr|product-card-container)(?:\\s|$)/i.test(className) ||
+        (typeof node.matches === 'function' && node.matches('article'));
+      if (!strongBoundary && !mediumBoundary && !explicitCardSelector && ids.length !== 1) {
+        if (ids.length > 1) break;
+        continue;
+      }
       var score = 0;
-      if (/(?:p-card|product|card|item)/i.test(className)) score += 18;
-      if (node.querySelector('img')) score += 4;
-      if (node.querySelector('h3,[class*="name"],[class*="title"],[data-testid*="product-title"]')) score += 7;
-      if (CURRENT_PRICE_SELECTORS.some(function (selector) { try { return !!node.querySelector(selector); } catch (_) { return false; } })) score += 24;
-      if (/(?:\d[\d.,\s]*\s*(?:TL|₺)|(?:TL|₺)\s*\d)/i.test(text)) score += 9;
-      if (text.length >= 18 && text.length <= 1200) score += 3;
-      score -= depth * 1.5;
+      if (/p-card-chldrn-cntnr/i.test(className)) score += 42;
+      if (/p-card-wrppr/i.test(className)) score += 38;
+      if (/product-card|productcard/i.test(className) || /product-card/.test(testId)) score += 34;
+      if (/prdct-cntnr-wrppr/i.test(className)) score += 18;
+      if (node.querySelector('img')) score += 6;
+      if (node.querySelector('h3,.prdct-desc-cntnr-name,[class*="prdct-desc"],[class*="name"],[class*="title"],[data-testid*="product-title"]')) score += 10;
+      if (CURRENT_PRICE_SELECTORS.some(function (selector) { try { return !!node.querySelector(selector); } catch (_) { return false; } })) score += 30;
+      var text = String(node.innerText || node.textContent || '').replace(/\\s+/g, ' ').trim();
+      if (/(?:\\d[\\d.,\\s]*\\s*(?:TL|₺)|(?:TL|₺)\\s*\\d)/i.test(text)) score += 10;
+      if (text.length >= 18 && text.length <= 1400) score += 3;
+      score -= depth * 1.25;
       if (score > bestScore) { best = node; bestScore = score; }
-      // A price-bearing, product-specific node is normally the most reliable card boundary.
-      if (score >= 42 && depth >= 2) break;
+      // Prefer the nearest explicit product card. Never climb into the page's multi-card grid.
+      if (strongBoundary && CURRENT_PRICE_SELECTORS.some(function (selector) { try { return !!node.querySelector(selector); } catch (_) { return false; } })) break;
     }
     return best;
   }
@@ -275,7 +293,7 @@
     var discount = readBadge(card);
     if (discount == null) discount = fallbackDiscount(card);
     var titleNode = null;
-    try { titleNode = card.querySelector('h3,[class*="product-name"],[class*="productName"],[class*="title"],[data-testid*="product-title"]'); } catch (_) {}
+    try { titleNode = card.querySelector('h3,.prdct-desc-cntnr-name,[class*="prdct-desc-cntnr-name"],[class*="product-name"],[class*="productName"],[class*="title"],[data-testid*="product-title"]'); } catch (_) {}
     var title = String((anchor.getAttribute('aria-label') || anchor.getAttribute('title') ||
       (titleNode && (titleNode.innerText || titleNode.textContent)) || anchor.innerText || anchor.textContent || 'Trendyol product'))
       .replace(/\s+/g,' ').trim().slice(0,240);
@@ -302,7 +320,7 @@
   function event(type, extra) {
     try {
       if (window.Trend2NativeScanner && typeof window.Trend2NativeScanner.onEvent === 'function') {
-        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.1.0'},extra || {})));
+        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.1.2'},extra || {})));
       }
     } catch (_) {}
   }
@@ -351,15 +369,40 @@
   function cleanup() {
     try { document.removeEventListener('visibilitychange',onVisibilityChange); } catch (_) {}
   }
+  function enterPause(state, reason) {
+    if (!state || !state.running || state.paused) return;
+    state.paused = true;
+    state.pauseStartedAt = Date.now();
+    state.pauseReason = reason || 'USER_PAUSE';
+    event('paused',Object.assign({pauseReason:state.pauseReason},progressPayload(state)));
+  }
+  function tryResume(state) {
+    if (!state || !state.running || !state.paused || state.manualPaused || state.visibilityPaused) return false;
+    var pausedFor = Math.max(0,Date.now() - (state.pauseStartedAt || Date.now()));
+    // A hidden WebView is never scanned. Exclude that interval from session and lazy-card retry clocks.
+    state.startedAt += pausedFor;
+    state.lastNewProductAt += pausedFor;
+    state.discoveredAt.forEach(function (seenAt,id) { state.discoveredAt.set(id,seenAt + pausedFor); });
+    state.nextAttemptAt.forEach(function (retryAt,id) { state.nextAttemptAt.set(id,retryAt + pausedFor); });
+    state.paused = false;
+    state.pauseStartedAt = 0;
+    state.pauseReason = '';
+    var waiter = state.resumeWaiter;
+    state.resumeWaiter = null;
+    if (typeof waiter === 'function') waiter();
+    event('resumed',progressPayload(state));
+    return true;
+  }
   function pause() {
-    if (!run || !run.running || run.paused) return false;
-    run.paused = true;
+    if (!run || !run.running || run.manualPaused) return false;
+    run.manualPaused = true;
+    enterPause(run,'USER_PAUSE');
     return true;
   }
   function resume() {
-    if (!run || !run.running || !run.paused) return false;
-    run.paused = false;
-    if (typeof run.resumeWaiter === 'function') run.resumeWaiter();
+    if (!run || !run.running || !run.manualPaused) return false;
+    run.manualPaused = false;
+    tryResume(run);
     return true;
   }
   function stop(reason) {
@@ -370,7 +413,14 @@
     return true;
   }
   function onVisibilityChange() {
-    if (run && run.running && document.visibilityState !== 'visible') stop('PAGE_HIDDEN');
+    if (!run || !run.running) return;
+    if (document.visibilityState !== 'visible') {
+      run.visibilityPaused = true;
+      enterPause(run,'PAGE_HIDDEN');
+    } else {
+      run.visibilityPaused = false;
+      tryResume(run);
+    }
   }
   function pendingRetryCount(state) {
     var pendingCount = 0;
@@ -394,15 +444,17 @@
     var buffer = [];
     var bottomStable = 0;
     while (state.running) {
+      if (document.visibilityState !== 'visible') {
+        state.visibilityPaused = true;
+        enterPause(state,'PAGE_HIDDEN');
+      }
       if (state.paused) {
-        event('paused',progressPayload(state));
         await new Promise(function (resolve) { state.resumeWaiter = resolve; });
         state.resumeWaiter = null;
         if (!state.running) break;
-        event('resumed',progressPayload(state));
       }
+      if (document.visibilityState !== 'visible') continue;
       if (Date.now() - state.startedAt >= state.maxDurationMs) { state.reason='TIME_BUDGET_REACHED'; break; }
-      if (document.visibilityState !== 'visible') { state.reason='PAGE_HIDDEN'; break; }
       if (challengeDetected()) { state.reason='CHALLENGE_DETECTED'; break; }
       var host = String(location.hostname || '').toLowerCase();
       if (host !== 'www.trendyol.com' && host !== 'trendyol.com') { state.reason='STORE_HOST_CHANGED'; break; }
@@ -553,7 +605,7 @@
     run = {
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
       speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps,maxDurationMs:duration,
-      startedAt:Date.now(),lastNewProductAt:Date.now(),discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
+      startedAt:Date.now(),lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
     document.addEventListener('visibilitychange',onVisibilityChange);
     event('started',{sessionId:run.sessionId,speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps});
@@ -567,9 +619,9 @@
 
   window.Trend2TrendyolScanner = {
     parsePriceMinorForTest:function (value) { return amountMinor(value,false); },
-    version:'0.1.1',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    version:'0.1.2',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
-      return run ? {running:run.running,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
+      return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }
   };
 }());
