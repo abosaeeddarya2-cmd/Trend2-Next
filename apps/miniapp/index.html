@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <title>Trend2 Next</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div><div class="eyebrow">MULTI-STORE MONITOR</div><h1>Trend2 <span>Next</span></h1></div>
+    <div id="connection" class="status-pill"><i></i> جاري الاتصال</div>
+  </header>
+  <main>
+    <section class="hero card">
+      <div><div class="eyebrow">لوحة التحكم الموحدة</div><h2>كل المتاجر، إعدادات مستقلة</h2><p>اختر المتجر وعدّل إعداداته. التغييرات تحفظ بإصدار مؤكد وتظهر في تطبيق Android وTelegram من المخطط نفسه.</p></div>
+      <div class="hero-stats"><div><strong id="store-count">—</strong><span>متاجر معرفة</span></div><div><strong id="ready-count">—</strong><span>محركات جاهزة</span></div></div>
+    </section>
+
+    <section class="section-head"><div><h2>المتاجر</h2><p>افتح بطاقة المتجر لتعديل إعداداته المستقلة.</p></div><button id="add-store" class="primary">＋ إضافة متجر</button></section>
+    <div id="store-grid" class="store-grid"><div class="loading card">تحميل قائمة المتاجر…</div></div>
+
+    <section id="settings-panel" class="card settings-panel hidden">
+      <div class="panel-head"><div><div class="eyebrow">إعدادات خاصة بالمتجر</div><h2 id="settings-title">—</h2><p id="settings-description"></p></div><button id="close-settings" class="icon-btn" aria-label="إغلاق">✕</button></div>
+      <div id="readiness-banner" class="readiness"></div>
+      <div class="settings-actions"><button id="enable-store" class="primary">تفعيل المتجر</button><button id="reset-settings" class="secondary">إعادة الافتراضيات</button></div>
+      <div id="settings-form" class="settings-form"></div>
+      <div class="links-box">
+        <div class="links-title"><div><strong>روابط هذا المتجر</strong><p>تُحفظ منفصلة عن روابط بقية المتاجر.</p></div><span id="link-count" class="tag">0 / 100</span></div>
+        <form id="link-form" class="link-form"><input id="link-url" type="url" placeholder="https://…" required><input id="link-label" type="text" maxlength="100" placeholder="اسم الرابط"><button class="secondary" type="submit">إضافة رابط</button></form>
+        <div id="links-list" class="links-list"><span class="muted">اختر متجرًا لعرض روابطه.</span></div>
+      </div>
+      <div class="save-row"><span id="save-state" class="muted">لم تُعدّل الإعدادات</span><button id="save-settings" class="primary">حفظ الإعدادات</button></div>
+      <div class="danger-zone"><div><strong>إزالة إعدادات المتجر</strong><p>تعطيل وأرشفة ملف الإعدادات. لا يحذف السجل التاريخي أو تنبيهات المنتجات.</p></div><button id="archive-store" class="danger">أرشفة</button></div>
+    </section>
+
+    <section class="section-head"><div><h2>قواعد إدارة المتاجر</h2><p>إضافة الإعدادات لا تعني السماح بالفحص الآلي.</p></div></section>
+    <section class="card device-panel">
+      <div><div class="eyebrow">ANDROID DEVICE LINK</div><h2>ربط تطبيق Android</h2><p>أنشئ رمز اقتران مؤقتًا من Telegram، ثم أدخله في تطبيق Trend2 Next. الرمز صالح لخمس دقائق ويُستخدم مرة واحدة.</p></div>
+      <div class="device-actions"><button id="create-pair-code" class="primary">إنشاء رمز اقتران</button><code id="pair-code">—</code><span id="pair-expiry" class="muted"></span></div>
+      <div id="devices-list" class="devices-list"></div>
+    </section>
+    <section class="rules card">
+      <div><b>إضافة أو تعديل متجر</b><p>تتم من الخادم وتظهر تلقائيًا في الواجهتين دون بناء APK جديد.</p></div>
+      <div><b>محرك جديد</b><p>يحتاج Adapter مستقلًا ومصدر بيانات معتمدًا واختبارات قبل تفعيل الفحص.</p></div>
+      <div><b>إزالة متجر</b><p>الأرشفة توقفه وتحافظ على سجله؛ إعادة التفعيل لا تشغّل الفحص تلقائيًا.</p></div>
+    </section>
+    <footer>Trend2 Next · إعدادات موحدة · المنطقة الزمنية Europe/Istanbul</footer>
+  </main>
+  <dialog id="add-dialog" class="modal">
+    <form id="add-form" method="dialog">
+      <div class="panel-head"><div><div class="eyebrow">متجر جديد</div><h2>إضافة تعريف متجر</h2></div><button type="button" id="cancel-add" class="icon-btn">✕</button></div>
+      <label>المعرّف الداخلي<input name="id" required pattern="[a-z][a-z0-9_]{2,39}" placeholder="new_store"></label>
+      <label>اسم المتجر<input name="name" required maxlength="80" placeholder="اسم المتجر"></label>
+      <label>النطاقات (كل نطاق في سطر، HTTPS فقط)<textarea name="origins" rows="3" required placeholder="https://www.example.com"></textarea></label>
+      <p class="muted">سيُضاف المتجر بحالة BROWSE_ONLY. هذا لا يبرمج ماسحًا جديدًا ولا يتيح تجاوز سياسات الموقع.</p>
+      <button class="primary block" type="submit">إضافة ملف المتجر</button>
+      <div id="add-error" class="error"></div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" class="toast hidden"></div>
+</body>
+</html>

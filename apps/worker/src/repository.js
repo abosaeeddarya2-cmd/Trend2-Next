@@ -1,0 +1,297 @@
+import { BUILTIN_STORES, defaultSettingsFor, settingsSchemaFor } from '../../../packages/core/src/catalog.js';
+import { validateStoreSettings } from '../../../packages/core/src/settings.js';
+
+function json(value) { return JSON.stringify(value); }
+function parse(value, fallback) { try { return JSON.parse(value); } catch { return fallback; } }
+const nowIso = () => new Date().toISOString();
+
+export class D1StoreRepository {
+  constructor(db) { this.db = db; }
+  async seedBuiltins() {
+    const now = nowIso();
+    for (const store of BUILTIN_STORES) {
+      await this.db.prepare(`INSERT OR IGNORE INTO store_profiles
+        (store_id,name,origins_json,readiness,adapter_id,adapter_version,supported_modes_json,schema_json,settings_json,settings_version,archived,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,1,0,?,?)`)
+        .bind(store.id, store.name, json(store.origins), store.readiness, store.adapterId, store.adapterVersion,
+          json(store.supportedModes), json(store), json(defaultSettingsFor(store)), now, now).run();
+    }
+  }
+  fromRow(row) {
+    if (!row) return null;
+    const schema = parse(row.schema_json, {});
+    return {
+      storeId: row.store_id, name: row.name, origins: parse(row.origins_json, []), readiness: row.readiness,
+      adapterId: row.adapter_id, adapterVersion: row.adapter_version,
+      supportedModes: parse(row.supported_modes_json, []), configurationModes: schema.configurationModes ?? ['advertised_discount', 'price_history_drop'], settings: parse(row.settings_json, {}),
+      settingsVersion: row.settings_version, archived: Boolean(row.archived),
+      settingsSchema: settingsSchemaFor(schema), routeRules: schema.routeRules ?? [],
+      currency: schema.currency ?? 'TRY', country: schema.country ?? 'TR', description: schema.description ?? '',
+    };
+  }
+  async get(storeId, includeArchived = false) {
+    const row = await this.db.prepare('SELECT * FROM store_profiles WHERE store_id=? AND (?=1 OR archived=0)').bind(storeId, includeArchived ? 1 : 0).first();
+    return this.fromRow(row);
+  }
+  async list(includeArchived = false) {
+    const result = await this.db.prepare('SELECT * FROM store_profiles WHERE (?=1 OR archived=0) ORDER BY name').bind(includeArchived ? 1 : 0).all();
+    return (result.results ?? []).map((row) => this.fromRow(row));
+  }
+  async updateSettings(storeId, patch, expectedVersion) {
+    const profile = await this.get(storeId);
+    if (!profile) return { ok: false, status: 404, error: 'STORE_NOT_FOUND' };
+    if (expectedVersion !== profile.settingsVersion) return { ok: false, status: 409, error: 'VERSION_CONFLICT', currentVersion: profile.settingsVersion };
+    const schema = parse((await this.db.prepare('SELECT schema_json FROM store_profiles WHERE store_id=?').bind(storeId).first())?.schema_json, {});
+    const validated = validateStoreSettings(schema, { ...profile.settings, ...patch });
+    if (!validated.ok) return { ok: false, status: 400, error: 'INVALID_SETTINGS', details: validated.errors };
+    const now = nowIso();
+    const update = await this.db.prepare(`UPDATE store_profiles SET settings_json=?, settings_version=settings_version+1, updated_at=?
+      WHERE store_id=? AND settings_version=? AND archived=0`)
+      .bind(json(validated.value), now, storeId, expectedVersion).run();
+    if ((update.meta?.changes ?? 0) !== 1) {
+      const latest = await this.get(storeId);
+      return { ok: false, status: 409, error: 'VERSION_CONFLICT', currentVersion: latest?.settingsVersion ?? null };
+    }
+    return { ok: true, profile: await this.get(storeId) };
+  }
+  async archive(storeId) {
+    const result = await this.db.prepare(`UPDATE store_profiles SET archived=1, settings_json=json_set(settings_json,'$.enabled',json('false')),
+      settings_version=settings_version+1, updated_at=? WHERE store_id=? AND archived=0`).bind(nowIso(), storeId).run();
+    return (result.meta?.changes ?? 0) === 1;
+  }
+  async restore(storeId) {
+    const result = await this.db.prepare(`UPDATE store_profiles SET archived=0, settings_json=json_set(settings_json,'$.enabled',json('false')),
+      settings_version=settings_version+1, updated_at=? WHERE store_id=? AND archived=1`).bind(nowIso(), storeId).run();
+    return (result.meta?.changes ?? 0) === 1;
+  }
+
+
+  async createPairCode(ownerTelegramId) {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = crypto.getRandomValues(new Uint8Array(14));
+    const code = [...bytes].map((b) => alphabet[b % alphabet.length]).join('');
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+    const codeHash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const now = new Date(); const expires = new Date(now.getTime() + 5 * 60_000);
+    await this.db.prepare('INSERT INTO device_pair_codes(code_hash,owner_telegram_id,expires_at,created_at) VALUES(?,?,?,?)')
+      .bind(codeHash, String(ownerTelegramId), expires.toISOString(), now.toISOString()).run();
+    return { code, expiresAt: expires.toISOString() };
+  }
+  async redeemPairCode(code, deviceName) {
+    if (typeof code !== 'string' || !/^[A-HJ-NP-Z2-9]{14}$/.test(code)) return { ok: false, error: 'PAIR_CODE_INVALID' };
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+    const codeHash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const record = await this.db.prepare('SELECT * FROM device_pair_codes WHERE code_hash=?').bind(codeHash).first();
+    if (!record || record.used_at || new Date(record.expires_at).getTime() < Date.now() || record.attempts >= 5) return { ok: false, error: 'PAIR_CODE_EXPIRED_OR_INVALID' };
+    const updated = await this.db.prepare('UPDATE device_pair_codes SET used_at=? WHERE code_hash=? AND used_at IS NULL AND attempts<5 AND expires_at>?')
+      .bind(nowIso(), codeHash, nowIso()).run();
+    if ((updated.meta?.changes ?? 0) !== 1) return { ok: false, error: 'PAIR_CODE_ALREADY_USED' };
+    const raw = crypto.getRandomValues(new Uint8Array(32));
+    const token = [...raw].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const tokenDigest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+    const tokenHash = [...new Uint8Array(tokenDigest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const deviceId = crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + 90 * 86400_000).toISOString();
+    await this.db.prepare(`INSERT INTO devices(device_id,owner_telegram_id,device_name,token_hash,status,expires_at,created_at,last_seen_at)
+      VALUES(?,?,?, ?,'active',?,?,?)`)
+      .bind(deviceId, record.owner_telegram_id, String(deviceName ?? 'Android').slice(0, 80), tokenHash, expiresAt, nowIso(), nowIso()).run();
+    return { ok: true, device: { deviceId, deviceName: String(deviceName ?? 'Android').slice(0, 80), expiresAt }, token };
+  }
+  async authenticateDevice(token) {
+    if (typeof token !== 'string' || token.length < 32 || token.length > 256) return { ok: false, reason: 'DEVICE_TOKEN_INVALID' };
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+    const tokenHash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const row = await this.db.prepare(`SELECT device_id,owner_telegram_id FROM devices
+      WHERE token_hash=? AND status='active' AND expires_at>?`).bind(tokenHash, nowIso()).first();
+    if (!row) return { ok: false, reason: 'DEVICE_SESSION_EXPIRED_OR_REVOKED' };
+    await this.db.prepare('UPDATE devices SET last_seen_at=? WHERE device_id=?').bind(nowIso(), row.device_id).run();
+    return { ok: true, userId: String(row.owner_telegram_id), deviceId: row.device_id, actorType: 'device' };
+  }
+  async listDevices(ownerTelegramId) {
+    const result = await this.db.prepare(`SELECT device_id,device_name,status,expires_at,created_at,last_seen_at FROM devices WHERE owner_telegram_id=? ORDER BY created_at DESC`).bind(String(ownerTelegramId)).all();
+    return result.results ?? [];
+  }
+  async revokeDevice(ownerTelegramId, deviceId) {
+    const result = await this.db.prepare(`UPDATE devices SET status='revoked' WHERE owner_telegram_id=? AND device_id=? AND status='active'`).bind(String(ownerTelegramId), deviceId).run();
+    return (result.meta?.changes ?? 0) === 1;
+  }
+
+  async acquireScanLease({ storeId, linkId, ownerId, ttlSeconds = 30 }) {
+    if (!Number.isInteger(ttlSeconds) || ttlSeconds < 5 || ttlSeconds > 600) return { ok: false, error: 'LEASE_TTL_INVALID' };
+    const now = new Date(); const nowText = now.toISOString();
+    const expires = new Date(now.getTime() + ttlSeconds * 1000).toISOString();
+    const lease = await this.db.prepare(`INSERT INTO scan_leases(store_id,link_id,owner_id,fencing_token,expires_at,updated_at)
+      VALUES(?,?,?,1,?,?)
+      ON CONFLICT(store_id,link_id) DO UPDATE SET
+        owner_id=excluded.owner_id,
+        fencing_token=CASE WHEN scan_leases.expires_at<=excluded.updated_at THEN scan_leases.fencing_token+1 ELSE scan_leases.fencing_token END,
+        expires_at=excluded.expires_at, updated_at=excluded.updated_at
+      WHERE scan_leases.expires_at<=excluded.updated_at OR scan_leases.owner_id=excluded.owner_id
+      RETURNING fencing_token,expires_at`).bind(storeId, linkId, ownerId, expires, nowText).first();
+    return lease ? { ok: true, lease: { storeId, linkId, ownerId, fencingToken: lease.fencing_token, expiresAt: lease.expires_at } } : { ok: false, error: 'LEASE_HELD' };
+  }
+  async renewScanLease({ storeId, linkId, ownerId, fencingToken, ttlSeconds = 30 }) {
+    if (!Number.isInteger(ttlSeconds) || ttlSeconds < 5 || ttlSeconds > 600) return { ok: false, error: 'LEASE_TTL_INVALID' };
+    const now = new Date(); const nowText = now.toISOString();
+    const expires = new Date(now.getTime() + ttlSeconds * 1000).toISOString();
+    const result = await this.db.prepare(`UPDATE scan_leases SET expires_at=?,updated_at=?
+      WHERE store_id=? AND link_id=? AND owner_id=? AND fencing_token=? AND expires_at>?
+      RETURNING fencing_token,expires_at`).bind(expires, nowText, storeId, linkId, ownerId, fencingToken, nowText).first();
+    return result ? { ok: true, lease: { storeId, linkId, ownerId, fencingToken: result.fencing_token, expiresAt: result.expires_at } } : { ok: false, error: 'LEASE_LOST' };
+  }
+  async releaseScanLease({ storeId, linkId, ownerId, fencingToken }) {
+    const result = await this.db.prepare('DELETE FROM scan_leases WHERE store_id=? AND link_id=? AND owner_id=? AND fencing_token=?')
+      .bind(storeId, linkId, ownerId, fencingToken).run();
+    return { ok: (result.meta?.changes ?? 0) === 1, error: 'LEASE_LOST' };
+  }
+  async enqueueOutbox({ eventId, idempotencyKey, listingKey = null, payload }) {
+    if (!eventId || !idempotencyKey || !payload || typeof payload !== 'object') return { ok: false, error: 'OUTBOX_FIELDS_REQUIRED' };
+    const now = nowIso();
+    const result = await this.db.prepare(`INSERT OR IGNORE INTO delivery_outbox(event_id,idempotency_key,listing_key,payload_json,state,created_at,updated_at)
+      VALUES(?,?,?,?,'pending',?,?)`).bind(eventId, idempotencyKey, listingKey, json(payload), now, now).run();
+    return { ok: (result.meta?.changes ?? 0) === 1, duplicate: (result.meta?.changes ?? 0) === 0 };
+  }
+  async claimOutboxEvent(eventId, workerId, leaseSeconds = 45) {
+    if (!eventId || !workerId || !Number.isInteger(leaseSeconds) || leaseSeconds < 5 || leaseSeconds > 600) return { ok: false, error: 'OUTBOX_CLAIM_ARGUMENTS_INVALID' };
+    const now = new Date(); const nowText = now.toISOString();
+    const leaseExpires = new Date(now.getTime() + leaseSeconds * 1000).toISOString();
+    await this.db.prepare(`UPDATE delivery_outbox SET state='uncertain',lease_id=NULL,lease_expires_at=NULL,last_error='CLAIM_LEASE_EXPIRED_RESULT_UNKNOWN',updated_at=?
+      WHERE event_id=? AND state='claimed' AND lease_expires_at<=?`).bind(nowText, eventId, nowText).run();
+    const row = await this.db.prepare(`UPDATE delivery_outbox SET state='claimed',lease_id=?,lease_expires_at=?,attempts=attempts+1,updated_at=?
+      WHERE event_id=? AND state IN ('pending','retry') AND (next_attempt_at IS NULL OR next_attempt_at<=?)
+      RETURNING event_id,idempotency_key,listing_key,payload_json,state,attempts,lease_id,lease_expires_at`)
+      .bind(workerId, leaseExpires, nowText, eventId, nowText).first();
+    if (row) return { ok: true, record: { ...row, payload: parse(row.payload_json, null) } };
+    const current = await this.db.prepare('SELECT state,lease_expires_at,next_attempt_at FROM delivery_outbox WHERE event_id=?').bind(eventId).first();
+    if (current?.state === 'claimed' && current.lease_expires_at) {
+      const delay = Math.max(1, Math.ceil((new Date(current.lease_expires_at).getTime() - Date.now()) / 1000));
+      if (delay > 0) return { ok: false, error: 'OUTBOX_LEASE_ACTIVE', retryAfter: delay };
+    }
+    if (current?.state === 'retry' && current.next_attempt_at) {
+      const delay = Math.max(1, Math.ceil((new Date(current.next_attempt_at).getTime() - Date.now()) / 1000));
+      if (delay > 0) return { ok: false, error: 'OUTBOX_RETRY_NOT_DUE', retryAfter: delay };
+    }
+    return { ok: false, error: 'OUTBOX_NOT_CLAIMABLE' };
+  }
+  async claimOutboxBatch({ workerId, limit = 5, leaseSeconds = 30 }) {
+    if (!workerId || !Number.isInteger(limit) || limit < 1 || limit > 20 || !Number.isInteger(leaseSeconds) || leaseSeconds < 5 || leaseSeconds > 600) {
+      return { ok: false, error: 'OUTBOX_CLAIM_ARGUMENTS_INVALID' };
+    }
+    const now = new Date(); const nowText = now.toISOString();
+    const leaseExpires = new Date(now.getTime() + leaseSeconds * 1000).toISOString();
+    // A timed-out send may already have reached Telegram. Expired claims become uncertain, never auto-resend.
+    await this.db.prepare(`UPDATE delivery_outbox SET state='uncertain',lease_id=NULL,lease_expires_at=NULL,last_error='CLAIM_LEASE_EXPIRED_RESULT_UNKNOWN',updated_at=?
+      WHERE state='claimed' AND lease_expires_at<=?`).bind(nowText, nowText).run();
+    const result = await this.db.prepare(`WITH candidates AS (
+        SELECT event_id FROM delivery_outbox WHERE state IN ('pending','retry') AND (next_attempt_at IS NULL OR next_attempt_at<=?)
+        ORDER BY created_at ASC LIMIT ?
+      )
+      UPDATE delivery_outbox SET state='claimed',lease_id=?,lease_expires_at=?,attempts=attempts+1,updated_at=?
+      WHERE event_id IN (SELECT event_id FROM candidates) AND state IN ('pending','retry')
+      RETURNING event_id,idempotency_key,listing_key,payload_json,state,attempts,lease_id,lease_expires_at`)
+      .bind(nowText, limit, workerId, leaseExpires, nowText).all();
+    return { ok: true, records: (result.results ?? []).map((item) => ({ ...item, payload: parse(item.payload_json, null) })) };
+  }
+  async transitionOutbox({ eventId, workerId, nextState, receipt = null, error = null, nextAttemptAt = null }) {
+    const allowed = new Set(['sent', 'retry', 'uncertain', 'dead_letter']);
+    if (!allowed.has(nextState)) return { ok: false, error: 'OUTBOX_TRANSITION_INVALID' };
+    if (nextState === 'sent' && !receipt?.messageId) return { ok: false, error: 'TELEGRAM_RECEIPT_REQUIRED' };
+    if (['uncertain', 'retry', 'dead_letter'].includes(nextState) && !error) return { ok: false, error: 'ERROR_REASON_REQUIRED' };
+    const now = nowIso();
+    const result = await this.db.prepare(`UPDATE delivery_outbox SET state=?,telegram_message_id=?,last_error=?,next_attempt_at=?,lease_id=NULL,lease_expires_at=NULL,updated_at=?
+      WHERE event_id=? AND state='claimed' AND lease_id=? AND lease_expires_at>?`)
+      .bind(nextState, receipt?.messageId == null ? null : String(receipt.messageId), error, nextAttemptAt, now, eventId, workerId, now).run();
+    return { ok: (result.meta?.changes ?? 0) === 1, error: 'OUTBOX_LEASE_LOST' };
+  }
+
+  async claimTelegramUpdate(updateId, chatId) {
+    const now = nowIso();
+    const result = await this.db.prepare(`INSERT OR IGNORE INTO telegram_updates(update_id,status,chat_id,created_at,updated_at)
+      VALUES(?,'processing',?,?,?)`).bind(Number(updateId), String(chatId ?? ''), now, now).run();
+    return (result.meta?.changes ?? 0) === 1;
+  }
+  async finishTelegramUpdate(updateId, { status, messageId = null, error = null }) {
+    if (!['sent', 'uncertain', 'rejected'].includes(status)) throw new Error('INVALID_TELEGRAM_UPDATE_STATE');
+    await this.db.prepare(`UPDATE telegram_updates SET status=?, message_id=?, last_error=?, updated_at=? WHERE update_id=? AND status='processing'`)
+      .bind(status, messageId == null ? null : String(messageId), error, nowIso(), Number(updateId)).run();
+  }
+
+  async getLinks(storeId) {
+    const result = await this.db.prepare('SELECT * FROM search_links WHERE store_id=? ORDER BY sort_order ASC, created_at ASC').bind(storeId).all();
+    return (result.results ?? []).map((r) => ({ linkId: r.link_id, storeId: r.store_id, url: r.url, label: r.label, enabled: Boolean(r.enabled), sortOrder: r.sort_order, pageType: r.page_type, state: r.state }));
+  }
+  async addLink({ storeId, url: rawUrl, label }) {
+    const store = await this.get(storeId);
+    if (!store) return { ok: false, error: 'STORE_NOT_FOUND' };
+    if (typeof rawUrl !== 'string' || rawUrl.length > 2048) return { ok: false, error: 'INVALID_URL' };
+    let url;
+    try { url = new URL(rawUrl); } catch { return { ok: false, error: 'INVALID_URL' }; }
+    if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) return { ok: false, error: 'UNSAFE_URL' };
+    const originAllowed = store.origins.some((origin) => {
+      try { return new URL(origin).hostname.toLowerCase() === url.hostname.toLowerCase(); } catch { return false; }
+    });
+    if (!originAllowed) return { ok: false, error: 'URL_STORE_MISMATCH' };
+    const count = await this.db.prepare('SELECT COUNT(*) AS count FROM search_links WHERE store_id=?').bind(storeId).first();
+    if ((count?.count ?? 0) >= store.settings.maxLinks) return { ok: false, error: 'MAX_LINKS_REACHED' };
+    url.hash = '';
+    const normalizedUrl = url.toString();
+    const linkId = crypto.randomUUID(); const now = nowIso();
+    const labelValue = typeof label === 'string' && label.trim() ? label.trim().slice(0, 100) : url.pathname;
+    const state = store.readiness === 'SCAN_READY' ? 'ROUTE_REVIEW_REQUIRED' : store.readiness;
+    try {
+      await this.db.prepare(`INSERT INTO search_links(link_id,store_id,url,normalized_url,label,enabled,sort_order,page_type,state,created_at,updated_at)
+        VALUES(?,?,?,?,?,1,?, 'unknown', ?, ?, ?)`)
+        .bind(linkId, storeId, normalizedUrl, normalizedUrl, labelValue, count?.count ?? 0, state, now, now).run();
+    } catch { return { ok: false, error: 'DUPLICATE_LINK' }; }
+    return { ok: true, link: { linkId, storeId, url: normalizedUrl, label: labelValue, enabled: true, sortOrder: count?.count ?? 0, pageType: 'unknown', state } };
+  }
+  async setLinkEnabled(linkId, enabled) {
+    if (typeof enabled !== 'boolean') return { ok: false, error: 'BOOLEAN_ENABLED_REQUIRED' };
+    const result = await this.db.prepare('UPDATE search_links SET enabled=?, updated_at=? WHERE link_id=?')
+      .bind(enabled ? 1 : 0, nowIso(), linkId).run();
+    if ((result.meta?.changes ?? 0) !== 1) return { ok: false, error: 'LINK_NOT_FOUND' };
+    return { ok: true };
+  }
+  async deleteLink(linkId) {
+    const result = await this.db.prepare('DELETE FROM search_links WHERE link_id=?').bind(linkId).run();
+    return (result.meta?.changes ?? 0) === 1;
+  }
+  async reorderLinks(storeId, linkIds) {
+    if (!Array.isArray(linkIds) || linkIds.length > 500 || new Set(linkIds).size !== linkIds.length) return { ok: false, error: 'INVALID_ORDER' };
+    const current = await this.getLinks(storeId);
+    if (current.length !== linkIds.length || current.some((x) => !linkIds.includes(x.linkId))) return { ok: false, error: 'ORDER_MISMATCH' };
+    const statements = linkIds.map((id, index) => this.db.prepare('UPDATE search_links SET sort_order=?, updated_at=? WHERE store_id=? AND link_id=?').bind(index, nowIso(), storeId, id));
+    await this.db.batch(statements);
+    return { ok: true, links: await this.getLinks(storeId) };
+  }
+
+  async addCustomProfile({ id, name, origins }) {
+    if (typeof id !== 'string' || !/^[a-z][a-z0-9_]{2,39}$/.test(id)) return { ok: false, error: 'INVALID_STORE_ID' };
+    if (typeof name !== 'string' || !name.trim() || name.length > 80) return { ok: false, error: 'INVALID_STORE_NAME' };
+    if (!Array.isArray(origins) || origins.length < 1 || origins.length > 10) return { ok: false, error: 'INVALID_ORIGINS' };
+    const normalized = [];
+    for (const origin of origins) {
+      let url;
+      try { url = new URL(origin); } catch { return { ok: false, error: 'INVALID_ORIGIN' }; }
+      if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash || (url.port && url.port !== '443')) return { ok: false, error: 'INVALID_ORIGIN' };
+      normalized.push(url.origin);
+    }
+    if (new Set(normalized).size !== normalized.length) return { ok: false, error: 'DUPLICATE_ORIGIN' };
+    const exists = await this.get(id, true);
+    if (exists) return { ok: false, error: 'STORE_ALREADY_EXISTS' };
+    // Archived profiles keep ownership of their origins too. Otherwise a second
+    // profile could claim the domain and make restoring the first ambiguous.
+    const existingProfiles = await this.list(true);
+    const occupied = new Set(existingProfiles.flatMap((profile) => profile.origins ?? []));
+    if (normalized.some((origin) => occupied.has(origin))) return { ok: false, error: 'ORIGIN_ALREADY_REGISTERED' };
+    const schema = { id, name: name.trim(), origins: normalized, readiness: 'BROWSE_ONLY', adapterId: null, adapterVersion: null, supportedModes: [], configurationModes: ['advertised_discount', 'price_history_drop'], defaultMode: 'price_history_drop', storeFields: [], routeRules: [], country: 'TR', currency: 'TRY' };
+    const settings = defaultSettingsFor(schema);
+    const now = nowIso();
+    try {
+      await this.db.prepare(`INSERT INTO store_profiles(store_id,name,origins_json,readiness,adapter_id,adapter_version,supported_modes_json,schema_json,settings_json,settings_version,archived,created_at,updated_at)
+        VALUES(?,?,?,'BROWSE_ONLY',NULL,NULL,'[]',?,?,1,0,?,?)`)
+        .bind(id, schema.name, json(normalized), json(schema), json(settings), now, now).run();
+    } catch { return { ok: false, error: 'STORE_ALREADY_EXISTS' }; }
+    return { ok: true, profile: await this.get(id) };
+  }
+}

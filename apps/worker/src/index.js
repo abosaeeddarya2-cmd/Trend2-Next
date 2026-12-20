@@ -1,0 +1,366 @@
+import { D1StoreRepository } from './repository.js';
+import { verifyTelegramInitData } from './auth.js';
+
+const seededDatabases = new WeakSet();
+
+const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'permissions-policy': 'camera=(), microphone=(), geolocation=()' };
+function secureAssetResponse(asset) {
+  const headers = new Headers(asset.headers);
+  headers.set('x-content-type-options', 'nosniff');
+  headers.set('referrer-policy', 'no-referrer');
+  headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=()');
+  headers.set('content-security-policy', "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://web.telegram.org https://telegram.org https://*.telegram.org");
+  return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
+}
+function response(data, status = 200) { return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS }); }
+async function readJson(request, maxBytes = 32_768) {
+  const announcedLength = Number(request.headers.get('content-length') ?? 0);
+  if (announcedLength > maxBytes) throw new Error('BODY_TOO_LARGE');
+  const text = await request.text();
+  if (new TextEncoder().encode(text).byteLength > maxBytes) throw new Error('BODY_TOO_LARGE');
+  try { return JSON.parse(text); } catch { throw new Error('INVALID_JSON'); }
+}
+
+function constantTimeEqual(left, right) {
+  if (typeof left !== 'string' || typeof right !== 'string' || left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i += 1) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return diff === 0;
+}
+
+async function sendTelegramMessage(env, chatId, text, replyMarkup = undefined) {
+  if (!env.TELEGRAM_BOT_TOKEN) throw new Error('TELEGRAM_BOT_TOKEN_MISSING');
+  const payload = { chat_id: chatId, text, disable_web_page_preview: true };
+  if (replyMarkup) payload.reply_markup = replyMarkup;
+  const responseFromTelegram = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  const result = await responseFromTelegram.json().catch(() => null);
+  if (!responseFromTelegram.ok || !result?.ok) {
+    const error = new Error(`TELEGRAM_SEND_REJECTED_${responseFromTelegram.status}`);
+    error.definitive = responseFromTelegram.ok || responseFromTelegram.status < 500;
+    throw error;
+  }
+  return result.result;
+}
+
+async function handleTelegramWebhook(request, env, repository) {
+  const supplied = request.headers.get('x-telegram-bot-api-secret-token') ?? '';
+  if (!env.TELEGRAM_WEBHOOK_SECRET || !constantTimeEqual(supplied, env.TELEGRAM_WEBHOOK_SECRET)) {
+    return response({ ok: false, error: 'WEBHOOK_SECRET_INVALID' }, 401);
+  }
+  let update;
+  try { update = await readJson(request, 64_000); } catch (error) { return response({ ok: false, error: error.message }, error.message === 'BODY_TOO_LARGE' ? 413 : 400); }
+  const updateId = Number(update?.update_id);
+  const message = update?.message ?? update?.edited_message;
+  const chatId = message?.chat?.id;
+  const userId = message?.from?.id == null ? '' : String(message.from.id);
+  const allowed = new Set(String(env.OWNER_TELEGRAM_IDS ?? '').split(',').map((x) => x.trim()).filter(Boolean));
+  if (!Number.isSafeInteger(updateId) || updateId < 0 || chatId == null || !allowed.has(userId)) return response({ ok: true, ignored: true });
+  const claimed = await repository.claimTelegramUpdate(updateId, chatId);
+  if (!claimed) return response({ ok: true, duplicate: true });
+  const text = String(message.text ?? '').trim();
+  const command = text.split(/\s+/, 1)[0].split('@', 1)[0].toLowerCase();
+  const miniAppUrl = typeof env.MINI_APP_URL === 'string' && env.MINI_APP_URL.startsWith('https://') ? env.MINI_APP_URL : null;
+  let reply = 'لم أفهم الأمر. استخدم /help لعرض الأوامر المتاحة.';
+  let markup;
+  try {
+    if (command === '/start' || command === '/help') {
+      reply = 'مرحبًا بك في Trend2 Next. يمكنك إدارة المتاجر والإعدادات وربط جهاز Android من لوحة Mini App.\n\nالأوامر:\n/menu — فتح لوحة التحكم\n/pair — إنشاء رمز ربط للهاتف\n/status — حالة ملفات المتاجر والخدمات';
+      if (miniAppUrl) markup = { inline_keyboard: [[{ text: 'فتح لوحة Trend2', web_app: { url: miniAppUrl } }]] };
+    } else if (command === '/menu') {
+      if (miniAppUrl) {
+        reply = 'افتح لوحة Trend2 لإدارة المتاجر والإعدادات والأجهزة.';
+        markup = { inline_keyboard: [[{ text: 'فتح لوحة Trend2', web_app: { url: miniAppUrl } }]] };
+      } else reply = 'رابط Mini App غير مضبوط بعد. أضف MINI_APP_URL بعد نشر الواجهة على HTTPS.';
+    } else if (command === '/pair') {
+      const pair = await repository.createPairCode(userId);
+      reply = `رمز ربط Android لمرة واحدة:\n${pair.code}\n\nصالح حتى ${pair.expiresAt}. أدخله داخل تطبيق Trend2 Next. لا تشاركه مع أي شخص.`;
+    } else if (command === '/status') {
+      const stores = await repository.list(false);
+      const ready = stores.filter((item) => item.readiness === 'SCAN_READY').length;
+      reply = `حالة Trend2 Next\nملفات المتاجر: ${stores.length}\nمحركات SCAN_READY: ${ready}\nماسح الخادم: غير مهيأ في هذا الإصدار.`;
+    }
+    const sent = await sendTelegramMessage(env, chatId, reply, markup);
+    await repository.finishTelegramUpdate(updateId, { status: 'sent', messageId: sent?.message_id ?? null });
+    return response({ ok: true, status: 'SENT' });
+  } catch (error) {
+    await repository.finishTelegramUpdate(updateId, { status: error.definitive ? 'rejected' : 'uncertain', error: String(error.message ?? 'TELEGRAM_SEND_FAILED').slice(0, 180) });
+    return response({ ok: false, error: error.definitive ? 'TELEGRAM_REJECTED' : 'TELEGRAM_RESULT_UNCERTAIN' }, 503);
+  }
+}
+
+export function createHandler({ repository, authorize }) {
+  return async function handle(request, env = {}) {
+    const url = new URL(request.url);
+    if (url.pathname === '/telegram/webhook' && request.method === 'POST') return handleTelegramWebhook(request, env, repository);
+    if (url.pathname === '/health' && request.method === 'GET') {
+      return response({ status: 'ok', service: 'trend2-next-api', version: '0.1.0', databaseConfigured: Boolean(repository), scannerConfigured: false, timestamp: new Date().toISOString() });
+    }
+    if (url.pathname === '/app-updates/android/stable' && request.method === 'GET') {
+      const versionCode = Number(env.ANDROID_UPDATE_VERSION_CODE);
+      const versionName = String(env.ANDROID_UPDATE_VERSION_NAME ?? '').trim();
+      const apkUrl = String(env.ANDROID_UPDATE_APK_URL ?? '').trim();
+      const sha256 = String(env.ANDROID_UPDATE_SHA256 ?? '').trim().toLowerCase();
+      const packageName = String(env.ANDROID_UPDATE_PACKAGE_NAME ?? 'com.trend2.app').trim();
+      const minSupportedVersionCode = Number(env.ANDROID_UPDATE_MIN_SUPPORTED_VERSION_CODE ?? 1);
+      if (!Number.isSafeInteger(versionCode) || versionCode < 2 || !versionName || !apkUrl || !/^[a-f0-9]{64}$/.test(sha256)) {
+        return response({ ok: false, error: 'UPDATE_NOT_PUBLISHED' }, 404);
+      }
+      let parsedApkUrl;
+      try { parsedApkUrl = new URL(apkUrl); } catch { return response({ ok: false, error: 'UPDATE_MANIFEST_INVALID' }, 503); }
+      if (parsedApkUrl.protocol !== 'https:' || parsedApkUrl.username || parsedApkUrl.password ||
+          packageName !== 'com.trend2.app' || !Number.isSafeInteger(minSupportedVersionCode) ||
+          minSupportedVersionCode < 1 || minSupportedVersionCode > versionCode || versionName.length > 40) {
+        return response({ ok: false, error: 'UPDATE_MANIFEST_INVALID' }, 503);
+      }
+      return response({
+        packageName, versionCode, versionName, apkUrl, sha256,
+        minSupportedVersionCode,
+        mandatory: String(env.ANDROID_UPDATE_MANDATORY ?? 'false').toLowerCase() === 'true',
+        releaseNotes: String(env.ANDROID_UPDATE_RELEASE_NOTES ?? '').slice(0, 2000)
+      });
+    }
+    if (!url.pathname.startsWith('/api/v1/')) {
+      if (env.ASSETS) return secureAssetResponse(await env.ASSETS.fetch(request));
+      return new Response('Trend2 Next API. Mini App assets are not bound.', { status: 404 });
+    }
+    if (url.pathname === '/api/v1/devices/enroll' && request.method === 'POST') {
+      try { const body = await readJson(request); const result = await repository.redeemPairCode(body.code, body.deviceName); return result.ok ? response(result, 201) : response(result, 400); }
+      catch (error) { return response({ ok: false, error: error.message }, 400); }
+    }
+    const actor = await authorize(request, env);
+    if (!actor?.ok) return response({ ok: false, error: 'UNAUTHORIZED', reason: actor?.reason ?? 'AUTH_REQUIRED' }, 401);
+    try {
+      if (url.pathname === '/api/v1/devices/pair-codes' && request.method === 'POST') {
+        const pair = await repository.createPairCode(actor.userId);
+        return response({ ok: true, ...pair }, 201);
+      }
+      if (url.pathname === '/api/v1/devices' && request.method === 'GET') {
+        return response({ ok: true, devices: await repository.listDevices(actor.userId) });
+      }
+      const revokeDeviceRoute = url.pathname.match(/^\/api\/v1\/devices\/([0-9a-f-]{36})$/i);
+      if (revokeDeviceRoute && request.method === 'DELETE') {
+        const revoked = await repository.revokeDevice(actor.userId, revokeDeviceRoute[1]);
+        return revoked ? response({ ok: true, status: 'REVOKED' }) : response({ ok: false, error: 'DEVICE_NOT_FOUND' }, 404);
+      }
+      if (url.pathname === '/api/v1/stores' && request.method === 'GET') {
+        return response({ ok: true, stores: await repository.list(url.searchParams.get('includeArchived') === '1') });
+      }
+      if (url.pathname === '/api/v1/stores' && request.method === 'POST') {
+        const body = await readJson(request);
+        const result = await repository.addCustomProfile(body);
+        return result.ok ? response(result, 201) : response(result, 400);
+      }
+      const storeRoute = url.pathname.match(/^\/api\/v1\/stores\/([a-z][a-z0-9_]{2,39})(?:\/(settings|restore))?$/);
+      if (storeRoute) {
+        const [, storeId, subroute] = storeRoute;
+        if (request.method === 'GET' && !subroute) {
+          const profile = await repository.get(storeId);
+          return profile ? response({ ok: true, profile }) : response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
+        }
+        if (request.method === 'PUT' && subroute === 'settings') {
+          const body = await readJson(request);
+          const headerVersion = request.headers.get('if-match');
+          const expectedVersion = Number(body.expectedVersion ?? (headerVersion ? headerVersion.replaceAll('"', '') : NaN));
+          if (!Number.isInteger(expectedVersion) || expectedVersion < 1) return response({ ok: false, error: 'EXPECTED_VERSION_REQUIRED' }, 428);
+          if (!body.settings || typeof body.settings !== 'object' || Array.isArray(body.settings)) return response({ ok: false, error: 'SETTINGS_OBJECT_REQUIRED' }, 400);
+          const result = await repository.updateSettings(storeId, body.settings, expectedVersion);
+          return result.ok ? response(result) : response(result, result.status ?? 400);
+        }
+        if (request.method === 'DELETE' && !subroute) {
+          const ok = await repository.archive(storeId);
+          return ok ? response({ ok: true, status: 'ARCHIVED' }) : response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
+        }
+        if (request.method === 'POST' && subroute === 'restore') {
+          const ok = await repository.restore(storeId);
+          return ok ? response({ ok: true, status: 'RESTORED_DISABLED' }) : response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
+        }
+      }
+      const linkListRoute = url.pathname.match(/^\/api\/v1\/stores\/([a-z][a-z0-9_]{2,39})\/links$/);
+      if (linkListRoute) {
+        const [, storeId] = linkListRoute;
+        if (request.method === 'GET') return response({ ok: true, links: await repository.getLinks(storeId) });
+        if (request.method === 'POST') {
+          const body = await readJson(request);
+          const result = await repository.addLink({ storeId, url: body.url, label: body.label });
+          return result.ok ? response(result, 201) : response(result, 400);
+        }
+      }
+      const deleteLinkRoute = url.pathname.match(/^\/api\/v1\/links\/([A-Za-z0-9_-]{6,80})$/);
+      if (deleteLinkRoute && request.method === 'DELETE') {
+        const deleted = await repository.deleteLink(deleteLinkRoute[1]);
+        return deleted ? response({ ok: true, status: 'DELETED' }) : response({ ok: false, error: 'LINK_NOT_FOUND' }, 404);
+      }
+      if (deleteLinkRoute && request.method === 'PATCH') {
+        const body = await readJson(request);
+        const updated = await repository.setLinkEnabled(deleteLinkRoute[1], body.enabled);
+        return updated.ok ? response({ ok: true, status: body.enabled ? 'ENABLED' : 'DISABLED' }) : response(updated, 404);
+      }
+      const reorderRoute = url.pathname.match(/^\/api\/v1\/stores\/([a-z][a-z0-9_]{2,39})\/links\/order$/);
+      if (reorderRoute && request.method === 'PUT') {
+        const body = await readJson(request);
+        const result = await repository.reorderLinks(reorderRoute[1], body.linkIds);
+        return result.ok ? response(result) : response(result, 400);
+      }
+      if (url.pathname === '/api/v1/commands' && request.method === 'POST') {
+        const body = await readJson(request);
+        if (!body || !['scan_start', 'scan_pause', 'scan_stop'].includes(body.action)) return response({ ok: false, error: 'ACTION_NOT_SUPPORTED' }, 400);
+        const store = body.storeId ? await repository.get(body.storeId) : null;
+        if (!store) return response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
+        if (body.action === 'scan_start' && (store.readiness !== 'SCAN_READY' || !store.settings.enabled)) {
+          return response({ ok: false, error: 'STORE_NOT_SCAN_READY', readiness: store.readiness }, 409);
+        }
+        // Scanner execution is intentionally not fabricated. A command is only accepted
+        // when a durable queue binding is configured and an adapter has passed release gates.
+        if (!env.SCAN_QUEUE) return response({ ok: false, error: 'SCAN_ENGINE_NOT_CONFIGURED' }, 503);
+        const commandId = crypto.randomUUID();
+        await env.SCAN_QUEUE.send({ commandId, actorId: actor.userId, ...body, createdAt: new Date().toISOString() });
+        return response({ ok: true, commandId, status: 'QUEUED' }, 202);
+      }
+      return response({ ok: false, error: 'NOT_FOUND' }, 404);
+    } catch (error) {
+      const status = error.message === 'BODY_TOO_LARGE' ? 413 : error.message === 'INVALID_JSON' ? 400 : 500;
+      return response({ ok: false, error: status === 500 ? 'INTERNAL_ERROR' : error.message }, status);
+    }
+  };
+}
+
+async function telegramAuthorizer(request, env, repository) {
+  const initData = request.headers.get('x-telegram-init-data');
+  if (initData) return verifyTelegramInitData(initData, env.TELEGRAM_BOT_TOKEN, env.OWNER_TELEGRAM_IDS);
+  const authorization = request.headers.get('authorization') ?? '';
+  const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+  return repository.authenticateDevice(token);
+}
+
+/** Persist first, then enqueue the event ID. A queue message never becomes the source of truth. */
+export async function enqueueQualifiedAlert(repository, deliveryQueue, alert) {
+  const result = await repository.enqueueOutbox(alert);
+  if (!result.ok) return { ok: false, persisted: false, error: 'OUTBOX_INSERT_FAILED' };
+  if (!result.duplicate && deliveryQueue) {
+    try {
+      await deliveryQueue.send({ eventId: alert.eventId });
+      return { ok: true, persisted: true, queued: true, duplicate: false };
+    } catch (error) {
+      // Durable outbox row remains pending for an operator/reconciler; never report it sent.
+      return { ok: false, persisted: true, queued: false, duplicate: false, error: `QUEUE_PUBLISH_FAILED:${String(error.message ?? 'unknown').slice(0, 100)}` };
+    }
+  }
+  return { ok: true, persisted: true, queued: false, duplicate: result.duplicate };
+}
+
+function buildDeliveryContent(payload, fallbackChatId) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('OUTBOX_PAYLOAD_INVALID');
+  const chatId = String(payload.chatId ?? fallbackChatId ?? '').trim();
+  if (!/^-?\d{1,30}$/.test(chatId)) throw new Error('TELEGRAM_CHAT_ID_INVALID');
+  let text = typeof payload.text === 'string' ? payload.text.trim() : '';
+  if (!text) {
+    const lines = [];
+    if (payload.title) lines.push(String(payload.title));
+    if (payload.storeName) lines.push(`المتجر: ${payload.storeName}`);
+    if (payload.currentPrice != null) lines.push(`السعر الحالي: ${payload.currentPrice}`);
+    if (payload.previousPrice != null) lines.push(`السعر السابق: ${payload.previousPrice}`);
+    if (payload.discountPercent != null) lines.push(`الخصم: ${payload.discountPercent}%`);
+    if (payload.dropPercent != null) lines.push(`هبوط السعر: ${payload.dropPercent}%`);
+    text = lines.join('\n');
+  }
+  if (!text || text.length > 3800) throw new Error('TELEGRAM_TEXT_INVALID');
+  const result = { chat_id: chatId, text, disable_web_page_preview: true };
+  let productUrl;
+  try { productUrl = new URL(payload.productUrl); } catch { productUrl = null; }
+  if (productUrl?.protocol === 'https:' && !productUrl.username && !productUrl.password) {
+    result.reply_markup = { inline_keyboard: [[{ text: 'عرض المنتج', url: productUrl.toString() }]] };
+  }
+  return result;
+}
+
+export async function processDeliveryMessage(message, env, repository, fetcher = fetch) {
+  const queueEvent = message?.body ?? message;
+  const eventId = queueEvent?.eventId;
+  if (typeof eventId !== 'string' || !eventId) {
+    message?.ack?.();
+    return { ok: false, state: 'rejected', error: 'EVENT_ID_REQUIRED' };
+  }
+  const workerId = crypto.randomUUID();
+  const claimed = await repository.claimOutboxEvent(eventId, workerId, 45);
+  if (!claimed.ok) {
+    if (['OUTBOX_LEASE_ACTIVE', 'OUTBOX_RETRY_NOT_DUE'].includes(claimed.error)) {
+      message?.retry?.({ delaySeconds: Math.max(1, Math.min(86_400, claimed.retryAfter ?? 30)) });
+      return { ok: false, state: 'deferred', error: claimed.error };
+    }
+    // Duplicate queue delivery for a sent/uncertain event is acknowledged, never force-resent.
+    message?.ack?.();
+    return { ok: false, state: 'not_claimable', error: claimed.error };
+  }
+  const fallbackChatId = env.TELEGRAM_CHAT_ID ?? String(env.OWNER_TELEGRAM_IDS ?? '').split(',')[0]?.trim();
+  let body;
+  try { body = buildDeliveryContent(claimed.record.payload, fallbackChatId); }
+  catch (error) {
+    await repository.transitionOutbox({ eventId, workerId, nextState: 'dead_letter', error: error.message });
+    message?.ack?.();
+    return { ok: false, state: 'dead_letter', error: error.message };
+  }
+  if (!env.TELEGRAM_BOT_TOKEN) {
+    await repository.transitionOutbox({ eventId, workerId, nextState: 'dead_letter', error: 'TELEGRAM_BOT_TOKEN_MISSING' });
+    message?.ack?.();
+    return { ok: false, state: 'dead_letter', error: 'TELEGRAM_BOT_TOKEN_MISSING' };
+  }
+  let telegramResponse;
+  try {
+    telegramResponse = await fetcher(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+  } catch (error) {
+    await repository.transitionOutbox({ eventId, workerId, nextState: 'uncertain', error: `NETWORK_RESULT_UNKNOWN:${String(error.message ?? 'fetch failed').slice(0, 120)}` });
+    message?.ack?.();
+    return { ok: false, state: 'uncertain' };
+  }
+  const apiResult = await telegramResponse.json().catch(() => null);
+  if (telegramResponse.status === 429) {
+    const retryAfter = Math.max(1, Math.min(86_400, Number(apiResult?.parameters?.retry_after) || 30));
+    const nextAttemptAt = new Date(Date.now() + retryAfter * 1000).toISOString();
+    const transitioned = await repository.transitionOutbox({ eventId, workerId, nextState: 'retry', error: 'TELEGRAM_RATE_LIMITED', nextAttemptAt });
+    if (transitioned.ok) message?.retry?.({ delaySeconds: retryAfter });
+    else message?.retry?.({ delaySeconds: retryAfter });
+    return { ok: false, state: 'retry', retryAfter };
+  }
+  if (telegramResponse.ok && apiResult?.ok === true && apiResult?.result?.message_id != null) {
+    const transitioned = await repository.transitionOutbox({ eventId, workerId, nextState: 'sent', receipt: { messageId: apiResult.result.message_id } });
+    if (transitioned.ok) {
+      message?.ack?.();
+      return { ok: true, state: 'sent', messageId: apiResult.result.message_id };
+    }
+    // Telegram may have accepted the message. If durable receipt recording fails, do not resend.
+    message?.ack?.();
+    return { ok: false, state: 'uncertain', error: 'RECEIPT_PERSISTENCE_FAILED' };
+  }
+  if (telegramResponse.status >= 500) {
+    await repository.transitionOutbox({ eventId, workerId, nextState: 'uncertain', error: `TELEGRAM_HTTP_${telegramResponse.status}_RESULT_UNKNOWN` });
+    message?.ack?.();
+    return { ok: false, state: 'uncertain' };
+  }
+  await repository.transitionOutbox({ eventId, workerId, nextState: 'dead_letter', error: `TELEGRAM_REJECTED_${telegramResponse.status}:${String(apiResult?.description ?? 'unknown').slice(0, 120)}` });
+  message?.ack?.();
+  return { ok: false, state: 'dead_letter' };
+}
+
+export default {
+  async fetch(request, env) {
+    if (!env.DB) return response({ ok: false, error: 'DATABASE_BINDING_MISSING' }, 503);
+    const repository = new D1StoreRepository(env.DB);
+    if (!seededDatabases.has(env.DB)) {
+      await repository.seedBuiltins();
+      seededDatabases.add(env.DB);
+    }
+    return createHandler({ repository, authorize: (req, e) => telegramAuthorizer(req, e, repository) })(request, env);
+  },
+  async queue(batch, env) {
+    if (!env.DB) { for (const message of batch.messages ?? []) message.retry?.({ delaySeconds: 60 }); return; }
+    const repository = new D1StoreRepository(env.DB);
+    for (const message of batch.messages ?? []) {
+      try { await processDeliveryMessage(message, env, repository); }
+      catch (error) { message.retry?.({ delaySeconds: 30 }); }
+    }
+  },
+};

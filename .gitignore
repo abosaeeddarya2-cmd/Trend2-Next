@@ -1,0 +1,33 @@
+# Node / tooling
+node_modules/
+coverage/
+.DS_Store
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+.secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+keystore.properties
+secrets.properties
+
+# Android / Gradle outputs
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+
+# Cloudflare local state
+.wrangler/
+
+# Generated release metadata (recreated by CI)
+apps/android/release-metadata.json

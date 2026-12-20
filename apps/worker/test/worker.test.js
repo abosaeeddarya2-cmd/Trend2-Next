@@ -1,0 +1,323 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHandler, processDeliveryMessage, enqueueQualifiedAlert } from '../src/index.js';
+import { StoreProfileRepository } from '../../../packages/core/src/settings.js';
+import { BUILTIN_STORES } from '../../../packages/core/src/catalog.js';
+
+class FakeRepository extends StoreProfileRepository {
+  constructor() { super(BUILTIN_STORES); this.links = new Map(); this.pairCodes = new Map(); this.devices = new Map(); this.telegramUpdates = new Map(); this.outbox = new Map(); }
+  async createPairCode(ownerTelegramId) { const code = 'ABCDEFGHJKLMNP'; this.pairCodes.set(code, String(ownerTelegramId)); return { code, expiresAt: new Date(Date.now() + 300000).toISOString() }; }
+  async redeemPairCode(code, deviceName) { const owner = this.pairCodes.get(code); if (!owner) return { ok: false, error: 'PAIR_CODE_EXPIRED_OR_INVALID' }; this.pairCodes.delete(code); const token = 'a'.repeat(64); const device = { deviceId: '12345678-1234-1234-1234-123456789012', deviceName, ownerTelegramId: owner }; this.devices.set(device.deviceId, device); return { ok: true, device, token }; }
+  async enqueueOutbox({ eventId, idempotencyKey, payload }) {
+    if ([...this.outbox.values()].some((x) => x.idempotencyKey === idempotencyKey)) return { ok: true, duplicate: true };
+    this.outbox.set(eventId, { state: 'pending', idempotencyKey, payload: structuredClone(payload) }); return { ok: true, duplicate: false };
+  }
+  async claimOutboxEvent(eventId, workerId) {
+    const item = this.outbox.get(eventId);
+    if (!item || !['pending', 'retry'].includes(item.state)) return { ok: false, error: 'OUTBOX_NOT_CLAIMABLE' };
+    item.state = 'claimed'; item.workerId = workerId;
+    return { ok: true, record: { event_id: eventId, payload: structuredClone(item.payload) } };
+  }
+  async transitionOutbox({ eventId, workerId, nextState, receipt = null, error = null, nextAttemptAt = null }) {
+    const item = this.outbox.get(eventId);
+    if (!item || item.state !== 'claimed' || item.workerId !== workerId) return { ok: false, error: 'OUTBOX_LEASE_LOST' };
+    item.state = nextState; item.receipt = receipt; item.error = error; item.nextAttemptAt = nextAttemptAt;
+    return { ok: true };
+  }
+  async claimTelegramUpdate(updateId, chatId) { if (this.telegramUpdates.has(updateId)) return false; this.telegramUpdates.set(updateId, { status: 'processing', chatId }); return true; }
+  async finishTelegramUpdate(updateId, update) { const item = this.telegramUpdates.get(updateId); if (item) Object.assign(item, update); }
+  async listDevices(owner) { return [...this.devices.values()].filter((d) => d.ownerTelegramId === String(owner)); }
+  async revokeDevice(owner, id) { const d = this.devices.get(id); if (!d || d.ownerTelegramId !== String(owner)) return false; this.devices.delete(id); return true; }
+  async getLinks(storeId) { return structuredClone(this.links.get(storeId) ?? []); }
+  async addLink({ storeId, url, label }) {
+    const store = this.get(storeId); if (!store) return { ok: false, error: 'STORE_NOT_FOUND' };
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || !store.origins.some((origin) => new URL(origin).hostname === parsed.hostname)) return { ok: false, error: 'URL_STORE_MISMATCH' };
+    const list = this.links.get(storeId) ?? [];
+    if (list.some((x) => x.url === url)) return { ok: false, error: 'DUPLICATE_LINK' };
+    const link = { linkId: `link_${list.length + 1}`, storeId, url, label: label || parsed.pathname, enabled: true, sortOrder: list.length, state: store.readiness };
+    this.links.set(storeId, [...list, link]); return { ok: true, link };
+  }
+  async setLinkEnabled(id, enabled) {
+    if (typeof enabled !== 'boolean') return { ok: false, error: 'BOOLEAN_ENABLED_REQUIRED' };
+    for (const [storeId, list] of this.links) {
+      const item = list.find((x) => x.linkId === id);
+      if (item) { item.enabled = enabled; this.links.set(storeId, list); return { ok: true }; }
+    }
+    return { ok: false, error: 'LINK_NOT_FOUND' };
+  }
+  async deleteLink(id) {
+    for (const [storeId, list] of this.links) {
+      const next = list.filter((x) => x.linkId !== id);
+      if (next.length !== list.length) { this.links.set(storeId, next); return true; }
+    }
+    return false;
+  }
+  async reorderLinks(storeId, ids) {
+    const list = this.links.get(storeId) ?? [];
+    if (!Array.isArray(ids) || ids.length !== list.length || new Set(ids).size !== ids.length || ids.some((id) => !list.some((x) => x.linkId === id))) return { ok: false, error: 'ORDER_MISMATCH' };
+    const ordered = ids.map((id, i) => ({ ...list.find((x) => x.linkId === id), sortOrder: i }));
+    this.links.set(storeId, ordered); return { ok: true, links: structuredClone(ordered) };
+  }
+}
+
+function setup() {
+  const repository = new FakeRepository();
+  const handler = createHandler({ repository, authorize: async (request) => request.headers.get('x-test-auth') === 'ok' ? { ok: true, userId: '100' } : { ok: false, reason: 'TEST_AUTH_REQUIRED' } });
+  const call = (path, options = {}) => handler(new Request(`https://worker.example${path}`, { ...options, headers: { 'x-test-auth': 'ok', ...(options.headers ?? {}) } }), {});
+  return { repository, handler, call };
+}
+
+test('health endpoint is public and accurately reports scanner not configured', async () => {
+  const { handler } = setup();
+  const response = await handler(new Request('https://worker.example/health'), {});
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.status, 'ok');
+  assert.equal(body.scannerConfigured, false);
+});
+
+test('API rejects unauthenticated calls', async () => {
+  const { handler } = setup();
+  const response = await handler(new Request('https://worker.example/api/v1/stores'), {});
+  assert.equal(response.status, 401);
+});
+
+test('store catalog endpoint lists all five independent stores', async () => {
+  const { call } = setup();
+  const response = await call('/api/v1/stores');
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.stores.length, 5);
+  assert.ok(body.stores.every((x) => x.settings && x.settingsSchema));
+});
+
+test('settings API requires expected version and rejects stale writes', async () => {
+  const { call } = setup();
+  const missing = await call('/api/v1/stores/trendyol/settings', { method: 'PUT', body: JSON.stringify({ settings: { speedLevel: 8 } }) });
+  assert.equal(missing.status, 428);
+  const first = await call('/api/v1/stores/trendyol/settings', { method: 'PUT', headers: { 'if-match': '1' }, body: JSON.stringify({ settings: { speedLevel: 8 }, expectedVersion: 1 }) });
+  assert.equal(first.status, 200);
+  assert.equal((await first.json()).profile.settings.speedLevel, 8);
+  const stale = await call('/api/v1/stores/trendyol/settings', { method: 'PUT', headers: { 'if-match': '1' }, body: JSON.stringify({ settings: { speedLevel: 9 }, expectedVersion: 1 }) });
+  assert.equal(stale.status, 409);
+});
+
+test('custom store can be added and is explicitly browse-only', async () => {
+  const { call } = setup();
+  const response = await call('/api/v1/stores', { method: 'POST', body: JSON.stringify({ id: 'custom_shop', name: 'Custom Shop', origins: ['https://shop.custom.example'] }) });
+  const body = await response.json();
+  assert.equal(response.status, 201);
+  assert.equal(body.profile.readiness, 'BROWSE_ONLY');
+  assert.equal(body.profile.settings.enabled, false);
+});
+
+test('store config archive and restore are reversible but do not re-enable scanning', async () => {
+  const { call } = setup();
+  const archived = await call('/api/v1/stores/amazon_tr', { method: 'DELETE' });
+  assert.equal(archived.status, 200);
+  assert.equal((await call('/api/v1/stores/amazon_tr')).status, 404);
+  const restored = await call('/api/v1/stores/amazon_tr/restore', { method: 'POST', body: '{}' });
+  assert.equal(restored.status, 200);
+  assert.equal((await restored.json()).status, 'RESTORED_DISABLED');
+});
+
+test('links are isolated per store and reject cross-store domains', async () => {
+  const { call } = setup();
+  const bad = await call('/api/v1/stores/trendyol/links', { method: 'POST', body: JSON.stringify({ url: 'https://www.amazon.com.tr/dp/B123', label: 'wrong store' }) });
+  assert.equal(bad.status, 400);
+  const good = await call('/api/v1/stores/trendyol/links', { method: 'POST', body: JSON.stringify({ url: 'https://www.trendyol.com/sr?q=phone', label: 'Phones' }) });
+  assert.equal(good.status, 201);
+  const body = await good.json();
+  assert.equal(body.link.storeId, 'trendyol');
+  const list = await call('/api/v1/stores/trendyol/links');
+  assert.equal((await list.json()).links.length, 1);
+  assert.equal((await call('/api/v1/stores/amazon_tr/links')).status, 200);
+  assert.equal((await (await call('/api/v1/stores/amazon_tr/links')).json()).links.length, 0);
+});
+
+test('per-store link settings can be enabled and disabled without changing another store', async () => {
+  const { call } = setup();
+  const created = await call('/api/v1/stores/trendyol/links', { method: 'POST', body: JSON.stringify({ url: 'https://www.trendyol.com/sr?q=test', label: 'Test' }) });
+  const linkId = (await created.json()).link.linkId;
+  const disabled = await call(`/api/v1/links/${linkId}`, { method: 'PATCH', body: JSON.stringify({ enabled: false }) });
+  assert.equal(disabled.status, 200);
+  assert.equal((await (await call('/api/v1/stores/trendyol/links')).json()).links[0].enabled, false);
+  const invalid = await call(`/api/v1/links/${linkId}`, { method: 'PATCH', body: JSON.stringify({ enabled: 'yes' }) });
+  assert.equal(invalid.status, 404);
+});
+
+test('scan command is blocked unless store is actually SCAN_READY and enabled', async () => {
+  const { call } = setup();
+  const result = await call('/api/v1/commands', { method: 'POST', body: JSON.stringify({ action: 'scan_start', storeId: 'trendyol' }) });
+  assert.equal(result.status, 409);
+  assert.equal((await result.json()).error, 'STORE_NOT_SCAN_READY');
+});
+
+test('even approved scan command is not accepted until a scan queue is configured', async () => {
+  const { repository } = setup();
+  const baseGet = repository.get.bind(repository);
+  repository.get = (id) => {
+    const profile = baseGet(id);
+    if (profile && id === 'trendyol') {
+      profile.readiness = 'SCAN_READY';
+      profile.settings.enabled = true;
+    }
+    return profile;
+  };
+  const handler = createHandler({ repository, authorize: async () => ({ ok: true, userId: '100' }) });
+  const response = await handler(new Request('https://worker.example/api/v1/commands', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'scan_start', storeId: 'trendyol' }) }), {});
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'SCAN_ENGINE_NOT_CONFIGURED');
+});
+
+test('pair code is created only by an authenticated owner and redeemed once', async () => {
+  const { call, handler } = setup();
+  const created = await call('/api/v1/devices/pair-codes', { method: 'POST', body: '{}' });
+  assert.equal(created.status, 201);
+  const { code } = await created.json();
+  const enroll = await handler(new Request('https://worker.example/api/v1/devices/enroll', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, deviceName: 'Android test' }) }), {});
+  assert.equal(enroll.status, 201);
+  const body = await enroll.json(); assert.equal(body.token.length, 64);
+  const replay = await handler(new Request('https://worker.example/api/v1/devices/enroll', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, deviceName: 'Replay' }) }), {});
+  assert.equal(replay.status, 400);
+});
+
+
+test('Telegram webhook validates secret and only replies to allowlisted owner', async () => {
+  const { handler, repository } = setup();
+  const payload = { update_id: 777, message: { from: { id: 100 }, chat: { id: 200 }, text: '/start' } };
+  const invalid = await handler(new Request('https://worker.example/telegram/webhook', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) }), { TELEGRAM_WEBHOOK_SECRET: 'right' });
+  assert.equal(invalid.status, 401);
+  const originalFetch = globalThis.fetch; let calls = 0; let sentBody;
+  globalThis.fetch = async (_url, init) => { calls += 1; sentBody = JSON.parse(init.body); return new Response(JSON.stringify({ ok: true, result: { message_id: 99 } }), { status: 200 }); };
+  try {
+    const response = await handler(new Request('https://worker.example/telegram/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'right' }, body: JSON.stringify(payload) }), {
+      TELEGRAM_WEBHOOK_SECRET: 'right', TELEGRAM_BOT_TOKEN: '123:token', OWNER_TELEGRAM_IDS: '100', MINI_APP_URL: 'https://mini.example/app'
+    });
+    assert.equal(response.status, 200);
+    assert.equal(calls, 1);
+    assert.equal(sentBody.chat_id, 200);
+    assert.equal(sentBody.reply_markup.inline_keyboard[0][0].web_app.url, 'https://mini.example/app');
+    assert.equal(repository.telegramUpdates.get(777).status, 'sent');
+    const duplicate = await handler(new Request('https://worker.example/telegram/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'right' }, body: JSON.stringify(payload) }), {
+      TELEGRAM_WEBHOOK_SECRET: 'right', TELEGRAM_BOT_TOKEN: '123:token', OWNER_TELEGRAM_IDS: '100', MINI_APP_URL: 'https://mini.example/app'
+    });
+    assert.equal((await duplicate.json()).duplicate, true);
+    assert.equal(calls, 1);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Telegram webhook ignores non-owner updates without disclosing bot state', async () => {
+  const { handler } = setup();
+  const payload = { update_id: 778, message: { from: { id: 999 }, chat: { id: 999 }, text: '/status' } };
+  const response = await handler(new Request('https://worker.example/telegram/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'right' }, body: JSON.stringify(payload) }), { TELEGRAM_WEBHOOK_SECRET: 'right', OWNER_TELEGRAM_IDS: '100' });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).ignored, true);
+});
+
+
+test('delivery queue marks sent only after a Telegram message receipt', async () => {
+  const { repository } = setup();
+  repository.outbox.set('evt-send', { state: 'pending', payload: { chatId: '200', title: 'Phone', currentPrice: '100 TRY', discountPercent: 80, productUrl: 'https://shop.example/p/1' } });
+  let acked = false; let retried = false; let requestBody;
+  const message = { body: { eventId: 'evt-send' }, ack() { acked = true; }, retry() { retried = true; } };
+  const result = await processDeliveryMessage(message, { TELEGRAM_BOT_TOKEN: '123:token' }, repository, async (_url, init) => {
+    requestBody = JSON.parse(init.body);
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 314 } }), { status: 200 });
+  });
+  assert.equal(result.state, 'sent');
+  assert.equal(repository.outbox.get('evt-send').state, 'sent');
+  assert.equal(repository.outbox.get('evt-send').receipt.messageId, 314);
+  assert.equal(requestBody.chat_id, '200');
+  assert.equal(requestBody.reply_markup.inline_keyboard[0][0].url, 'https://shop.example/p/1');
+  assert.equal(acked, true);
+  assert.equal(retried, false);
+});
+
+test('delivery queue marks unknown network outcomes uncertain and never automatically resends', async () => {
+  const { repository } = setup();
+  repository.outbox.set('evt-uncertain', { state: 'pending', payload: { chatId: '200', text: 'alert' } });
+  let acked = false; let retry = false;
+  const message = { body: { eventId: 'evt-uncertain' }, ack() { acked = true; }, retry() { retry = true; } };
+  const result = await processDeliveryMessage(message, { TELEGRAM_BOT_TOKEN: '123:token' }, repository, async () => { throw new Error('socket closed'); });
+  assert.equal(result.state, 'uncertain');
+  assert.equal(repository.outbox.get('evt-uncertain').state, 'uncertain');
+  assert.equal(acked, true);
+  assert.equal(retry, false);
+  const duplicate = await processDeliveryMessage(message, { TELEGRAM_BOT_TOKEN: '123:token' }, repository, async () => { throw new Error('must not run'); });
+  assert.equal(duplicate.error, 'OUTBOX_NOT_CLAIMABLE');
+});
+
+test('delivery queue obeys Telegram 429 retry_after and records retry scheduling', async () => {
+  const { repository } = setup();
+  repository.outbox.set('evt-429', { state: 'pending', payload: { chatId: '200', text: 'alert' } });
+  let delay = 0;
+  const message = { body: { eventId: 'evt-429' }, ack() {}, retry(options) { delay = options.delaySeconds; } };
+  const result = await processDeliveryMessage(message, { TELEGRAM_BOT_TOKEN: '123:token' }, repository, async () =>
+    new Response(JSON.stringify({ ok: false, parameters: { retry_after: 17 }, description: 'Too Many Requests' }), { status: 429 }));
+  assert.equal(result.state, 'retry');
+  assert.equal(delay, 17);
+  assert.equal(repository.outbox.get('evt-429').state, 'retry');
+  assert.ok(repository.outbox.get('evt-429').nextAttemptAt);
+});
+
+
+test('qualified alert is durably saved before its event ID is published to delivery queue', async () => {
+  const { repository } = setup(); const published = [];
+  const queue = { async send(message) { published.push(message); } };
+  const alert = { eventId: 'evt-enqueue', idempotencyKey: 'store_listing_cycle_event', listingKey: 'listing-1', payload: { chatId: '200', text: 'price alert' } };
+  const result = await enqueueQualifiedAlert(repository, queue, alert);
+  assert.equal(result.persisted, true);
+  assert.equal(result.queued, true);
+  assert.equal(repository.outbox.get('evt-enqueue').state, 'pending');
+  assert.deepEqual(published, [{ eventId: 'evt-enqueue' }]);
+  const duplicate = await enqueueQualifiedAlert(repository, queue, alert);
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(published.length, 1);
+});
+
+test('delivery queue defers duplicate while another live delivery lease is active', async () => {
+  const { repository } = setup();
+  repository.claimOutboxEvent = async () => ({ ok: false, error: 'OUTBOX_LEASE_ACTIVE', retryAfter: 13 });
+  let delay = 0; let acked = false;
+  const message = { body: { eventId: 'evt-active' }, retry(options) { delay = options.delaySeconds; }, ack() { acked = true; } };
+  const result = await processDeliveryMessage(message, { TELEGRAM_BOT_TOKEN: '123:token' }, repository, async () => { throw new Error('must not send'); });
+  assert.equal(result.state, 'deferred');
+  assert.equal(delay, 13);
+  assert.equal(acked, false);
+});
+
+
+test('API rejects custom store origin already registered to a built-in store', async () => {
+  const { call } = setup();
+  const response = await call('/api/v1/stores', { method: 'POST', body: JSON.stringify({ id: 'duplicate_shop', name: 'Duplicate Shop', origins: ['https://www.amazon.com.tr'] }) });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, 'ORIGIN_ALREADY_REGISTERED');
+});
+
+test('Android update manifest is public, HTTPS-only, package-bound and integrity-pinned', async () => {
+  const { handler } = setup();
+  const missing = await handler(new Request('https://worker.example/app-updates/android/stable'), {});
+  assert.equal(missing.status, 404);
+  const env = {
+    ANDROID_UPDATE_VERSION_CODE: '2',
+    ANDROID_UPDATE_VERSION_NAME: '0.2.0',
+    ANDROID_UPDATE_APK_URL: 'https://github.com/example/Trend2-Next/releases/download/v0.2.0/trend2-next.apk',
+    ANDROID_UPDATE_SHA256: 'a'.repeat(64),
+    ANDROID_UPDATE_PACKAGE_NAME: 'com.trend2.app',
+    ANDROID_UPDATE_MIN_SUPPORTED_VERSION_CODE: '1',
+    ANDROID_UPDATE_RELEASE_NOTES: 'Update flow and fixes',
+  };
+  const published = await handler(new Request('https://worker.example/app-updates/android/stable'), env);
+  assert.equal(published.status, 200);
+  assert.equal(published.headers.get('cache-control'), 'no-store');
+  const manifest = await published.json();
+  assert.equal(manifest.packageName, 'com.trend2.app');
+  assert.equal(manifest.versionCode, 2);
+  assert.equal(manifest.sha256, 'a'.repeat(64));
+  assert.equal(manifest.mandatory, false);
+  const invalid = await handler(new Request('https://worker.example/app-updates/android/stable'), { ...env, ANDROID_UPDATE_APK_URL: 'http://github.com/not-https.apk' });
+  assert.equal(invalid.status, 503);
+  assert.equal((await invalid.json()).error, 'UPDATE_MANIFEST_INVALID');
+});

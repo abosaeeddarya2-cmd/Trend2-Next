@@ -1,0 +1,10 @@
+No APK is included in this source package.
+
+Reason: this build environment has no Android SDK, no Gradle installation, no AndroidX/Compose dependency cache, and no network DNS access to install the required build tools. No valid APK was produced, so a placeholder or an APK from a different project has intentionally not been included.
+
+Build a test APK with:
+  tools/build_android.sh debug 0.1.0 1
+
+Build a production upgrade APK only with the persistent release keystore secrets configured in GitHub Actions. See docs/ANDROID_UPDATES.md and .github/workflows/android-release.yml.
+
+Do not uninstall a previously installed version to update it. Keep the same applicationId (com.trend2.app), same signing key, and increase versionCode for every release.
