@@ -100,3 +100,6 @@ APK SHA-256: `31754fbc6c4ea514f21137976b76eeb7d614e24359fe94d2ca3cc1271f1799e2`.
 - Added regression tests/contracts for all-rejected batches, structured per-device diagnostics, icon resources, compact UI and Android package identity.
 - Android/Telegram CSS and Android launcher icon resources were added. Package ID remains com.trend2.app, separate from the legacy com.trendyolhunter.app.
 - CI for the final branch head, APK packaging and live handset scan remain pending. Do not interpret source commits as a verified build or live fix.
+
+
+- Additional source update: once/continuous saved-link progression now uses the currently open search URL to avoid reopening the same link; once stops on wrap and continuous waits the configured interval before restarting. Worker and Android static contracts were added. Final CI/build verification pending.
