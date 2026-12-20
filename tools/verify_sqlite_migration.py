@@ -25,7 +25,7 @@ assert {"device_name", "token_hash", "owner_telegram_id"}.issubset(columns)
 
 # Temporary encrypted download files are split into bounded rows and cascade-delete with their owner record.
 connection.execute("INSERT INTO backup_downloads(download_id,owner_telegram_id,token_hash,file_name,chunk_count,size_chars,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                   ("backup-1", "100", "b" * 64, "Trend2-Next-2026-12-20.trend2backup", 2, 8, "2026-12-20T00:10:00Z", now))
+                   ("backup-1", "100", "b" * 64, "Trend2-Next-2026-12-20.trend2backup", 2, 8, "2026-12-20T00:10:00Z", "2026-12-20T00:00:00Z"))
 connection.execute("INSERT INTO backup_download_chunks(download_id,chunk_index,content) VALUES(?,?,?)", ("backup-1", 0, "1234"))
 connection.execute("INSERT INTO backup_download_chunks(download_id,chunk_index,content) VALUES(?,?,?)", ("backup-1", 1, "5678"))
 assert connection.execute("SELECT group_concat(content, '') FROM (SELECT content FROM backup_download_chunks WHERE download_id=? ORDER BY chunk_index)", ("backup-1",)).fetchone()[0] == "12345678"
