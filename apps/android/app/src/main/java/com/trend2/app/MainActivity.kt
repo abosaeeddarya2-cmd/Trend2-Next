@@ -289,16 +289,47 @@ private fun Trend2Browser() {
                 }
                 val plaintext = withContext(Dispatchers.IO) { decryptBackupEnvelope(raw, backupPassword) }
                 val backup = JSONObject(plaintext)
-                if (serverBase.isBlank() || deviceToken.isNullOrBlank()) error("اربط الجهاز بالخادم أولًا.")
-                val result = withContext(Dispatchers.IO) {
-                    apiRequest(serverBase, "/api/v1/backup/restore", "POST", deviceToken, JSONObject().put("backup", backup))
+                val localSnapshot = backup.optJSONObject("localFirst")
+                if (localSnapshot != null) {
+                    withContext(Dispatchers.IO) { localFirstStore.restoreSnapshot(localSnapshot) }
+                    remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
                 }
-                backupStatus = "تمت الاستعادة: ${result.optJSONObject("restored")?.optInt("stores", 0) ?: 0} متجرًا. الفحص لا يزال متوقفًا."
-                val remote = withContext(Dispatchers.IO) { fetchRemoteStores(serverBase, deviceToken!!) }
-                val synced = withContext(Dispatchers.IO) { syncPendingStoreProfiles(context, serverBase, deviceToken!!, remote) }
-                stores = synced.profiles
-                syncConflictIds = synced.conflicts
-                recordBrowserEvent("اكتملت استعادة النسخة الاحتياطية")
+                val settingsRows = backup.optJSONArray("storeSettings") ?: JSONArray()
+                val restoredProfiles = stores.map { profile ->
+                    val saved = (0 until settingsRows.length()).mapNotNull { settingsRows.optJSONObject(it) }
+                        .firstOrNull { it.optString("storeId") == profile.id }
+                    if (saved == null) profile else profile.copy(settingsJson = saved.optString("settingsJson", profile.settingsJson))
+                        .also { saveStoreProfile(context, it, pendingSync = true) }
+                }
+                stores = restoredProfiles
+                val panelSnapshot = backup.optJSONObject("panelPreferences")
+                if (panelSnapshot != null) {
+                    val edit = panelPrefs.edit()
+                    val keys = panelSnapshot.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        when (val value = panelSnapshot.opt(key)) {
+                            is Boolean -> edit.putBoolean(key, value)
+                            is Int -> edit.putInt(key, value)
+                            is Long -> edit.putLong(key, value)
+                            is Float -> edit.putFloat(key, value)
+                            is String -> edit.putString(key, value)
+                        }
+                    }
+                    check(edit.commit()) { "BACKUP_PANEL_SETTINGS_RESTORE_FAILED" }
+                }
+                val savedLogs = backup.optJSONArray("browserLogs")
+                if (savedLogs != null) browserLogs = (0 until savedLogs.length()).mapNotNull { savedLogs.optString(it).takeIf(String::isNotBlank) }.takeLast(200)
+                val remoteBackup = backup.optJSONObject("remoteBackup")
+                if (remoteBackup != null && !serverBase.isBlank() && !deviceToken.isNullOrBlank()) {
+                    withContext(Dispatchers.IO) {
+                        apiRequest(serverBase, "/api/v1/backup/restore", "POST", deviceToken, JSONObject().put("backup", remoteBackup))
+                    }
+                }
+                backupStatus = if (remoteBackup != null && (serverBase.isBlank() || deviceToken.isNullOrBlank()))
+                    "تمت استعادة البيانات المحلية؛ نسخة D1 المرفقة تنتظر الإقران."
+                else "تمت استعادة النسخة المحلية المشفرة. الفحص ما زال متوقفًا حتى تبدأه يدويًا."
+                recordBrowserEvent("اكتملت استعادة النسخة الاحتياطية المحلية")
             } catch (error: Exception) { backupStatus = "تعذرت الاستعادة: ${error.message ?: "خطأ"}" }
         }
     }
@@ -1284,21 +1315,47 @@ private fun Trend2Browser() {
                             }
                             "backup" -> {
                                 Text("النسخ الاحتياطي المشفر والاستعادة", color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("النسخة تشمل ملفات المتاجر والروابط والمنتجات وملاحظات الأسعار. لا تشمل رموز الأجهزة أو طابور رسائل Telegram أو أسرار الخادم.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Text("تُحفظ الروابط ومؤشرها وطابور نتائج الفحص وإعدادات المتاجر وواجهة الهاتف في نسخة محلية مشفرة. إذا كان الخادم متصلًا تُضاف نسخة D1 أيضًا. لا تشمل رموز الإقران أو أسرار الدخول.", color = Muted, style = MaterialTheme.typography.bodySmall)
                                 OutlinedTextField(value = backupPassword, onValueChange = { backupPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("كلمة مرور النسخة — 12 حرفًا على الأقل") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                                 Button(onClick = {
                                     scope.launch {
                                         if (backupBusy) return@launch
                                         if (backupPassword.length < 12) { backupStatus = "استخدم كلمة مرور من 12 حرفًا على الأقل."; return@launch }
-                                        if (serverBase.isBlank() || deviceToken.isNullOrBlank()) { backupStatus = "اربط الجهاز بالخادم أولًا من قسم المزيد."; return@launch }
                                         backupBusy = true
                                         try {
-                                            backupStatus = "جارٍ استخراج بيانات الخادم وتشفيرها…"
-                                            val export = withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/backup/export", "GET", deviceToken) }
-                                            require(export.has("backup")) { "BACKUP_DATA_MISSING" }
-                                            pendingBackupEnvelope = withContext(Dispatchers.IO) { encryptBackupEnvelope(export.getJSONObject("backup").toString(), backupPassword) }
+                                            backupStatus = "جارٍ تجهيز نسخة الجهاز المحلية وتشفيرها…"
+                                            val localSnapshot = withContext(Dispatchers.IO) { localFirstStore.exportSnapshot() }
+                                            val settings = JSONArray()
+                                            stores.forEach { profile ->
+                                                settings.put(JSONObject().put("storeId", profile.id)
+                                                    .put("settingsJson", profile.settingsJson)
+                                                    .put("settingsVersion", profile.settingsVersion))
+                                            }
+                                            val panelSnapshot = JSONObject()
+                                            panelPrefs.all.forEach { (key, value) ->
+                                                when (value) {
+                                                    is Boolean, is Int, is Long, is Float, is String -> panelSnapshot.put(key, value)
+                                                }
+                                            }
+                                            val backup = JSONObject()
+                                                .put("format", "trend2-next-backup").put("schemaVersion", 1)
+                                                .put("scope", "local-device").put("createdAt", System.currentTimeMillis())
+                                                .put("localFirst", localSnapshot).put("storeSettings", settings)
+                                                .put("panelPreferences", panelSnapshot)
+                                                .put("browserLogs", JSONArray(browserLogs))
+                                            if (!serverBase.isBlank() && !deviceToken.isNullOrBlank()) {
+                                                try {
+                                                    val export = withContext(Dispatchers.IO) {
+                                                        apiRequest(serverBase, "/api/v1/backup/export", "GET", deviceToken)
+                                                    }
+                                                    if (export.has("backup")) backup.put("remoteBackup", export.getJSONObject("backup"))
+                                                } catch (_: Exception) { backup.put("remoteBackupPending", true) }
+                                            } else backup.put("remoteBackupPending", true)
+                                            pendingBackupEnvelope = withContext(Dispatchers.IO) {
+                                                encryptBackupEnvelope(backup.toString(), backupPassword)
+                                            }
                                             exportBackupLauncher.launch("Trend2-Next-Backup.trend2backup")
-                                            backupStatus = "تم تجهيز النسخة المشفرة. اختر مكان حفظ الملف."
+                                            backupStatus = "تم تجهيز النسخة المحلية المشفرة. اختر مكان حفظ الملف."
                                         } catch (error: Exception) {
                                             backupStatus = "فشل إنشاء النسخة: " + (error.message ?: "خطأ غير معروف")
                                         } finally { backupBusy = false }
@@ -1306,7 +1363,7 @@ private fun Trend2Browser() {
                                 }, enabled = !backupBusy && !deviceToken.isNullOrBlank() && serverBase.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                                     Text(if (backupBusy) "جارٍ إنشاء النسخة…" else "حفظ نسخة احتياطية مشفرة")
                                 }
-                                OutlinedButton(onClick = { importBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "application/vnd.trend2.backup")) }, enabled = !backupBusy && !deviceToken.isNullOrBlank() && serverBase.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("استعادة نسخة احتياطية") }
+                                OutlinedButton(onClick = { importBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "application/vnd.trend2.backup")) }, enabled = !backupBusy, modifier = Modifier.fillMaxWidth()) { Text("استعادة نسخة احتياطية") }
                                 Text(backupStatus, color = Muted, style = MaterialTheme.typography.labelSmall)
                             }
                             "stores" -> {
