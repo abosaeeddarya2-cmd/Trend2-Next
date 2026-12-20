@@ -31,7 +31,7 @@ connection.execute(
 preferences = '{"panelExpanded":true,"panelWidthDp":320,"keepScreenOn":false,"desktopMode":false,"websiteNightMode":false,"pageZoomPercent":100,"cardScalePercent":100,"resetPanelPositionAt":0}'
 connection.execute(
     "INSERT INTO device_preferences(device_id,revision,preferences_json,updated_at) VALUES(?,?,?,?)",
-    ("12345678-1234-1234-1234-123456789012", 1, preferences, now if "now" in globals() else "2026-12-20T00:00:00Z")
+    ("12345678-1234-1234-1234-123456789012", 1, preferences, "2026-12-20T00:00:00Z")
 )
 assert connection.execute("SELECT revision FROM device_preferences WHERE device_id=?", ("12345678-1234-1234-1234-123456789012",)).fetchone()[0] == 1
 try:
