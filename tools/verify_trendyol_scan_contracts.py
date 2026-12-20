@@ -1,0 +1,27 @@
+"""Focused contracts for the Trendyol visible scanner and saved-link navigation."""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCANNER = (ROOT / "apps/android/app/src/main/assets/scanner/trendyol-runner.js").read_text(encoding="utf-8")
+ANDROID = (ROOT / "apps/android/app/src/main/java/com/trend2/app/MainActivity.kt").read_text(encoding="utf-8")
+
+checks = {
+    "discount_reader_includes_product_wrapper_attributes": "card.hasAttribute(key)" in SCANNER and "data-discount-percent" in SCANNER,
+    "discount_reader_scans_outer_one_product_wrapper": "if (ids.length === 1) fallback = node" in SCANNER and "if (productWrapper) return node" in SCANNER,
+    "discount_reader_handles_visible_text_and_css_badges": "card.innerText || card.textContent" in SCANNER and "window.getComputedStyle(node,pseudo)" in SCANNER,
+    "material_percentages_are_not_discount_badges": "NON_DISCOUNT_CONTEXT" in SCANNER and "NON_DISCOUNT_CONTEXT.test(text)" in SCANNER,
+    "minimum_discount_filter_is_inclusive": "filterPercent < state.minimumDiscountPercent" in SCANNER,
+    "saved_link_auto_scan_uses_selected_discount_threshold": 'put("minimumDiscountPercent"' in ANDROID and 'put("applyDiscountThreshold"' in ANDROID,
+    "saved_link_navigation_has_a_start_watchdog": "armAutoScanWatchdog" in ANDROID and "20_000L" in ANDROID,
+    "saved_link_load_waits_for_page_finish_then_starts_scanner": "autoScanStartInFlight = true" in ANDROID and "تم تحميل رابط البحث المحفوظ" in ANDROID and "Trend2TrendyolScanner.start(JSON.parse(" in ANDROID,
+    "scanner_busy_is_set_before_auto_scan_batches_can_arrive": ANDROID.index("scannerBusy = true", ANDROID.index("تم تحميل رابط البحث المحفوظ")) < ANDROID.index("Trend2TrendyolScanner.start(JSON.parse(", ANDROID.index("تم تحميل رابط البحث المحفوظ")),
+    "auto_scan_state_is_cleared_on_navigation_errors": "autoScanStartInFlight = false" in ANDROID and "MAIN_FRAME_LOAD_ERROR" in ANDROID,
+    "scheduled_readiness_does_not_claim_to_block_manual_scan": "هذه الحالة لا تمنع الفحص اليدوي" in ANDROID,
+    "saved_link_advance_waits_for_clean_scan_completion": "mayAdvanceSavedLink" in ANDROID and 'event.optInt("pendingRetry",0) == 0' in ANDROID and "uploadMiss == 0" in ANDROID,
+}
+failed = [name for name, passed in checks.items() if not passed]
+for name, passed in checks.items():
+    print(("PASS " if passed else "FAIL ") + name)
+if failed:
+    raise SystemExit("TRENDYOL_SCAN_CONTRACT_FAIL: " + ", ".join(failed))
+print(f"TRENDYOL_SCAN_CONTRACT_PASS: {len(checks)}/{len(checks)}")
