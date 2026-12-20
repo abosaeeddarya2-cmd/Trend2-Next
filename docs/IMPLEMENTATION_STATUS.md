@@ -1,6 +1,6 @@
 # Trend2 Next — implementation and verification status
 
-Updated: 2026-12-20 — visible Trendyol scanner proof of concept and price-history alerts added; scheduled/live operation remains pending
+Updated: 2026-12-20 — manual Trendyol scanner hardening, structured diagnostics, and compact UI/icon work in progress; live-device and scheduled operation remain pending
 
 This status separates source implementation, automated checks, build artifacts, deployment, and physical-device verification. A source-level PASS does not prove a live production service.
 
@@ -18,24 +18,24 @@ This status separates source implementation, automated checks, build artifacts, 
 | Telegram delivery consumer | PASS (mocked) / NOT LIVE | Receipt, retry and uncertain behavior covered by tests; no live Telegram delivery. |
 | D1 migrations | PASS (SQLite compatibility test) / NOT REMOTE | All numbered migrations, including versioned per-device preferences, pass local SQLite compatibility; remote Cloudflare D1 not created/migrated. |
 | Worker API and server package | SOURCE IMPLEMENTED / NOT DEPLOYED | Includes store/settings/links/devices, per-device preferences, monitoring, listings, events, encrypted-backup export/restore routes and command gating. Deployment applies all pending numbered D1 migrations. Live Cloudflare account configuration remains user-owned. |
-| Android pairing, store settings and remote device preferences | IMPLEMENTED IN SOURCE / NOT DEVICE-TESTED | Keystore token, versioned store settings, per-device D1 preferences and two-way sync buttons; real phone/Telegram round-trip still required. |
+| Android pairing, store settings, remote preferences and scan commands | IMPLEMENTED IN SOURCE / NOT DEVICE-TESTED | Keystore token, versioned settings, per-device preferences, manual start/pause/resume/stop/status commands and saved-link cursor advance; real phone/Telegram round-trip still required. |
 | Keep-screen-on | IMPLEMENTED / NOT DEVICE-TESTED | Applies only while the Android activity is visible; does not bypass Doze or provide 24/7 execution. |
 | Desktop viewport and page zoom | IMPLEMENTED / NOT DEVICE-TESTED | WebView user-agent/viewport and text zoom controls; retailer compatibility needs phone testing. |
 | Android debug APK | PASS (CI debug build, package identity, signature, SHA-256 and artifact upload) | GitHub Actions run `50596631760`, commit `eb86edd641659a44dfc50c90984c564672f32dca`; com.trend2.app 0.1.0 (1), debug signature v2. Test APK only. |
 | Persistent signed Android release | NOT PUBLISHED | Owner must create a permanent keystore and configure release secrets. |
-| Trendyol scanner | PARTIAL — MANUAL VISIBLE-PAGE POC / NOT SCAN_READY | Android WebView scanner manually scans the currently open Trendyol listing/search page; hard caps and Worker/D1 ingest tests pass. It is not scheduled, background, approved for production, nor a server-side runner. |
+| Trendyol scanner | PARTIAL — MANUAL VISIBLE-PAGE ANDROID / NOT PRODUCTION-READY | Deduplicated product anchors, multi-level card fallback, currency-bearing price fallback, bounded late-card retries, extraction failure samples, local-first acknowledged batches, Worker rejection events and per-device diagnostics are implemented in source. Live Trendyol DOM/device verification remains NOT RUN. It is not a server-side or scheduled runner. |
 | Amazon TR / Hepsiburada / Teknosa / MediaMarkt scanners | NOT IMPLEMENTED / NOT READY | Source approval and dedicated adapters/fixtures/live checks are absent. |
 | Production product image worker | NOT IMPLEMENTED | UI shows real stored image URLs if present; no server image-fetch worker exists. |
 | Price-history drop alerts | PARTIAL — TRENDYOL MANUAL FLOW | Confirmed same-offer price history is compared with latest/highest baseline, bounded to at most two D1 history rows per listing; no scheduled cycle or all-store alerts. |
-| Continuous scanner scheduler / 24×7 runner | NOT IMPLEMENTED | SCAN_QUEUE is absent and scan-start fails closed. The manual WebView runner stops when the page is hidden/navigated and is not a 24/7 service. |
+| Automatic saved-link rotation / interval scheduler / 24×7 runner | NOT IMPLEMENTED | Manual cursor advancement and Telegram next-link commands exist; automatic once/continuous link progression and SCAN_QUEUE scheduling are not connected. The visible-page runner stops when hidden/navigated and is not a 24/7 service. |
 | Physical-device, battery, Doze and long-run tests | NOT RUN | Requires deployed Cloudflare environment and physical Android device. |
 
 ## Seven-section parity
 
 The Android overlay and Telegram Mini App use the same seven top-level section names and the same Worker-backed data contracts:
 
-1. **Control:** store status, scanner readiness, screen-awake/desktop/page-zoom controls on Android; scanner remains disabled until an approved runner exists.
-2. **Links:** store-scoped link add, bulk add, toggle, delete and order. The Worker checks HTTPS and the selected store origin.
+1. **Control:** store status, manual Trendyol scanner start/pause/resume/stop and per-device status; Android screen-awake/desktop/page-zoom controls remain local. No server runner is claimed.
+2. **Links:** store-scoped link add, bulk add, toggle, delete, order and manual next-link cursor advancement. The Worker checks HTTPS and the selected store origin.
 3. **Offers:** stored listings and latest price evidence when present. Empty state is explicit; there are no fabricated products or images.
 4. **Monitoring:** D1 counters, outbox states and event feed.
 5. **More:** Worker health, device pairing/revocation, update flow and browser/server diagnostics.
@@ -44,7 +44,7 @@ The Android overlay and Telegram Mini App use the same seven top-level section n
 
 ## Per-device remote control
 
-D1 migration `0002_device_preferences.sql` stores preferences per paired device and with a revision. Telegram can choose the seven-section tab, panel visibility/width, screen-awake (foreground only), desktop mode, supported website night mode, page zoom, product card scale and a one-shot panel-position reset. Android reads remote preferences at startup and exposes explicit pull/push buttons. Stale writes are rejected with a revision conflict. This control plane does not start an Android background service or scanner.
+D1 migration `0002_device_preferences.sql` stores preferences per paired device and with a revision. Telegram can choose the seven-section tab, panel visibility/width, screen-awake (foreground only), desktop mode, supported website night mode, page zoom, product card scale and a one-shot panel-position reset. It can also queue visible-page scan start/pause/resume/stop commands and inspect saved scan diagnostics. Android reads remote preferences at startup and exposes explicit pull/push buttons. Stale writes are rejected with a revision conflict. This control plane does not start an Android background service or scanner.
 
 ## Automated verification
 
