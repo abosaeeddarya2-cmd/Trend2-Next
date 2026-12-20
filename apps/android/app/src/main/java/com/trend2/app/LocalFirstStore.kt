@@ -133,12 +133,16 @@ internal class LocalFirstStore(context: Context) {
         true
     }
 
-    fun advanceLink(storeId: String): JSONObject? = synchronized(lock) {
+    fun advanceLink(storeId: String, currentUrl: String? = null): JSONObject? = synchronized(lock) {
         val enabled = listLinks(storeId).filter { it.optBoolean("enabled", true) }
         if (enabled.isEmpty()) return@synchronized null
         val cursorKey = "cursor:" + storeId
         val last = prefs.getString(cursorKey, "").orEmpty()
-        val current = enabled.indexOfFirst { it.optString("localId") == last }
+        val urlCurrent = currentUrl?.takeIf { it.isNotBlank() }?.let { input ->
+            val key = cursorKey(input)
+            enabled.indexOfFirst { cursorKey(it.optString("url")) == key }
+        } ?: -1
+        val current = if (urlCurrent >= 0) urlCurrent else enabled.indexOfFirst { it.optString("localId") == last }
         val next = if (current < 0) 0 else (current + 1) % enabled.size
         val wrapped = current >= 0 && next == 0
         val cycleKey = "cycle:" + storeId
@@ -310,6 +314,16 @@ internal class LocalFirstStore(context: Context) {
         check(writeLinks(all))
         true
     }
+
+    private fun cursorKey(value: String): String = try {
+        val uri = URI(value)
+        val host = uri.host?.lowercase()?.let { if (it == "trendyol.com") "www.trendyol.com" else it }.orEmpty()
+        val query = uri.rawQuery?.split('&')?.filter { part ->
+            val key = part.substringBefore('=').lowercase()
+            key.isNotBlank() && key !in setOf("pi", "page", "pageno", "utm_source", "utm_medium", "utm_campaign")
+        }?.sorted()?.joinToString("&").orEmpty()
+        "https://" + host + uri.rawPath + "?" + query
+    } catch (_: Exception) { value.trim() }
 
     private fun canonical(value: String): String = try {
         val uri = URI(value)
