@@ -82,3 +82,12 @@ No store can become SCAN_READY merely by changing a UI setting. A reviewed adapt
 - Available install package: `com.trend2.app` version `0.1.0`, versionCode `1`. Debug build only.
 - Not yet complete because they require external resources: physical Android device interaction test, Cloudflare Staging Worker + remote D1 deployment/migration, and real Telegram bot/webhook E2E.
 - No automatic schedule or 24/7 scanning. Amazon/other stores remain disabled pending separate source approval and independent engines. No merge to `main`; work remains on feature branch.
+
+
+## 2026-12-20 — Integration repair implementation status
+
+- Implemented and CI-verified: durable pairing-token write, startup/pairing sync race guard, explicit store selector in saved-links panel, persistent selected store, local-first URL saving and partial-save retention, offline local scan result display, remote/local listing merge, Trend2-style CSS night mode, encrypted backup of browser/panel/store/local data, JSON Double restore, and panel state restoration.
+- Build verified on `acaf45d5fe067734aae92edc88714dd98012584d` (run `50646672497`). Debug package metadata remains `com.trend2.app`, version `0.1.0`, versionCode `1`.
+- The source, Worker/server package, Android JVM unit tests, APK build, and v2 signature checks all passed.
+- Outstanding external verification: physical handset/UI and WebView behavior; Android file-picker backup/restore; Cloudflare staging + remote D1; live Telegram bot/webhook. Do not mark these PASS until actually performed.
+- Signing caveat: this debug APK was signed with a different ephemeral debug certificate than the earlier debug APK, so it cannot update that previous installation in place. Do not ask the user to uninstall before data export. A stable release signing keystore must be configured before release distribution.

@@ -66,3 +66,25 @@ No PASS status is claimed for any item in the second section. The successful deb
 CI workflow: `50601060170` — all three jobs succeeded. APK artifact `17355464046`; source artifact `17356265262`; server artifact `17355892182`.
 
 This is a debug-signed build only. It has not been field-tested on a physical Android handset.
+
+
+## 2026-12-20 — Integration repair CI results (run 50646672497)
+
+| Check | Result |
+|---|---|
+| Worker/service tests and source contracts | PASS |
+| Android static contract checks | PASS |
+| Saved-link parser and safe host validation JVM tests | PASS |
+| BackupCrypto encrypt/decrypt tests | PASS |
+| Trend2 night-mode script JVM tests | PASS |
+| Android `:app:testDebugUnitTest` | PASS |
+| Android `:app:assembleDebug` | PASS |
+| APK package metadata (`com.trend2.app`, 0.1.0 / 1) | PASS |
+| APK Signature Scheme v2 | PASS |
+| APK SHA-256 generation and artifact upload | PASS |
+| Real Android device/UI/WebView tests | NOT RUN |
+| Android document picker backup/restore on handset | NOT RUN |
+| Cloudflare Staging and remote D1 migration | NOT DEPLOYED |
+| Live Telegram pairing/webhook E2E | NOT RUN |
+
+APK SHA-256: `31754fbc6c4ea514f21137976b76eeb7d614e24359fe94d2ca3cc1271f1799e2`.

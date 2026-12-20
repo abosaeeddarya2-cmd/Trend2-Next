@@ -49,3 +49,11 @@ Before introducing multi-link scheduling, image fetching, a server runner or hig
 - Telegram/Mini App commands: newest active paired device only, one outstanding command per device, 90-second expiration. Ack/status request bodies are capped at 4 KiB.
 - Scan limits unchanged: max 100 products/session, max 10 batches of 10, 10 scroll steps, 120-second device runner cap, one in-flight batch; no server-side browser/fetch jobs and no scheduled/24/7 mode.
 - Staging was not deployed. The Wrangler D1 database ID remains a setup placeholder, and authenticated Cloudflare account plus staging Telegram secrets are required before remote migration/deployment.
+
+
+## 2026-12-20 — Offline result display and bounded sync
+
+- No additional Worker browser jobs or store fetch jobs were introduced.
+- Offline results are read from the existing local scan outbox; maximum remains 10 batches × 10 products per manual session. UI read limit was raised from 5 to 10 batches to show the full bounded local session.
+- Pairing/manual sync may upload pending batches through the existing bounded Worker endpoint; no scheduled sync or background polling was added by this repair.
+- Local result merge is in-memory only; server traffic occurs only when the user has paired the device and the existing foreground sync action runs.
