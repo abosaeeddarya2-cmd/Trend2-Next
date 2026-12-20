@@ -818,7 +818,7 @@ test('visible manual Trendyol scan ignores scheduled enablement, normalizes lega
   };
   const response = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
     method:'POST', headers:{'x-test-auth':'device','content-type':'application/json'}, body:JSON.stringify(body)
-  }), {});
+  }), { DELIVERY_QUEUE: { async send() {} } });
   const result = await response.json();
   assert.equal(response.status,200);
   assert.equal(result.stored,1);
