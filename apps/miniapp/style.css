@@ -54,3 +54,42 @@ button:disabled{opacity:.48;cursor:not-allowed;filter:saturate(.5)}
 .device-pref-actions{display:flex;gap:8px}
 .device-pref-actions button{flex:1;min-width:0}
 @media(max-width:520px){.device-pref-grid{grid-template-columns:1fr}.device-summary{flex-direction:column}}
+
+
+/* Compact control-center density: smaller typography, controls and list spacing. */
+:root{font-size:13px}
+body{font-size:13px}
+.topbar{padding-top:12px;padding-bottom:12px}
+h1{font-size:21px}
+main{padding:14px 12px 36px}
+.hero{padding:16px;gap:14px}
+.hero h2{font-size:19px}
+.hero-stats{gap:8px}
+.hero-stats div{min-width:72px;padding:9px}
+.hero-stats strong{font-size:20px}
+.section-head{margin:20px 0 10px}
+.section-head h2{font-size:16px}
+.store-card{padding:12px;gap:9px}
+.store-name{font-size:14px}
+.control-tabs{gap:4px;padding:6px;margin:12px 0}
+.control-tabs .tab{padding:7px 9px;font-size:11px}
+.control-card,.section-card,.compact-card,.settings-panel{padding:13px;margin-bottom:11px}
+.section-card{gap:9px}
+.section-card h3,.panel-head h2{font-size:15px}
+.field,.device-pref{padding:9px}
+.field label,.field-label{font-size:11px;margin-bottom:6px}
+.field input,.field select,.section-card select,.section-card input,.section-card textarea,.link-form input,.modal input,.modal textarea{padding:8px;font-size:12px}
+button{padding:8px 10px;font-size:12px;border-radius:8px}
+.icon-btn{padding:6px 8px}
+.feature-row{gap:10px;padding:10px 0}
+.feature-row b{font-size:12px}
+.feature-row small,.muted{font-size:10px}
+.control-summary{gap:6px}
+.control-summary div,.metric{padding:9px}
+.control-summary strong{font-size:20px}
+.metric-grid{gap:7px}
+.metric strong{font-size:20px}
+.event-list,.listing-list,.links-list{gap:6px}
+.event-row,.listing-row,.link-row{padding:8px}
+.event-row b,.listing-row b,.link-row b{font-size:11px}
+@media(max-width:620px){.topbar{padding:10px 12px}.hero h2{font-size:17px}.control-tabs .tab{padding:7px 8px;font-size:10px}.settings-form{gap:8px}.rules{gap:10px}}
