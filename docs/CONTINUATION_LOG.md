@@ -183,3 +183,15 @@
 - Price-drop alerts are fingerprinted separately from advertised-discount alerts and use an explicit `PRICE_DROP` alert type in the outbox payload.
 - Added Worker tests for matching seller/offer identity, a 20% historical drop alert, and suppression when comparable confirmed history is missing.
 - This feature operates only when the owner manually starts the visible-page Trendyol scan. It does not create a scheduled scan or add server retailer fetching.
+
+## 2026-12-20 — CI #136 final result for visible scan + price-drop milestone
+
+- Final verified source commit: eb86edd641659a44dfc50c90984c564672f32dca.
+- GitHub Actions run https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/50596631760: all three jobs SUCCESS.
+- Node + Worker tests: 68/68 PASS; SQLite migration checks PASS; Android static contracts 83/83 PASS; Control Center contracts 77/77 PASS; operations checks PASS.
+- Android Gradle build: BUILD SUCCESSFUL. APK metadata verified as com.trend2.app, versionName 0.1.0, versionCode 1. APK Signature Scheme v2 verified; SHA-256 sidecar generated and APK artifact uploaded.
+- Uploaded artifacts: trend2-next-debug-apk (expires 2027-01-03), trend2-next-source, and trend2-next-server.
+- Latest code includes the manual visible-page Trendyol scanner, retry-safe D1 session batch ledger, price-history drop alerts in manual Trendyol mode, and a bounded history query. Unchanged-price observation writes are suppressed for six hours; true price changes are saved immediately.
+- README, docs/TEST_RESULTS.md and docs/IMPLEMENTATION_STATUS.md distinguish the manual Trendyol proof of concept from the missing scheduled/server runner.
+- CI does not verify physical Android use, live Trendyol DOM, staging D1/Worker, Telegram delivery, Cloudflare account quotas or production 24/7 operation.
+- Draft PR #1 remains unmerged. No change was made to main or the legacy repo/app/data.
