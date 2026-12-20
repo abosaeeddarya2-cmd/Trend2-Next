@@ -16,11 +16,12 @@ function match(n,s){const b=s.split(/\s+/).filter(Boolean);if(b.length>1){let c=
 function card(id='123456789',price=true,badge=80,current=129990,original=649950){const w=new N('div',{class:'p-card-wrppr with-campaign-view'}),inner=w.append(new N('div',{class:'p-card-chldrn-cntnr card-border'})),a=inner.append(new N('a',{href:'https://www.trendyol.com/ornek-p-'+id}));a.append(new N('img',{src:'https://cdn.dsmcdn.com/product.jpg'}));a.append(new N('span',{class:'prdct-desc-cntnr-name hasRatings'},'Örnek ürün başlığı'));if(price){const p=a.append(new N('div',{class:'price-promotion-container'}));p.append(new N('div',{class:'prc-box-dscntd'},(current/100).toFixed(2).replace('.',',')+' TL'));p.append(new N('div',{class:'prc-box-orgnl'},(original/100).toFixed(2).replace('.',',')+' TL'));}if(badge!=null)w.append(new N('div',{class:'product-flash-badge'},'-%'+badge));return w;}
 function env(root,onScroll){let visibility='visible';const listeners=new Map(),events=[],batches=[];const doc={body:root,documentElement:{scrollHeight:5000},get visibilityState(){return visibility;},addEventListener(k,f){if(!listeners.has(k))listeners.set(k,new Set());listeners.get(k).add(f);},removeEventListener(k,f){listeners.get(k)?.delete(f);},dispatchEvent(k){for(const f of listeners.get(k)||[])f();},querySelectorAll(s){return root.querySelectorAll(s);},querySelector(){return null;}};const win={innerHeight:800,scrollY:0,pageYOffset:0,getComputedStyle(){return{display:'block',visibility:'visible',contentVisibility:'visible',opacity:'1'};},scrollBy({top}){this.scrollY+=top;this.pageYOffset=this.scrollY;onScroll?.();}};win.Trend2NativeScanner={onEvent(raw){events.push(JSON.parse(raw));},onBatch(raw){const b=JSON.parse(raw);batches.push(b);win.Trend2TrendyolScanner.ackBatch(b.batchId,{ok:true,stored:b.items.length,serverStored:0});return true;}};vm.runInNewContext(source,{window:win,document:doc,location:{hostname:'www.trendyol.com',pathname:'/sr?q=fixture',href:'https://www.trendyol.com/sr?q=fixture'},URL,Set,Map,Math,Date,Number,String,RegExp,Promise,Array,Object,JSON,Error,setTimeout,clearTimeout});return{window:win,events,batches,visibility(v){visibility=v;doc.dispatchEvent('visibilitychange');}};}
 function done(e){const old=e.events.find(x=>x.type==='finished');if(old)return Promise.resolve(old);return new Promise((resolve,reject)=>{const start=Date.now();const poll=()=>{const x=e.events.find(y=>y.type==='finished');if(x)return resolve(x);if(Date.now()-start>15000)return reject(Error('scanner finished timeout'));setTimeout(poll,25);};poll();});}
-test('reads all common Trendyol visible discount badge formats',()=>{
+test('reads Trendyol discount badges from 1 through 100 percent',()=>{
  const root=new N('body');const e=env(root);const parse=e.window.Trend2TrendyolScanner.parseDiscountBadgeForTest;
  assert.equal(parse('-%70'),70);assert.equal(parse('78%'),78);assert.equal(parse('90 %'),90);
  assert.equal(parse('−91%'),91);assert.equal(parse('% 80'),80);assert.equal(parse('Kupon ile %80'),null);
- assert.equal(parse('100%'),null);
+ assert.equal(parse('-%100'),100);assert.equal(parse('100%'),100);assert.equal(parse('% 100'),100);
+ assert.equal(parse('1000%'),null);
 });
 test('extracts a product from current p-card Trendyol DOM',async()=>{const e=env(new N('body').append(card()));assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxProducts:1,maxScrollSteps:1,maxDurationMs:10000}).ok,true);const r=await done(e);assert.equal(r.extracted,1);assert.equal(r.pendingRetry,0);assert.equal(r.priceNotFound,0);assert.equal(e.batches.length,1);assert.equal(e.batches[0].items[0].listingId,'123456789');assert.equal(e.batches[0].items[0].currentPriceMinor,129990);assert.equal(e.batches[0].items[0].referencePriceMinor,649950);assert.equal(e.batches[0].items[0].advertisedDiscountPercent,80);});
 test('reads wrapper-level discount attributes after card wrapper class changes',async()=>{
@@ -47,16 +48,19 @@ test('reads visible percentage text on an unknown badge class but ignores materi
  material.append(new N('span',{class:'prdct-desc-cntnr-name'},'Tişört 90% pamuk'));
  assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(material),null);
 });
-test('filters Trendyol products inclusively at 70 and 80 percent using badges outside the inner card',async()=>{
- const products=[[70,30000],[78,22000],[80,20000],[90,10000],[91,9000],[69,31000]];
+test('accepts every Trendyol discount from the configured minimum through 100 percent',async()=>{
+ const products=Array.from({length:31},(_,i)=>[70+i,Math.max(1000,100000-(70+i)*800)]).concat([[69,31000]]);
  async function scan(minimumDiscountPercent){
   const root=new N('body');products.forEach(([badge,price],i)=>root.append(card(String(700000000+i),true,badge,price,100000)));
   const e=env(root);assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxProducts:100,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent,applyDiscountThreshold:true}).ok,true);
   return {env:e,result:await done(e)};
  }
- const at70=await scan(70);assert.equal(at70.result.thresholdMatched,5);assert.equal(at70.result.belowThreshold,1);
- assert.deepEqual(at70.env.batches.flatMap(x=>x.items.map(y=>y.advertisedDiscountPercent)).sort((a,b)=>a-b),[70,78,80,90,91]);
- const at80=await scan(80);assert.equal(at80.result.thresholdMatched,3);assert.equal(at80.result.belowThreshold,3);
- assert.deepEqual(at80.env.batches.flatMap(x=>x.items.map(y=>y.advertisedDiscountPercent)).sort((a,b)=>a-b),[80,90,91]);
+ const allFrom70=Array.from({length:31},(_,i)=>70+i);
+ const at70=await scan(70);assert.equal(at70.result.thresholdMatched,31);assert.equal(at70.result.belowThreshold,1);
+ assert.deepEqual(at70.env.batches.flatMap(x=>x.items.map(y=>y.advertisedDiscountPercent)).sort((a,b)=>a-b),allFrom70);
+ const at80=await scan(80);assert.equal(at80.result.thresholdMatched,21);assert.equal(at80.result.belowThreshold,11);
+ assert.deepEqual(at80.env.batches.flatMap(x=>x.items.map(y=>y.advertisedDiscountPercent)).sort((a,b)=>a-b),allFrom70.filter(x=>x>=80));
+ const at100=await scan(100);assert.equal(at100.result.thresholdMatched,1);assert.equal(at100.result.belowThreshold,31);
+ assert.deepEqual(at100.env.batches.flatMap(x=>x.items.map(y=>y.advertisedDiscountPercent)),[100]);
 });
 test('pauses hidden WebView then resumes pending extraction',async()=>{let e,hidden=false;e=env(new N('body').append(card('987654321',false)),()=>{if(hidden)return;hidden=true;e.visibility('hidden');setTimeout(()=>e.visibility('visible'),850);});assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxProducts:100,maxScrollSteps:1,maxDurationMs:120000}).ok,true);await new Promise(r=>setTimeout(r,600));const s=e.window.Trend2TrendyolScanner.snapshot();assert.equal(s.running,true);assert.equal(s.paused,true);assert.equal(s.pauseReason,'PAGE_HIDDEN');const r=await done(e);assert.equal(r.reason,'SCROLL_BUDGET_REACHED');assert.equal(r.attempted,5);assert.equal(r.pendingRetry,0);assert.equal(r.priceNotFound,1);assert.equal(r.extracted,0);assert.ok(e.events.some(x=>x.type==='paused'&&x.pauseReason==='PAGE_HIDDEN'));assert.ok(e.events.some(x=>x.type==='resumed'));});
