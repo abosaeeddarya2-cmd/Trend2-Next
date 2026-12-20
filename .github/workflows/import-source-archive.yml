@@ -55,7 +55,7 @@ jobs:
           for p in source.rglob("*"):
               if p.is_file() and (p.suffix.lower() in {".jks", ".keystore", ".pem", ".p12"} or p.name == "local.properties"):
                   raise SystemExit(f"Sensitive build artifact is not allowed: {p.relative_to(source)}")
-          shutil.copytree(source, Path.cwd(), dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git"))
+          shutil.copytree(source, Path.cwd(), dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git", ".github"))
           print("Verified archive and copied source tree.")
           PY
       - name: Run project verification
