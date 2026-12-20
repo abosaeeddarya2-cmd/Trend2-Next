@@ -495,6 +495,8 @@ private fun Trend2Browser() {
         }
         val options=JSONObject().put("speedLevel",settings.optInt("speedLevel",5).coerceIn(1,10))
             .put("maxProducts",100).put("maxScrollSteps",10).put("maxDurationMs",120000)
+            .put("minimumDiscountPercent",settings.optDouble("minimumDiscountPercent",70.0).coerceIn(0.0,99.9))
+            .put("applyDiscountThreshold",settings.optString("monitorMode","advertised_discount") == "advertised_discount")
         val safe=JSONObject.quote(options.toString())
         val js=when(action) {
             "scan_start" -> "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safe + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
@@ -630,6 +632,9 @@ private fun Trend2Browser() {
                                     "؛ مستخرج " + event.optInt("extracted") + "؛ قيد إعادة المحاولة " + event.optInt("pendingRetry") +
                                     "؛ حفظ محلي " + event.optInt("stored") + "؛ قبل الخادم " + event.optInt("serverStored") +
                                     "؛ خصم مؤكد " + event.optInt("qualified") +
+                                    "؛ حد الخصم ≥" + event.optDouble("minimumDiscountPercent",70.0) + "%" +
+                                    "؛ مطابق للحد " + event.optInt("thresholdMatched") + "؛ أقل من الحد " + event.optInt("belowThreshold") +
+                                    "؛ خصم غير معروف مستبعد " + event.optInt("discountUnknownFiltered") +
                                     "؛ بطاقة غير معروفة " + event.optInt("cardNotFound") + "؛ سعر غير موجود " + event.optInt("priceNotFound") +
                                     "؛ آخر سبب " + event.optString("lastFailureReason", "—") +
                                     "؛ تكرار روابط " + event.optInt("duplicateAnchors") + "؛ تمرير " + event.optInt("steps")
@@ -645,9 +650,9 @@ private fun Trend2Browser() {
                                 scannerPaused = false
                                 val reason = when (event.optString("reason")) {
                                     "PAGE_END_CONFIRMED" -> "وصل إلى نهاية الصفحة"
-                                    "PRODUCT_BUDGET_REACHED" -> "بلغ حد 100 منتج"
-                                    "SCROLL_BUDGET_REACHED" -> "بلغ حد 10 خطوات تمرير"
-                                    "TIME_BUDGET_REACHED" -> "انتهت مهلة 120 ثانية"
+                                    "PRODUCT_BUDGET_REACHED" -> "اكتملت ميزانية 100 منتج لهذا الرابط"
+                                    "SCROLL_BUDGET_REACHED" -> "اكتملت ميزانية التمرير لهذا الرابط"
+                                    "TIME_BUDGET_REACHED" -> "اكتملت مهلة الفحص لهذا الرابط"
                                     "PAGE_HIDDEN" -> "توقّف لأن الصفحة أصبحت مخفية"
                                     "CHALLENGE_DETECTED" -> "توقّف بسبب صفحة تحقق/حماية"
                                     "BATCH_UPLOAD_FAILED" -> "فشل حفظ دفعة؛ لم تُحسب كمنتجات محفوظة"
@@ -665,14 +670,25 @@ private fun Trend2Browser() {
                                     }.joinToString("، ")
                                 scannerMessage = reason + "؛ منتجات مرصودة " + event.optInt("scanned") +
                                     "، محاولات استخراج " + event.optInt("attempted") + "، قيد إعادة المحاولة " + event.optInt("pendingRetry") +
-                                    "، مستخرج " + extracted + "، حفظ محلي " + event.optInt("stored") +
+                                    "، مستخرج " + extracted + "، مطابق للحد " + event.optInt("thresholdMatched") +
+                                    "، أقل من الحد " + event.optInt("belowThreshold") +
+                                    "، خصم غير معروف مستبعد " + event.optInt("discountUnknownFiltered") +
+                                    "، حفظ محلي " + event.optInt("stored") +
                                     "، قبل الخادم " + event.optInt("serverStored") + "، خصم مؤكد " + event.optInt("qualified") + "، فشل البطاقة " + cardMiss +
                                     "، فشل السعر " + priceMiss + "، غير محفوظ " + uploadMiss + sampleText
                                 recordBrowserEvent("انتهى ماسح Trendyol: " + scannerMessage)
                                 val terminalState=if(event.optString("reason") in setOf("USER_STOP","REMOTE_STOP")) "stopped" else "completed"
                                 postDeviceScanStatus(terminalState,event,
                                     event.optString("reason").takeIf { it !in setOf("COMPLETED","PAGE_END_CONFIRMED","PRODUCT_BUDGET_REACHED","SCROLL_BUDGET_REACHED","TIME_BUDGET_REACHED","USER_STOP","REMOTE_STOP") })
-                                if (event.optString("reason") == "PAGE_END_CONFIRMED" && uploadMiss == 0) {
+                                val finishReason = event.optString("reason")
+                                val mayAdvanceSavedLink = finishReason in setOf(
+                                    "PAGE_END_CONFIRMED",
+                                    "SCROLL_BUDGET_REACHED",
+                                    "PRODUCT_BUDGET_REACHED",
+                                    "TIME_BUDGET_REACHED",
+                                    "COMPLETED"
+                                ) && uploadMiss == 0 && event.optInt("pendingRetry",0) == 0
+                                if (mayAdvanceSavedLink) {
                                     val profile = stores.firstOrNull { it.id == "trendyol" }
                                     val settings = runCatching { JSONObject(profile?.settingsJson ?: "{}") }.getOrDefault(JSONObject())
                                     val cycleMode = settings.optString("cycleMode", "continuous")
@@ -998,6 +1014,8 @@ private fun Trend2Browser() {
                                             val settings = runCatching { JSONObject(profile?.settingsJson ?: "{}") }.getOrDefault(JSONObject())
                                             val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
                                                 .put("maxProducts", 100).put("maxScrollSteps", 10).put("maxDurationMs", 120000)
+                                                .put("minimumDiscountPercent", settings.optDouble("minimumDiscountPercent",70.0).coerceIn(0.0,99.9))
+                                                .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
                                             val safeOptions = JSONObject.quote(options.toString())
                                             view?.evaluateJavascript(scannerScript) {
                                                 view?.postDelayed({
@@ -1144,8 +1162,10 @@ private fun Trend2Browser() {
                                                 else -> {
                                                     scannerBusy = true
                                                     scannerMessage = "جارٍ بدء فحص الصفحة الظاهرة…"
-                                                    val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5))
+                                                    val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
                                                         .put("maxProducts", 100).put("maxScrollSteps", 10).put("maxDurationMs", 120000)
+                                                        .put("minimumDiscountPercent", settings.optDouble("minimumDiscountPercent",70.0).coerceIn(0.0,99.9))
+                                                        .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
                                                     val safeOptions = JSONObject.quote(options.toString())
                                                     webView?.evaluateJavascript(
                                                         "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
