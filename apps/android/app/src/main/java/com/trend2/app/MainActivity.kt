@@ -1175,6 +1175,9 @@ private fun Trend2Browser() {
                                         Text(scannerMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                         Text("المتجر الحالي: " + selectedStore.name + " · فحص مرئي يدوي فقط · 100 منتج كحد للجلسة", color = Muted, style = MaterialTheme.typography.labelSmall)
                                         Text("حالة اعتماد التشغيل المجدول: " + readinessArabic(selectedStore.readiness), color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        if (selectedStore.readiness == "FIXTURES_REQUIRED") {
+                                            Text("هذا الاعتماد يخص التشغيل المجدول فقط؛ الفحص اليدوي يظل متاحًا أثناء بقاء Trendyol والتطبيق ظاهرين على الشاشة.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        }
                                     }
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
