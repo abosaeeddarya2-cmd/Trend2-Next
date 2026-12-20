@@ -799,9 +799,9 @@ test('visible Trendyol scan emits a price-history drop alert only for identical 
     return store;
   };
   repository.priceHistory = [
-    { listingKey:'prior', storeId:'trendyol', listingId:'555', sellerKey:'seller-a', variantKey:'blue',
+    { listingKey:'storeId=trendyol&listingId=555&sellerKey=seller-a&variantKey=blue&condition=NEW&currency=TRY&priceBasis=STANDARD_BUY_NOW', storeId:'trendyol', listingId:'555', sellerKey:'seller-a',
       condition:'NEW', currency:'TRY', priceBasis:'STANDARD_BUY_NOW', priceMinor:100000, observedAt:Date.now()-86400000, confirmed:true },
-    { listingKey:'different-seller', storeId:'trendyol', listingId:'555', sellerKey:'seller-b', variantKey:'blue',
+    { listingKey:'storeId=trendyol&listingId=555&sellerKey=seller-b&variantKey=blue&condition=NEW&currency=TRY&priceBasis=STANDARD_BUY_NOW', storeId:'trendyol', listingId:'555', sellerKey:'seller-b',
       condition:'NEW', currency:'TRY', priceBasis:'STANDARD_BUY_NOW', priceMinor:200000, observedAt:Date.now()-86400000, confirmed:true }
   ];
   const published=[];
