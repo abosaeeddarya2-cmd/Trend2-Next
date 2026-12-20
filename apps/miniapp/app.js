@@ -206,7 +206,7 @@ async function loadDevices() {
 
       if (device.status === 'active') {
         const defaults = {
-          panelExpanded: true, panelWidthDp: 320, keepScreenOn: false, desktopMode: false,
+          panelExpanded: true, activePanelTab: 'control', panelWidthDp: 320, keepScreenOn: false, desktopMode: false,
           websiteNightMode: false, pageZoomPercent: 100, cardScalePercent: 100, resetPanelPositionAt: 0
         };
         const prefs = { ...defaults, ...(device.preferences ?? {}) };
@@ -230,6 +230,13 @@ async function loadDevices() {
           labelNode.append(line, value, input); grid.append(labelNode); controls[key] = input;
         };
         checkbox('panelExpanded', 'إظهار اللوحة مفتوحة', 'يمكن طيّها من الجهاز أيضًا.');
+        const tabLabel = document.createElement('label'); tabLabel.className = 'device-pref-range';
+        const tabTitle = document.createElement('span'); tabTitle.textContent = 'القسم الذي يفتح عليه التطبيق';
+        const tabSelect = document.createElement('select');
+        const tabOptions = [['control','التحكم'],['links','الروابط'],['offers','العروض'],['monitor','المراقبة'],['more','المزيد'],['backup','النسخ'],['stores','المتاجر']];
+        for (const [value,label] of tabOptions) { const option = document.createElement('option'); option.value=value; option.textContent=label; tabSelect.append(option); }
+        tabSelect.value = prefs.activePanelTab;
+        tabLabel.append(tabTitle,tabSelect); grid.append(tabLabel); controls.activePanelTab = tabSelect;
         checkbox('keepScreenOn', 'إبقاء الشاشة مضاءة', 'مفعّل فقط أثناء ظهور تطبيق Android.');
         checkbox('desktopMode', 'وضع سطح المكتب', 'يُطبق عند تحديث التفضيلات على الجهاز.');
         checkbox('websiteNightMode', 'الوضع الليلي للموقع', 'حسب دعم نسخة WebView في الجهاز.');
@@ -249,6 +256,7 @@ async function loadDevices() {
           try {
             const next = {
               panelExpanded: controls.panelExpanded.checked,
+              activePanelTab: controls.activePanelTab.value,
               keepScreenOn: controls.keepScreenOn.checked,
               desktopMode: controls.desktopMode.checked,
               websiteNightMode: controls.websiteNightMode.checked,
