@@ -2261,24 +2261,36 @@ private fun mergeLocalPendingListings(
 
 private fun loadLocalPendingListings(context: Context, storeId: String): List<JSONObject> {
     val mapped = linkedMapOf<String, JSONObject>()
-    LocalFirstStore(context).pendingBatches(10).forEach { batch ->
+    fun appendProduct(product: JSONObject, localPending: Boolean, rejectionReason: String? = null) {
+        val listingId = product.optString("listingId")
+        if (listingId.isBlank()) return
+        mapped[listingId] = JSONObject()
+            .put("listingId", listingId)
+            .put("title", product.optString("title", listingId))
+            .put("latestPriceMinor", product.optLong("currentPriceMinor", -1L))
+            .put("currency", product.optString("currency", "TRY"))
+            .put("latestConfirmed", false)
+            .put("localPending", localPending)
+            .put("localRejected", !rejectionReason.isNullOrBlank())
+            .put("rejectionReason", rejectionReason ?: JSONObject.NULL)
+            .put("url", product.optString("productUrl"))
+            .put("imageUrl", product.optString("imageUrl"))
+            .put("observedAt", product.optString("observedAt"))
+    }
+    val local = LocalFirstStore(context)
+    local.pendingBatches(10).forEach { batch ->
         val payload = batch.optJSONObject("payload") ?: return@forEach
         if (payload.optString("storeId", "trendyol") != storeId) return@forEach
         val items = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: return@forEach
+        for (index in 0 until items.length()) items.optJSONObject(index)?.let { appendProduct(it, true) }
+    }
+    local.rejectedBatches(50).forEach { batch ->
+        val payload = batch.optJSONObject("payload") ?: return@forEach
+        if (payload.optString("storeId", "trendyol") != storeId) return@forEach
+        val items = payload.optJSONArray("items") ?: return@forEach
         for (index in 0 until items.length()) {
-            val product = items.optJSONObject(index) ?: continue
-            val listingId = product.optString("listingId")
-            if (listingId.isBlank()) continue
-            mapped[listingId] = JSONObject()
-                .put("listingId", listingId)
-                .put("title", product.optString("title", listingId))
-                .put("latestPriceMinor", product.optLong("currentPriceMinor", -1L))
-                .put("currency", product.optString("currency", "TRY"))
-                .put("latestConfirmed", false)
-                .put("localPending", true)
-                .put("url", product.optString("productUrl"))
-                .put("imageUrl", product.optString("imageUrl"))
-                .put("observedAt", product.optString("observedAt"))
+            val item = items.optJSONObject(index) ?: continue
+            appendProduct(item, false, item.optString("localRejectionReason", "SERVER_REJECTED"))
         }
     }
     return mapped.values.toList()
