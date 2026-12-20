@@ -330,8 +330,9 @@ private fun Trend2Browser() {
                                 val pending = result.optInt("queuePending", 0)
                                 val rejected = result.optJSONArray("rejected")?.length() ?: 0
                                 scannerMessage = "حُفظت " + stored + " منتجات؛ الخصم المؤكد: " + qualified +
-                                    "؛ طابور Telegram: " + enqueued + if (pending > 0) "؛ ينتظر الطابور: " + pending else "" +
-                                    if (rejected > 0) "؛ رُفضت بيانات غير موثوقة: " + rejected else ""
+                                    "؛ طابور Telegram: " + enqueued +
+                                    (if (pending > 0) "؛ ينتظر الطابور: " + pending else "") +
+                                    (if (rejected > 0) "؛ رُفضت بيانات غير موثوقة: " + rejected else "")
                                 acknowledgement = JSONObject().put("ok", true).put("stored", stored)
                                     .put("qualified", qualified).put("enqueued", enqueued).put("rejected", rejected)
                                 recordBrowserEvent("حفظ دفعة Trendyol: " + stored + " منتج")
