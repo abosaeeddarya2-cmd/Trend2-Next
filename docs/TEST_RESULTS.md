@@ -46,3 +46,23 @@ The APK can be retrieved from the workflow's Artifacts section. The debug APK is
 - 24-hour battery/resource/cost test: NOT RUN.
 
 No PASS status is claimed for any item in the second section. The successful debug APK build proves compilation and automated contract verification only; it does not prove physical device behavior, live services or production readiness.
+
+## 2026-12-20 — Final CI build check (commit a84dc41)
+
+| Check | Result |
+|---|---|
+| Node Worker/service tests and source contracts | PASS |
+| SQLite schema/migration verification including new device cursor/commands/status | PASS |
+| Android contract checks (foreground polling, UI controls, pause/resume, panel movement/font size) | PASS |
+| Source and server package creation | PASS |
+| Gradle Android debug APK build | PASS |
+| APK package metadata | PASS — `com.trend2.app`, 0.1.0 (1) |
+| APK Signature Scheme v2 | PASS |
+| APK SHA-256 | PASS — `95abd8bb97a6a6c557e1692db290cb1a84d37c966ff27d9589a1f5b2a75ca1a9` |
+| Physical handset tests | NOT RUN |
+| Cloudflare Staging + remote D1 migration | NOT DEPLOYED |
+| Live Telegram webhook/delivery | NOT RUN |
+
+CI workflow: `50601060170` — all three jobs succeeded. APK artifact `17355464046`; source artifact `17356265262`; server artifact `17355892182`.
+
+This is a debug-signed build only. It has not been field-tested on a physical Android handset.

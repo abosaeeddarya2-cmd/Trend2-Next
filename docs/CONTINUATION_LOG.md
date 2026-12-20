@@ -215,3 +215,20 @@
 - Added tests for Mini App command queuing, duplicate-command rejection, unsupported-store blocking and missing-device blocking. Updated Control Center static checks to require working button handlers and the new owner-authenticated route.
 - The old server Runner endpoint stays disabled; these buttons only request execution on a paired Android app that remains visible. Amazon and other unapproved engines remain disabled.
 - This Mini App parity change is now committed; the next CI run must verify Worker, contract checks, Android APK build and server/source packaging.
+
+
+## 2026-12-20 — APK build verified; code checkpoint a84dc41
+
+- Fixed the Android Compose density API issue found by the first APK build attempt. The compact floating panel now uses `Density(density.density, fontScale = 0.86f)`; no compile error remains.
+- GitHub Actions run `50601060170` on commit `a84dc414ae7f1d87e0e875ece462c203112a86ae` completed successfully:
+  - Source and contract verification: PASS.
+  - Source and Cloudflare server packages: PASS.
+  - Android debug APK build: PASS.
+  - APK metadata: package `com.trend2.app`, versionName `0.1.0`, versionCode `1`.
+  - APK signature check: APK Signature Scheme v2 PASS.
+  - SHA-256 generated and checked against downloaded APK.
+- Artifacts: debug APK `17355464046`; source ZIP artifact `17356265262`; Worker/server ZIP artifact `17355892182`. Artifacts expire 2027-01-03 (APK) and 2027-01-19 (source/server).
+- Exact APK SHA-256: `95abd8bb97a6a6c557e1692db290cb1a84d37c966ff27d9589a1f5b2a75ca1a9`.
+- Delivery is a Debug build, not a production/release-signed APK. Old app package `com.trendyolhunter.app` and old database/backups were not modified. New package `com.trend2.app` installs separately.
+- Remaining external gates: physical handset tests are NOT RUN; Cloudflare staging and remote D1 migrations are NOT DEPLOYED; Telegram webhook/live delivery is NOT TESTED. The staging D1 database ID is still a placeholder and real Cloudflare/Telegram secrets are not available through this repository connection. Do not claim these external gates PASS.
+- No scheduler, background scan, 24/7 mode, Worker browser, or retailer crawling was added. Amazon and other unapproved stores remain disabled.

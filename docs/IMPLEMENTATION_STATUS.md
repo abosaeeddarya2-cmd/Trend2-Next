@@ -73,3 +73,12 @@ Latest verified CI run for commit eb86edd641659a44dfc50c90984c564672f32dca (run 
 Cloudflare is not deployed unless a later runbook verification says otherwise. The owner must provide the D1 ID, Queue, Wrangler access and Telegram secrets. The debug APK from a prior commit does not contain these UI changes.
 
 No store can become SCAN_READY merely by changing a UI setting. A reviewed adapter, permitted data source/routes, fixtures, end-to-end tests, resource limits and rollback plan are still required. Do not claim production price monitoring or 24/7 uptime before the scanner and long-run tests pass.
+
+
+## 2026-12-20 — Verified build and remaining deployment gates
+
+- Implemented: persistent per-device/per-store saved-link cursor, circular advancement and cycle count; Android next-link button; Telegram slash commands and Mini App commands for manual foreground Trendyol scan start/pause/resume/stop/status; command expiry/ack ledger; D1 scan status; Android foreground-only command poll; draggable position-persisted floating control panel with reduced overlay font scale and corner resize.
+- CI verified on `a84dc414ae7f1d87e0e875ece462c203112a86ae`, run `50601060170`: all jobs passed, including Worker/source tests, contracts, migration checks, Android debug build, package metadata and APK v2 signature.
+- Available install package: `com.trend2.app` version `0.1.0`, versionCode `1`. Debug build only.
+- Not yet complete because they require external resources: physical Android device interaction test, Cloudflare Staging Worker + remote D1 deployment/migration, and real Telegram bot/webhook E2E.
+- No automatic schedule or 24/7 scanning. Amazon/other stores remain disabled pending separate source approval and independent engines. No merge to `main`; work remains on feature branch.

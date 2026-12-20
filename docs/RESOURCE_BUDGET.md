@@ -41,3 +41,11 @@ The authenticated device is still a client. The Worker validates the claimed pag
 The Worker performs authentication, bounded evidence validation, at most 20 D1 listing/observation statements per request, and publication to the existing Telegram delivery Queue after the outbox is persisted. Repeated identical prices for the same listing/currency/price basis are suppressed for six hours; an actual price change is recorded immediately. Queue consumer batch size and concurrency are unchanged. No scheduled scan cycle, saved-link rotation, remote browser, image proxy, or background scan is enabled.
 
 Before introducing multi-link scheduling, image fetching, a server runner or higher caps, measure Worker CPU, D1 reads/writes/storage, Queue depth and retries, 403/429 rates, memory and Android battery/heat on real devices. Add owner-defined monthly cost limits and stop-on-budget behavior before any scheduled server work. Cloudflare plan quotas and deployed binding limits must be confirmed against the owner's actual account; they are not inferred from source code.
+
+
+## 2026-12-20 — Device control traffic limits and staging status
+
+- Foreground Android command poll: one GET every 12 seconds while Activity is STARTED only; no polling while app backgrounded.
+- Telegram/Mini App commands: newest active paired device only, one outstanding command per device, 90-second expiration. Ack/status request bodies are capped at 4 KiB.
+- Scan limits unchanged: max 100 products/session, max 10 batches of 10, 10 scroll steps, 120-second device runner cap, one in-flight batch; no server-side browser/fetch jobs and no scheduled/24/7 mode.
+- Staging was not deployed. The Wrangler D1 database ID remains a setup placeholder, and authenticated Cloudflare account plus staging Telegram secrets are required before remote migration/deployment.
