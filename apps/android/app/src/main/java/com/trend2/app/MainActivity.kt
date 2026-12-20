@@ -1131,6 +1131,88 @@ private fun apiRequest(base: String, path: String, method: String, token: String
     } finally { connection.disconnect() }
 }
 
+
+private fun fetchRemoteLinks(base: String, token: String, storeId: String): List<JSONObject> {
+    val response = apiRequest(base, "/api/v1/stores/$storeId/links", "GET", token)
+    val array = response.optJSONArray("links") ?: return emptyList()
+    return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+}
+
+private fun fetchRemoteListings(base: String, token: String, storeId: String): List<JSONObject> {
+    val encodedStore = java.net.URLEncoder.encode(storeId, "UTF-8")
+    val response = apiRequest(base, "/api/v1/listings?storeId=$encodedStore&limit=100", "GET", token)
+    val array = response.optJSONArray("listings") ?: return emptyList()
+    return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+}
+
+private fun fetchDashboardSummary(base: String, token: String): JSONObject =
+    apiRequest(base, "/api/v1/dashboard/summary", "GET", token)
+
+private fun fetchServerEvents(base: String, token: String, limit: Int): List<JSONObject> {
+    val safeLimit = limit.coerceIn(1, 200)
+    val response = apiRequest(base, "/api/v1/events?limit=$safeLimit", "GET", token)
+    val array = response.optJSONArray("events") ?: return emptyList()
+    return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+}
+
+private fun backupKey(password: String, salt: ByteArray): ByteArray {
+    require(password.length >= 12) { "BACKUP_PASSWORD_TOO_SHORT" }
+    require(salt.size == 16) { "BACKUP_SALT_INVALID" }
+    val spec = PBEKeySpec(password.toCharArray(), salt, 310_000, 256)
+    return try {
+        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+    } finally {
+        spec.clearPassword()
+    }
+}
+
+private fun encryptBackupEnvelope(plaintext: String, password: String): String {
+    val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+    val iv = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
+    val keyBytes = backupKey(password, salt)
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+    val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+    return JSONObject()
+        .put("format", "trend2-next-encrypted-backup")
+        .put("version", 1)
+        .put("kdf", "PBKDF2-SHA256")
+        .put("iterations", 310_000)
+        .put("cipher", "AES-256-GCM")
+        .put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+        .put("iv", Base64.encodeToString(iv, Base64.NO_WRAP))
+        .put("ciphertext", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+        .toString()
+}
+
+private fun decryptBackupEnvelope(envelopeText: String, password: String): String {
+    require(envelopeText.toByteArray(Charsets.UTF_8).size <= 4 * 1024 * 1024) { "BACKUP_FILE_TOO_LARGE" }
+    val envelope = JSONObject(envelopeText)
+    require(envelope.optString("format") == "trend2-next-encrypted-backup" &&
+        envelope.optInt("version", -1) == 1 &&
+        envelope.optString("kdf") == "PBKDF2-SHA256" &&
+        envelope.optInt("iterations", -1) == 310_000 &&
+        envelope.optString("cipher") == "AES-256-GCM") { "BACKUP_ENVELOPE_INVALID" }
+    val salt = Base64.decode(envelope.getString("salt"), Base64.NO_WRAP)
+    val iv = Base64.decode(envelope.getString("iv"), Base64.NO_WRAP)
+    val ciphertext = Base64.decode(envelope.getString("ciphertext"), Base64.NO_WRAP)
+    require(salt.size == 16 && iv.size == 12 && ciphertext.size >= 16) { "BACKUP_CRYPTO_FIELDS_INVALID" }
+    val keyBytes = backupKey(password, salt)
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+    val plaintext = try {
+        cipher.doFinal(ciphertext)
+    } catch (_: Exception) {
+        throw IllegalArgumentException("كلمة المرور غير صحيحة أو ملف النسخة تالف.")
+    }
+    val text = String(plaintext, Charsets.UTF_8)
+    val backup = JSONObject(text)
+    require(backup.optString("format") == "trend2-next-backup" && backup.optInt("schemaVersion", -1) == 1) {
+        "BACKUP_DATA_INVALID"
+    }
+    return text
+}
+
 private fun enrollDevice(base: String, code: String): String {
     val body = JSONObject().put("code", code.trim().uppercase()).put("deviceName", android.os.Build.MODEL ?: "Android")
     val response = apiRequest(base, "/api/v1/devices/enroll", "POST", body = body)
