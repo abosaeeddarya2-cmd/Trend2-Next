@@ -439,17 +439,17 @@
           state.nextAttemptAt.delete(id);
         } else {
           var reason = result && result.reason || 'CARD_PARSE_FAILED';
-          if (reason === 'CARD_NOT_FOUND') state.cardNotFound++;
-          else if (reason === 'PRICE_NOT_FOUND') state.priceNotFound++;
-          else state.otherRejected++;
           var firstSeen = state.discoveredAt.get(id) || state.startedAt;
           if (attemptNo < 5 && now - firstSeen < 12000) {
             var retryDelays = [700,1300,2100,3200];
             state.nextAttemptAt.set(id,now + retryDelays[Math.min(attemptNo - 1,retryDelays.length - 1)]);
           } else {
+            if (reason === 'CARD_NOT_FOUND') state.cardNotFound++;
+            else if (reason === 'PRICE_NOT_FOUND') state.priceNotFound++;
+            else state.otherRejected++;
             state.ignored.add(id);
             state.unresolved.set(id,reason);
-            if (state.unresolvedSamples.length < 12) state.unresolvedSamples.push({listingId:id,reason:reason,url:String(anchor.href || anchor.getAttribute('href') || '').slice(0,180)});
+            if (state.unresolvedSamples.length < 12) state.unresolvedSamples.push({listingId:id,reason:reason,url:String(anchor.href || anchor.getAttribute('href') || '').slice(0,120)});
           }
         }
 
