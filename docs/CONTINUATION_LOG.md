@@ -195,3 +195,14 @@
 - README, docs/TEST_RESULTS.md and docs/IMPLEMENTATION_STATUS.md distinguish the manual Trendyol proof of concept from the missing scheduled/server runner.
 - CI does not verify physical Android use, live Trendyol DOM, staging D1/Worker, Telegram delivery, Cloudflare account quotas or production 24/7 operation.
 - Draft PR #1 remains unmerged. No change was made to main or the legacy repo/app/data.
+
+## 2026-12-20 — Persistent link cursor, Telegram device control and compact movable panel
+
+- Added migration `0005_device_link_cursors_and_scan_control.sql` for a per-device/per-store saved-link cursor, a bounded command ledger, and owner-scoped latest scan status. All device-owned rows cascade on revoke.
+- Added circular cursor operations over enabled saved links. The last link ID and cycle count are saved in D1, so the position survives Android process/app restarts and follows link IDs when the list is reordered. Android exposes “Open next saved link”; Telegram `/link_next` uses the same cursor.
+- Added Telegram commands `/scan_start`, `/scan_pause`, `/scan_resume`, `/scan_stop`, and `/scan_status`. Commands target only the latest active paired Android device, permit one outstanding command, and expire after 90 seconds. Android polls every 12 seconds only while the Activity is STARTED, acknowledges acceptance/rejection, and writes scan state/counters to D1.
+- The visible Trendyol scanner now has cooperative pause/resume. Stop also releases a paused runner. Existing 100-product / 10-batch / 10-scroll / 120-second caps remain unchanged.
+- The Android floating panel has a dedicated drag handle that saves its position, overlay-only font scale 0.86, and retains four-corner resize grips. The Telegram Mini App displays the latest paired-device scan state.
+- The general server-side Runner endpoint is still deliberately fail-closed. No Worker-side retailer fetch, headless browser, scheduled job or 24/7 runner was added. Other stores (including Amazon) remain disabled pending independent source approval and adapters.
+- GitHub Actions on commit `139faa606df7981bd9e4c0a04f117b6c18de245c` found a Worker route-regex syntax error before tests could import the module. Corrected in follow-up commit `291577fd0495c5372e0a06f5d7bb62bcba5d9f93`; a fresh CI run is required before build delivery. The failure is recorded rather than hidden.
+- Physical Android touch/lifecycle/WebView/Doze tests and Cloudflare Staging D1/Worker + real Telegram webhook E2E remain NOT RUN; they require a real handset and the owner's staging credentials/secrets. Do not mark these gates PASS from source tests.
