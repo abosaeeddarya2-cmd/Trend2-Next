@@ -105,7 +105,7 @@ class FakeRepository extends StoreProfileRepository {
     }
     const current = this.scanSessions.get(sessionId) ?? { deviceId, storeId, pageUrl, productCount: 0, batchCount: 0, startedAt: Date.parse(createdAt) };
     if (current.deviceId !== deviceId || current.storeId !== storeId || current.pageUrl !== pageUrl ||
-        Date.parse(createdAt) - current.startedAt > 180000 || current.productCount + productCount > 100 || current.batchCount >= 10) {
+        Date.parse(createdAt) - current.startedAt > 180000) {
       return { ok: false, error: 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT' };
     }
     current.productCount += productCount; current.batchCount += 1;
@@ -143,7 +143,7 @@ class FakeRepository extends StoreProfileRepository {
     return [...this.devices.values()].filter((d) => d.ownerTelegramId === String(owner)).map((d) => ({
       device_id: d.deviceId, device_name: d.deviceName, status: d.status ?? 'active',
       preferences_revision: d.preferencesRevision ?? 0,
-      preferences: { panelExpanded: true, activePanelTab: 'control', panelWidthDp: 320, panelHeightDp: 560, keepScreenOn: false, desktopMode: false,
+      preferences: { panelExpanded: true, activePanelTab: 'control', panelWidthDp: 320, panelHeightDp: 560, panelUiScalePercent: 85, keepScreenOn: false, desktopMode: false,
         websiteNightMode: false, pageZoomPercent: 100, cardScalePercent: 100, resetPanelPositionAt: 0,
         ...(d.preferences ?? {}) }
     }));
@@ -152,7 +152,7 @@ class FakeRepository extends StoreProfileRepository {
     const d = this.devices.get(id);
     if (!d || (d.status && d.status !== 'active')) return null;
     return { deviceId: id, revision: d.preferencesRevision ?? 0,
-      preferences: { panelExpanded: true, activePanelTab: 'control', panelWidthDp: 320, panelHeightDp: 560, keepScreenOn: false, desktopMode: false,
+      preferences: { panelExpanded: true, activePanelTab: 'control', panelWidthDp: 320, panelHeightDp: 560, panelUiScalePercent: 85, keepScreenOn: false, desktopMode: false,
         websiteNightMode: false, pageZoomPercent: 100, cardScalePercent: 100, resetPanelPositionAt: 0,
         ...(d.preferences ?? {}) }, updatedAt: d.preferencesUpdatedAt ?? null };
   }
@@ -165,6 +165,7 @@ class FakeRepository extends StoreProfileRepository {
     if (!['control','links','offers','monitor','more','backup','stores'].includes(prefs.activePanelTab) ||
         !Number.isInteger(prefs.panelWidthDp) || prefs.panelWidthDp < 190 || prefs.panelWidthDp > 420 ||
         !Number.isInteger(prefs.panelHeightDp) || prefs.panelHeightDp < 220 || prefs.panelHeightDp > 900 ||
+        !Number.isInteger(prefs.panelUiScalePercent) || prefs.panelUiScalePercent < 65 || prefs.panelUiScalePercent > 100 ||
         !Number.isInteger(prefs.pageZoomPercent) || prefs.pageZoomPercent < 50 || prefs.pageZoomPercent > 200 ||
         !Number.isInteger(prefs.cardScalePercent) || prefs.cardScalePercent < 80 || prefs.cardScalePercent > 140 ||
         ['panelExpanded','keepScreenOn','desktopMode','websiteNightMode'].some((key) => typeof prefs[key] !== 'boolean') ||
@@ -385,10 +386,11 @@ test('paired-device UI preferences are owner-scoped, versioned and range-validat
   assert.equal(first.revision, 0);
   assert.equal(first.preferences.panelWidthDp, 320);
   assert.equal(first.preferences.panelHeightDp, 560);
+  assert.equal(first.preferences.panelUiScalePercent, 85);
 
   const saved = await call('/api/v1/devices/' + deviceId + '/preferences', {
     method: 'PUT',
-    body: JSON.stringify({ expectedRevision: 0, preferences: { desktopMode: true, activePanelTab: 'monitor', panelWidthDp: 190, panelHeightDp: 820, pageZoomPercent: 125 } })
+    body: JSON.stringify({ expectedRevision: 0, preferences: { desktopMode: true, activePanelTab: 'monitor', panelWidthDp: 190, panelHeightDp: 820, panelUiScalePercent: 72, pageZoomPercent: 125 } })
   });
   assert.equal(saved.status, 200);
   const savedBody = await saved.json();
@@ -397,12 +399,14 @@ test('paired-device UI preferences are owner-scoped, versioned and range-validat
   assert.equal(savedBody.devicePreferences.preferences.activePanelTab, 'monitor');
   assert.equal(savedBody.devicePreferences.preferences.panelWidthDp, 190);
   assert.equal(savedBody.devicePreferences.preferences.panelHeightDp, 820);
+  assert.equal(savedBody.devicePreferences.preferences.panelUiScalePercent, 72);
 
   const deviceRead = await callDevice('/api/v1/device/preferences');
   assert.equal(deviceRead.status, 200);
   const deviceReadBody = await deviceRead.json();
   assert.equal(deviceReadBody.devicePreferences.preferences.panelWidthDp, 190);
   assert.equal(deviceReadBody.devicePreferences.preferences.panelHeightDp, 820);
+  assert.equal(deviceReadBody.devicePreferences.preferences.panelUiScalePercent, 72);
 
   const deviceWrite = await callDevice('/api/v1/device/preferences', {
     method: 'PUT',
@@ -428,6 +432,11 @@ test('paired-device UI preferences are owner-scoped, versioned and range-validat
     method: 'PUT', body: JSON.stringify({ expectedRevision: 2, preferences: { panelHeightDp: 901 } })
   });
   assert.equal(tooTall.status, 400);
+
+  const invalidScale = await call('/api/v1/devices/' + deviceId + '/preferences', {
+    method: 'PUT', body: JSON.stringify({ expectedRevision: 2, preferences: { panelUiScalePercent: 64 } })
+  });
+  assert.equal(invalidScale.status, 400);
 
   const invalidTab = await call('/api/v1/devices/' + deviceId + '/preferences', {
     method: 'PUT', body: JSON.stringify({ expectedRevision: 2, preferences: { activePanelTab: 'unknown' } })
@@ -798,7 +807,7 @@ test('visible-page Trendyol batch rejects more than ten products and requires op
 });
 
 
-test('D1-backed scan session contract caps total products at 100 and batches at ten', async () => {
+test('visible Trendyol scan session accepts more than 100 products and ten batches', async () => {
   const { repository, handler } = setup();
   const originalGet = repository.get.bind(repository);
   repository.get = (id) => {
@@ -806,22 +815,37 @@ test('D1-backed scan session contract caps total products at 100 and batches at 
     if (store && id === 'trendyol') store.settings.enabled = true;
     return store;
   };
-  const items = Array.from({ length: 10 }, () => ({ listingId: 'x' }));
-  for (let batch = 0; batch < 10; batch++) {
+  const items = Array.from({ length: 10 }, (_, index) => ({ listingId: 'x' + index }));
+  for (let batch = 0; batch < 12; batch++) {
     const response = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
       method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' },
-      body: JSON.stringify({ mode:'visible_page_manual', pageVisible:true, sessionId:'session-budget-123',
-        batchId:'batch-budget-' + String(batch).padStart(2,'0'), pageUrl:'https://www.trendyol.com/sr', items })
+      body: JSON.stringify({ mode:'visible_page_manual', pageVisible:true, sessionId:'session-unbounded-123',
+        batchId:'batch-unbounded-' + String(batch).padStart(2,'0'), pageUrl:'https://www.trendyol.com/sr', items })
     }), {});
     assert.equal(response.status, 200);
   }
-  const overflow = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+  const session = repository.scanSessions.get('session-unbounded-123');
+  assert.equal(session.productCount, 120);
+  assert.equal(session.batchCount, 12);
+
+  const replay = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
     method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' },
-    body: JSON.stringify({ mode:'visible_page_manual', pageVisible:true, sessionId:'session-budget-123',
-      batchId:'batch-budget-overflow', pageUrl:'https://www.trendyol.com/sr', items:[{listingId:'101'}] })
+    body: JSON.stringify({ mode:'visible_page_manual', pageVisible:true, sessionId:'session-unbounded-123',
+      batchId:'batch-unbounded-11', pageUrl:'https://www.trendyol.com/sr', items })
   }), {});
-  assert.equal(overflow.status, 429);
-  assert.equal((await overflow.json()).error, 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT');
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).duplicateBatch, true);
+  assert.equal(session.productCount, 120);
+  assert.equal(session.batchCount, 12);
+
+  const beyond = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' },
+    body: JSON.stringify({ mode:'visible_page_manual', pageVisible:true, sessionId:'session-unbounded-123',
+      batchId:'batch-unbounded-12', pageUrl:'https://www.trendyol.com/sr', items:[{listingId:'after-120'}] })
+  }), {});
+  assert.equal(beyond.status, 200);
+  assert.equal(session.productCount, 121);
+  assert.equal(session.batchCount, 13);
 });
 
 test('visible Trendyol scan batch retries with same batch ID do not consume budget twice', async () => {
