@@ -14,7 +14,7 @@ checks = {
     "saved_link_auto_scan_uses_selected_discount_threshold": 'put("minimumDiscountPercent"' in ANDROID and 'put("applyDiscountThreshold"' in ANDROID,
     "saved_link_navigation_has_a_start_watchdog": "armAutoScanWatchdog" in ANDROID and "20_000L" in ANDROID,
     "saved_link_load_waits_for_page_finish_then_starts_scanner": "autoScanStartInFlight = true" in ANDROID and "تم تحميل رابط البحث المحفوظ" in ANDROID and "Trend2TrendyolScanner.start(JSON.parse(" in ANDROID,
-    "scanner_busy_is_set_before_auto_scan_batches_can_arrive": ANDROID.index("scannerBusy = true", ANDROID.index("تم تحميل رابط البحث المحفوظ")) < ANDROID.index("Trend2TrendyolScanner.start(JSON.parse(", ANDROID.index("تم تحميل رابط البحث المحفوظ")),
+    "scanner_busy_is_set_before_auto_scan_batches_can_arrive": ANDROID.index("scannerBusy = true", ANDROID.index("override fun onPageFinished")) < ANDROID.index("Trend2TrendyolScanner.start(JSON.parse(", ANDROID.index("override fun onPageFinished")),
     "auto_scan_state_is_cleared_on_navigation_errors": "autoScanStartInFlight = false" in ANDROID and "MAIN_FRAME_LOAD_ERROR" in ANDROID,
     "scheduled_readiness_does_not_claim_to_block_manual_scan": "هذه الحالة لا تمنع الفحص اليدوي" in ANDROID,
     "saved_link_advance_waits_for_clean_scan_completion": "mayAdvanceSavedLink" in ANDROID and 'event.optInt("pendingRetry",0) == 0' in ANDROID and "uploadMiss == 0" in ANDROID,
