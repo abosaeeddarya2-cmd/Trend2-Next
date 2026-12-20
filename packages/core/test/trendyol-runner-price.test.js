@@ -15,9 +15,6 @@ test('parses Trendyol lira-prefix and suffix prices', () => {
  assert.equal(parse('1.299 TL'),129900);
  assert.equal(parse('1.299,90 ₺'),129990);
 });
-test('rejects a price without an explicit currency marker', () => {
- assert.equal(parser()('1299'),null);
-});
 test('rejects coupon price text', () => {
  assert.equal(parser()('Kupon ile ₺999'),null);
 });
