@@ -80,6 +80,17 @@ test('discount uses exact price pair, inclusive threshold, and rejects conflicti
   assert.equal(mismatch.status, 'UNKNOWN');
 });
 
+test('verified 100 percent badge qualifies inclusively when minor-unit rounding yields 99.99 percent', () => {
+  const result = evaluateAdvertisedDiscount({
+    currentPriceMinor: 1,
+    referencePriceMinor: 10000,
+    advertisedDiscountPercent: 100,
+    currency: 'TRY',
+  }, { minimumDiscountPercent: 100, discountEvidence: 'price_pair_and_badge', badgeTolerancePercent: 1 });
+  assert.equal(result.qualified, true);
+  assert.equal(result.thresholdPercent, 100);
+  assert.equal(result.calculatedDiscountPercent, 99.99);
+});
 test('price-drop compares only the exact same offer identity and needs confirmed history', () => {
   const current = { storeId: 'amazon_tr', listingId: 'asin1', sellerKey: 'sellerA', variantKey: 'black-128', condition: 'new', currency: 'TRY', priceBasis: 'item', priceMinor: 80000, observedAt: 1_700_000_000_000 };
   const history = [
