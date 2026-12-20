@@ -17,7 +17,7 @@ The Trendyol proof-of-concept scans only the search/category page that the user 
 | Page scroll steps per run | 10 | Client runner hard cap |
 | Product-link candidates inspected per scroll step | 500 | Client-side per-step cap |
 | Lazy-loaded card retries | 3 attempts | At least 500 ms between retries for a given product |
-| D1 rows written per accepted product | up to 2 | listing upsert + idempotent observation insert |
+| D1 rows written per accepted product | up to 2 | listing upsert + idempotent observation insert; unchanged price snapshots are recorded at most once per 6 hours, while price changes are recorded immediately |
 | Telegram queue consumer concurrency | 2 | Existing Queue configuration unchanged |
 | Telegram delivery batch size | 5 | Existing Queue configuration unchanged |
 | Image downloads / proxy | 0 | No image worker; no server image fetch |
@@ -37,6 +37,6 @@ The authenticated device is still a client. The Worker validates the claimed pag
 
 ## Cost boundaries and future expansion
 
-The Worker performs authentication, bounded evidence validation, at most 20 D1 listing/observation statements per request, and publication to the existing Telegram delivery Queue after the outbox is persisted. Queue consumer batch size and concurrency are unchanged. No scheduled scan cycle, saved-link rotation, remote browser, image proxy, or background scan is enabled.
+The Worker performs authentication, bounded evidence validation, at most 20 D1 listing/observation statements per request, and publication to the existing Telegram delivery Queue after the outbox is persisted. Repeated identical prices for the same listing/currency/price basis are suppressed for six hours; an actual price change is recorded immediately. Queue consumer batch size and concurrency are unchanged. No scheduled scan cycle, saved-link rotation, remote browser, image proxy, or background scan is enabled.
 
 Before introducing multi-link scheduling, image fetching, a server runner or higher caps, measure Worker CPU, D1 reads/writes/storage, Queue depth and retries, 403/429 rates, memory and Android battery/heat on real devices. Add owner-defined monthly cost limits and stop-on-budget behavior before any scheduled server work. Cloudflare plan quotas and deployed binding limits must be confirmed against the owner's actual account; they are not inferred from source code.
