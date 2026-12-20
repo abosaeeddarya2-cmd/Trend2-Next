@@ -576,8 +576,11 @@ private fun Trend2Browser() {
                                 OutlinedTextField(value = bulkLinkLabels, onValueChange = { bulkLinkLabels = it }, modifier = Modifier.fillMaxWidth(), label = { Text("أسماء الروابط — اختياري وبنفس الترتيب") }, minLines = 2, maxLines = 3)
                                 Button(onClick = {
                                     scope.launch {
-                                        val urls = bulkLinkUrls.lines().map { it.trim() }.filter { it.isNotBlank() }
-                                        val labels = bulkLinkLabels.lines().map { it.trim() }
+                                        val labelLines = bulkLinkLabels.lines()
+                                        val entries = bulkLinkUrls.lines().mapIndexedNotNull { lineIndex, line ->
+                                            line.trim().takeIf { it.isNotBlank() }?.let { lineIndex to it }
+                                        }
+                                        val urls = entries.map { it.second }
                                         val targetStore = selectedStore
                                         val targetStoreId = targetStore.id
                                         val apiBase = serverBase
@@ -592,6 +595,7 @@ private fun Trend2Browser() {
                                         linksMessage = "جارٍ تحليل الروابط والتحقق من نطاق " + targetStore.name + " ثم الحفظ…"
                                         var saved = 0
                                         val errors = mutableListOf<String>()
+                                        val failedEntries = mutableListOf<Pair<Int, String>>()
                                         try {
                                             for ((index, rawUrl) in urls.withIndex()) {
                                                 try {
@@ -600,18 +604,23 @@ private fun Trend2Browser() {
                                                         (uri.port == -1 || uri.port == 443)) { "رابط HTTPS غير صالح أو غير آمن" }
                                                     require(uri.host.lowercase() in allowedHosts) { "النطاق لا يطابق المتجر المحدد" }
                                                     val normalizedUrl = uri.toASCIIString().substringBefore("#")
-                                                    val body = JSONObject().put("url", normalizedUrl).put("label", labels.getOrNull(index) ?: "")
+                                                    val originalLineIndex = entries[index].first
+                                                    val body = JSONObject().put("url", normalizedUrl).put("label", labelLines.getOrNull(originalLineIndex)?.trim() ?: "")
                                                     withContext(Dispatchers.IO) {
                                                         apiRequest(apiBase, "/api/v1/stores/$targetStoreId/links", "POST", token, body)
                                                     }
                                                     saved++
                                                 } catch (error: Exception) {
-                                                    errors += "السطر " + (index + 1) + ": " + (error.message ?: "فشل التحقق")
+                                                    failedEntries += entries[index]
+                                                    errors += "السطر " + (entries[index].first + 1) + ": " + (error.message ?: "فشل التحقق")
                                                 }
                                             }
                                             linksMessage = "حُفظ $saved من " + urls.size + " رابطًا." +
-                                                if (errors.isEmpty()) "" else " تعذّر " + errors.size + ": " + errors.take(5).joinToString("؛ ")
-                                            if (saved > 0) bulkLinkUrls = ""
+                                                if (errors.isEmpty()) "" else " تعذّر " + errors.size + " وستبقى الروابط الفاشلة في الحقل لإعادة المحاولة: " + errors.take(5).joinToString("؛ ")
+                                            if (saved > 0) {
+                                                bulkLinkUrls = failedEntries.joinToString("\n") { it.second }
+                                                bulkLinkLabels = failedEntries.joinToString("\n") { (originalLineIndex, _) -> labelLines.getOrNull(originalLineIndex).orEmpty() }
+                                            }
                                             try {
                                                 remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(apiBase, token, targetStoreId) }
                                                 if (saved > 0) linksMessage += " وتم تحديث القائمة من الخادم."
