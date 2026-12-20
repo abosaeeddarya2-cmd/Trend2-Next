@@ -227,25 +227,33 @@ export class D1StoreRepository {
         pageUrl = url.origin + url.pathname;
       } catch { return { ok: false, error: 'DEVICE_SCAN_PAGE_INVALID' }; }
     }
+    const diagnostics = {};
+    const sourceDiagnostics = input.diagnostics && typeof input.diagnostics === 'object' && !Array.isArray(input.diagnostics)
+      ? input.diagnostics : {};
+    for (const key of ['extracted','cardNotFound','priceNotFound','otherRejected','discountUnknown','duplicateAnchors','uploadFailed']) {
+      const value = Number(sourceDiagnostics[key] ?? 0);
+      if (!Number.isSafeInteger(value) || value < 0 || value > 100000) return { ok: false, error: 'DEVICE_SCAN_DIAGNOSTIC_INVALID', field: key };
+      diagnostics[key] = value;
+    }
     const now = nowIso(), sessionId = typeof input.sessionId === 'string' ? input.sessionId.slice(0,80) : null;
     const lastError = typeof input.lastError === 'string' ? input.lastError.slice(0,180) : null;
     const row = await this.db.prepare(`INSERT INTO device_scan_status
-      (device_id,owner_telegram_id,store_id,state,session_id,page_url,scanned,stored,qualified,steps,last_error,updated_at)
-      SELECT ?,?,'trendyol',?,?,?,?,?,?,?,?,? WHERE EXISTS(
+      (device_id,owner_telegram_id,store_id,state,session_id,page_url,scanned,stored,qualified,steps,last_error,diagnostics_json,updated_at)
+      SELECT ?,?,'trendyol',?,?,?,?,?,?,?,?,?,? WHERE EXISTS(
         SELECT 1 FROM devices WHERE device_id=? AND owner_telegram_id=? AND status='active' AND expires_at>?)
       ON CONFLICT(device_id) DO UPDATE SET owner_telegram_id=excluded.owner_telegram_id,
         store_id=excluded.store_id,state=excluded.state,session_id=excluded.session_id,page_url=excluded.page_url,
         scanned=excluded.scanned,stored=excluded.stored,qualified=excluded.qualified,steps=excluded.steps,
-        last_error=excluded.last_error,updated_at=excluded.updated_at RETURNING device_id`)
-      .bind(deviceId,String(ownerTelegramId),input.state,sessionId,pageUrl,metrics.scanned,metrics.stored,metrics.qualified,metrics.steps,lastError,now,deviceId,String(ownerTelegramId),now).first();
+        last_error=excluded.last_error,diagnostics_json=excluded.diagnostics_json,updated_at=excluded.updated_at RETURNING device_id`)
+      .bind(deviceId,String(ownerTelegramId),input.state,sessionId,pageUrl,metrics.scanned,metrics.stored,metrics.qualified,metrics.steps,lastError,JSON.stringify(diagnostics),now,deviceId,String(ownerTelegramId),now).first();
     return row ? { ok: true } : { ok: false, error: 'DEVICE_NOT_FOUND' };
   }
   async listDeviceScanStatuses(ownerTelegramId) {
     const result = await this.db.prepare(`SELECT s.device_id,d.device_name,d.status AS device_status,d.last_seen_at,
-      s.store_id,s.state,s.session_id,s.page_url,s.scanned,s.stored,s.qualified,s.steps,s.last_error,s.updated_at
+      s.store_id,s.state,s.session_id,s.page_url,s.scanned,s.stored,s.qualified,s.steps,s.last_error,s.diagnostics_json,s.updated_at
       FROM device_scan_status s JOIN devices d ON d.device_id=s.device_id
       WHERE s.owner_telegram_id=? ORDER BY s.updated_at DESC LIMIT 10`).bind(String(ownerTelegramId)).all();
-    return result.results ?? [];
+    return (result.results ?? []).map(row => ({ ...row, diagnostics: parse(row.diagnostics_json, {}) }));
   }
 
   async getDevicePreferences(deviceId) {
