@@ -5,6 +5,7 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.view.WindowManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -136,7 +137,7 @@ private fun Trend2Browser() {
     }
 
     DisposableEffect(keepScreenOn) {
-        val window = (context as? Activity)?.window
+        val window = context.findActivity()?.window
         if (keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
@@ -572,6 +573,12 @@ private fun Trend2Browser() {
     }
 }
 
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 private fun desktopUserAgent(context: Context): String {
     val defaultAgent = WebSettings.getDefaultUserAgent(context)
