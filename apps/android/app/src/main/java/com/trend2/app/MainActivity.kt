@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.os.Bundle
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebResourceRequest
@@ -67,6 +68,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
 import java.net.URI
+import java.util.concurrent.atomic.AtomicInteger
+
+private class Trend2NativeScannerBridge(
+    private val onBatch: (String) -> Boolean,
+    private val onEvent: (String) -> Unit
+) {
+    @JavascriptInterface
+    fun onBatch(payload: String): Boolean {
+        if (payload.length > 32 * 1024) return false
+        return try { onBatch.invoke(payload) } catch (_: Exception) { false }
+    }
+    @JavascriptInterface
+    fun onEvent(payload: String) {
+        if (payload.length > 2048) return
+        try { onEvent.invoke(payload) } catch (_: Exception) { }
+    }
+}
 
 private val Navy = Color(0xFF0B1220)
 private val Panel = Color(0xFF142237)
@@ -155,7 +173,7 @@ private fun Trend2Browser() {
     var backupPassword by remember { mutableStateOf("") }
     var backupStatus by remember { mutableStateOf("النسخ مشفر بكلمة مرور ويُحفظ على الجهاز.") }
     var backupBusy by remember { mutableStateOf(false) }
-    var scannerMessage by remember { mutableStateOf("لا يوجد Runner منشور؛ لن نعرض حالة بدء وهمية.") }
+    var scannerMessage by remember { mutableStateOf("افتح صفحة بحث Trendyol، فعّل المتجر، ثم ابدأ فحص الصفحة الظاهرة.") }
     var scannerBusy by remember { mutableStateOf(false) }
     var pendingBackupEnvelope by remember { mutableStateOf("") }
     var showStoresSheet by remember { mutableStateOf(false) }
@@ -176,6 +194,10 @@ private fun Trend2Browser() {
     var updateBusy by remember { mutableStateOf(false) }
     var updateMessage by remember { mutableStateOf("تحقق من وجود تحديث جديد") }
     val scope = rememberCoroutineScope()
+    val scannerScript = remember(context) {
+        runCatching { context.assets.open("scanner/trendyol-runner.js").bufferedReader().use { it.readText() } }.getOrDefault("")
+    }
+    val pendingScannerUploads = remember { AtomicInteger(0) }
     fun recordBrowserEvent(message: String) {
         browserLogs = saveBrowserLog(context, browserLogs, message)
     }
@@ -275,6 +297,92 @@ private fun Trend2Browser() {
         settingsFields = emptyList(), configurationModes = listOf("advertised_discount", "price_history_drop"),
         supportedModes = emptyList()
     )
+
+    val scannerBridge = remember {
+        Trend2NativeScannerBridge(
+            onBatch = { rawPayload ->
+                val currentHost = try { URI(webView?.url ?: "").host?.lowercase() } catch (_: Exception) { null }
+                if (!scannerBusy || selectedStore.id != "trendyol" ||
+                    currentHost !in setOf("www.trendyol.com", "trendyol.com") ||
+                    serverBase.isBlank() || deviceToken.isNullOrBlank()) {
+                    false
+                } else if (pendingScannerUploads.incrementAndGet() > 1) {
+                    pendingScannerUploads.decrementAndGet()
+                    false
+                } else {
+                    val batch = try { JSONObject(rawPayload) } catch (_: Exception) { null }
+                    if (batch == null) {
+                        pendingScannerUploads.decrementAndGet()
+                        false
+                    } else {
+                        val batchId = batch.optString("batchId", "")
+                        scope.launch {
+                            var acknowledgement = JSONObject().put("ok", false).put("error", "SCAN_BATCH_UPLOAD_FAILED")
+                            try {
+                                val result = withContext(Dispatchers.IO) {
+                                    apiRequest(serverBase, "/api/v1/scans/trendyol/batches", "POST", deviceToken, batch)
+                                }
+                                val stored = result.optInt("stored", 0)
+                                val qualified = result.optInt("qualified", 0)
+                                val enqueued = result.optInt("enqueued", 0)
+                                val pending = result.optInt("queuePending", 0)
+                                scannerMessage = "حُفظت " + stored + " منتجات؛ الخصم المؤكد: " + qualified +
+                                    "؛ نُشر في طابور Telegram: " + enqueued + if (pending > 0) "؛ ينتظر الطابور: " + pending else ""
+                                acknowledgement = JSONObject().put("ok", true).put("stored", stored)
+                                    .put("qualified", qualified).put("enqueued", enqueued)
+                                    .put("rejected", result.optJSONArray("rejected")?.length() ?: 0)
+                                recordBrowserEvent("حفظ دفعة Trendyol: " + stored + " منتج")
+                            } catch (error: Exception) {
+                                val reason = error.message ?: "خطأ اتصال"
+                                scannerMessage = "تعذر حفظ دفعة الفحص: " + reason
+                                acknowledgement = JSONObject().put("ok", false).put("error", reason)
+                            } finally {
+                                pendingScannerUploads.decrementAndGet()
+                                webView?.post {
+                                    val safeBatch = JSONObject.quote(batchId)
+                                    val safeResult = JSONObject.quote(acknowledgement.toString())
+                                    webView?.evaluateJavascript(
+                                        "window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.ackBatch(" +
+                                            safeBatch + ", JSON.parse(" + safeResult + "));",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+                        true
+                    }
+                }
+            },
+            onEvent = { rawEvent ->
+                scope.launch {
+                    try {
+                        val event = JSONObject(rawEvent)
+                        when (event.optString("type")) {
+                            "started" -> { scannerBusy = true; scannerMessage = "بدأ فحص الصفحة الظاهرة على الهاتف؛ لا يوجد متصفح على الخادم." }
+                            "progress" -> scannerMessage = "فُحص " + event.optInt("scanned") + " منتج؛ حُفظ " + event.optInt("stored") +
+                                "؛ خصم مؤكد " + event.optInt("qualified") + "؛ خطوات التمرير " + event.optInt("steps")
+                            "finished" -> {
+                                scannerBusy = false
+                                val reason = when (event.optString("reason")) {
+                                    "PAGE_END_CONFIRMED" -> "وصل إلى نهاية الصفحة"
+                                    "PRODUCT_BUDGET_REACHED" -> "بلغ حد 100 منتج"
+                                    "SCROLL_BUDGET_REACHED" -> "بلغ حد 10 خطوات تمرير"
+                                    "TIME_BUDGET_REACHED" -> "انتهت مهلة 120 ثانية"
+                                    "PAGE_HIDDEN" -> "توقّف لأن الصفحة أصبحت مخفية"
+                                    "CHALLENGE_DETECTED" -> "توقّف بسبب صفحة تحقق/حماية"
+                                    "USER_STOP" -> "أوقفته يدويًا"
+                                    else -> event.optString("reason", "اكتمل الفحص")
+                                }
+                                scannerMessage = reason + "؛ فُحص " + event.optInt("scanned") +
+                                    "، حُفظ " + event.optInt("stored") + "، مؤكد " + event.optInt("qualified")
+                                recordBrowserEvent("انتهى ماسح Trendyol: " + reason)
+                            }
+                        }
+                    } catch (_: Exception) { }
+                }
+            }
+        )
+    }
 
     BackHandler(enabled = webView?.canGoBack() == true) {
         webView?.goBack()
@@ -493,6 +601,10 @@ private fun Trend2Browser() {
                                     browserPrefs.edit().putString("last_url", url).apply()
                                     if (desktopMode && safeHostLabel(url).endsWith("trendyol.com")) view?.evaluateJavascript(desktopViewportScript(), null)
                                     view?.evaluateJavascript(pageDisplayScript(pageZoomPercent, cardScalePercent), null)
+                                    val host = try { URI(url).host?.lowercase() } catch (_: Exception) { null }
+                                    if ((host == "www.trendyol.com" || host == "trendyol.com") && scannerScript.isNotBlank()) {
+                                        view?.evaluateJavascript(scannerScript, null)
+                                    }
                                     recordBrowserEvent("اكتمل التحميل ${safeHostLabel(url)}")
                                 }
                             }
@@ -520,6 +632,7 @@ private fun Trend2Browser() {
                             }
                         }
                         webChromeClient = WebChromeClient()
+                        addJavascriptInterface(scannerBridge, "Trend2NativeScanner")
                         loadUrl(currentUrl)
                         webView = this
                     }
@@ -574,23 +687,41 @@ private fun Trend2Browser() {
                                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF283342)), modifier = Modifier.fillMaxWidth()) {
                                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                         Text("■ Hunter — حالة التشغيل", color = Color.White, fontWeight = FontWeight.Bold)
-                                        Text("يرسل الزر طلبًا فعليًا إلى Worker؛ لن يبدأ المسح إلا بعد اعتماد المتجر ونشر Runner مستقل.", color = Orange, style = MaterialTheme.typography.bodySmall)
+                                        Text("يفحص الصفحة المفتوحة داخل WebView على الهاتف فقط. الخادم لا يفتح المتجر ولا يشغّل متصفحًا؛ بل يتحقق من البيانات ويحفظها ويرسل التنبيهات.", color = Muted, style = MaterialTheme.typography.bodySmall)
                                         Button(onClick = {
-                                            scope.launch {
-                                                if (serverBase.isBlank() || deviceToken.isNullOrBlank()) { scannerMessage = "اربط الجهاز بالخادم أولًا."; return@launch }
-                                                scannerBusy = true; scannerMessage = "جارٍ التحقق من اعتماد المحرك…"
-                                                try {
-                                                    withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/commands", "POST", deviceToken, JSONObject().put("action", "scan_start").put("storeId", selectedStore.id)) }
-                                                    scannerMessage = "قبل الخادم طلب التشغيل؛ لم يتم تأكيد بدء الفحص حتى يستجيب Runner."
-                                                } catch (error: Exception) {
-                                                    scannerMessage = when (error.message) {
-                                                        "SCAN_RUNNER_NOT_IMPLEMENTED", "SCAN_ENGINE_NOT_CONFIGURED" -> "لم يبدأ الفحص: Runner/Scanner غير منشور في الخادم."
-                                                        "STORE_NOT_SCAN_READY" -> "المتجر غير معتمد بعد؛ الإعداد لا يتجاوز بوابة اعتماد المصدر والمسارات."
-                                                        else -> "رفض الخادم طلب التشغيل: " + (error.message ?: "خطأ غير معروف")
+                                            val host = try { URI(webView?.url ?: "").host?.lowercase() } catch (_: Exception) { null }
+                                            val settings = runCatching { JSONObject(selectedStore.settingsJson) }.getOrDefault(JSONObject())
+                                            when {
+                                                selectedStore.id != "trendyol" -> scannerMessage = "الماسح الحالي مخصص لـ Trendyol فقط."
+                                                host !in setOf("www.trendyol.com", "trendyol.com") -> scannerMessage = "افتح صفحة بحث أو تصنيف Trendyol أولًا."
+                                                !settings.optBoolean("enabled", false) -> scannerMessage = "فعّل مراقبة متجر Trendyol من إعدادات المتجر أولًا."
+                                                serverBase.isBlank() || deviceToken.isNullOrBlank() -> scannerMessage = "اربط الجهاز بالخادم أولًا لحفظ النتائج."
+                                                scannerScript.isBlank() -> scannerMessage = "ملف ماسح Trendyol غير موجود داخل التطبيق؛ أعد تثبيت إصدار يحتوي عليه."
+                                                else -> {
+                                                    scannerBusy = true
+                                                    scannerMessage = "جارٍ بدء فحص الصفحة الظاهرة…"
+                                                    val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5))
+                                                        .put("maxProducts", 100).put("maxScrollSteps", 10).put("maxDurationMs", 120000)
+                                                    val safeOptions = JSONObject.quote(options.toString())
+                                                    webView?.evaluateJavascript(
+                                                        "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
+                                                    ) { result ->
+                                                        val response = runCatching { JSONObject(result ?: "{}") }.getOrDefault(JSONObject())
+                                                        if (!response.optBoolean("ok", false)) {
+                                                            scannerBusy = false
+                                                            scannerMessage = "تعذر بدء الماسح: " + response.optString("error", "الصفحة غير جاهزة")
+                                                        }
                                                     }
-                                                } finally { scannerBusy = false }
+                                                }
                                             }
-                                        }, enabled = !scannerBusy && !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9F3336))) { Text(if (scannerBusy) "جارٍ التحقق…" else "طلب بدء Hunter") }
+                                        }, enabled = !scannerBusy, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9F3336))) {
+                                            Text(if (scannerBusy) "Hunter يعمل على الصفحة…" else "بدء فحص الصفحة المفتوحة")
+                                        }
+                                        OutlinedButton(onClick = {
+                                            webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('USER_STOP')", null)
+                                            scannerBusy = false
+                                            scannerMessage = "تم إرسال أمر الإيقاف."
+                                        }, enabled = scannerBusy, modifier = Modifier.fillMaxWidth()) { Text("إيقاف Hunter") }
                                         Text(scannerMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                         Text("المتجر الحالي: " + selectedStore.name + " · " + readinessArabic(selectedStore.readiness), color = Muted, style = MaterialTheme.typography.labelSmall)
                                     }
