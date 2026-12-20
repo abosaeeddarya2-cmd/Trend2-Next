@@ -4,21 +4,45 @@ from pathlib import Path
 import sqlite3
 
 root = Path(__file__).resolve().parents[1]
-sql = (root / "apps/worker/migrations/0001_initial.sql").read_text(encoding="utf-8")
+migration_dir = root / "apps/worker/migrations"
+migration_files = sorted(migration_dir.glob("*.sql"))
+assert migration_files, "no Worker database migrations found"
 connection = sqlite3.connect(":memory:")
 connection.row_factory = sqlite3.Row
 connection.execute("PRAGMA foreign_keys = ON")
-connection.executescript(sql)
+for migration_file in migration_files:
+    connection.executescript(migration_file.read_text(encoding="utf-8"))
 tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 expected = {
     "store_profiles", "search_links", "listings", "price_observations",
     "delivery_outbox", "command_ledger", "event_log", "devices",
-    "device_pair_codes", "telegram_updates", "scan_leases",
+    "device_pair_codes", "telegram_updates", "scan_leases", "device_preferences",
 }
 missing = expected - tables
 assert not missing, f"missing tables: {sorted(missing)}"
 columns = {row[1] for row in connection.execute("PRAGMA table_info(devices)")}
 assert {"device_name", "token_hash", "owner_telegram_id"}.issubset(columns)
+
+# Versioned device preferences are tied to an active device identity, not shared store settings.
+connection.execute(
+    "INSERT INTO devices(device_id,owner_telegram_id,device_name,token_hash,status,expires_at,created_at) VALUES(?,?,?,?,?,?,?)",
+    ("12345678-1234-1234-1234-123456789012", "100", "Android", "a" * 64, "active", "2027-12-20T00:00:00Z", "2026-12-20T00:00:00Z")
+)
+preferences = '{"panelExpanded":true,"panelWidthDp":320,"keepScreenOn":false,"desktopMode":false,"websiteNightMode":false,"pageZoomPercent":100,"cardScalePercent":100,"resetPanelPositionAt":0}'
+connection.execute(
+    "INSERT INTO device_preferences(device_id,revision,preferences_json,updated_at) VALUES(?,?,?,?)",
+    ("12345678-1234-1234-1234-123456789012", 1, preferences, now if "now" in globals() else "2026-12-20T00:00:00Z")
+)
+assert connection.execute("SELECT revision FROM device_preferences WHERE device_id=?", ("12345678-1234-1234-1234-123456789012",)).fetchone()[0] == 1
+try:
+    connection.execute(
+        "INSERT INTO device_preferences(device_id,revision,preferences_json,updated_at) VALUES(?,?,?,?)",
+        ("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", 1, preferences, "2026-12-20T00:00:00Z")
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("device preference without a paired device was accepted")
 
 now = "2026-12-20T00:00:00.000Z"
 connection.execute("INSERT INTO store_profiles(store_id,name,origins_json,readiness,supported_modes_json,schema_json,settings_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -76,5 +100,17 @@ assert connection.execute("SELECT COUNT(*) FROM delivery_outbox WHERE state='pen
 connection.execute("INSERT OR IGNORE INTO telegram_updates(update_id,status,chat_id,created_at,updated_at) VALUES(1,'processing','100',?,?)", (now, now))
 connection.execute("INSERT OR IGNORE INTO telegram_updates(update_id,status,chat_id,created_at,updated_at) VALUES(1,'processing','100',?,?)", (now, now))
 assert connection.execute("SELECT COUNT(*) FROM telegram_updates WHERE update_id=1").fetchone()[0] == 1
+# Optimistic concurrency must reject a stale device preference write.
+update = connection.execute(
+    "UPDATE device_preferences SET revision=revision+1,preferences_json=? WHERE device_id=? AND revision=?",
+    (preferences, "12345678-1234-1234-1234-123456789012", 1)
+)
+assert update.rowcount == 1
+stale = connection.execute(
+    "UPDATE device_preferences SET revision=revision+1 WHERE device_id=? AND revision=?",
+    ("12345678-1234-1234-1234-123456789012", 1)
+)
+assert stale.rowcount == 0, "stale device preference revision was accepted"
+
 connection.close()
-print("SQLITE_MIGRATION_PASS: schema, FK, unique links, fencing leases, outbox claims, uncertain state, Telegram dedupe")
+print("SQLITE_MIGRATION_PASS: schema, FK, unique links, device preferences, fencing leases, outbox claims, uncertain state, Telegram dedupe")
