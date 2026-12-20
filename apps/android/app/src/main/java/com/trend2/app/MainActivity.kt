@@ -588,7 +588,8 @@ private fun Trend2Browser() {
                             "resumed" -> { scannerPaused=false; scannerMessage="استؤنف الفحص."; postDeviceScanStatus("running",event) }
                             "progress" -> {
                                 scannerMessage = "اكتشف " + event.optInt("scanned") + " رابطًا؛ استخرج " + event.optInt("extracted") +
-                                    "؛ حفظ " + event.optInt("stored") + "؛ خصم مؤكد " + event.optInt("qualified") +
+                                    "؛ حفظ محلي " + event.optInt("stored") + "؛ قبل الخادم " + event.optInt("serverStored") +
+                                    "؛ خصم مؤكد " + event.optInt("qualified") +
                                     "؛ بطاقة غير معروفة " + event.optInt("cardNotFound") + "؛ سعر غير موجود " + event.optInt("priceNotFound") +
                                     "؛ تكرار روابط " + event.optInt("duplicateAnchors") + "؛ تمرير " + event.optInt("steps")
                                 postDeviceScanStatus(if(scannerPaused) "paused" else "running",event)
