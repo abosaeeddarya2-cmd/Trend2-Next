@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.4') return;
+  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.5') return;
 
   var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
   var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,.p-card-chldrn-cntnr,.prdct-cntnr-wrppr,.p-card-wrppr,[data-testid="product-card"],[data-testid*="product-card"],article';
@@ -256,10 +256,7 @@
       depth++;
       if (!node || isHidden(node)) continue;
       var ids = uniqueProductIds(node);
-      if (ids.indexOf(expectedId) < 0) {
-        if (ids.length > 1) break;
-        continue;
-      }
+      if (ids.indexOf(expectedId) < 0) continue;
       var className = '';
       try { className = String(node.className && node.className.baseVal || node.className || '').toLowerCase(); } catch (_) {}
       var testId = '';
@@ -340,11 +337,34 @@
     if (original && original.minor <= current.minor) original = null;
     var discount = readBadge(card);
     if (discount == null) discount = fallbackDiscount(card);
-    var titleNode = null;
-    try { titleNode = card.querySelector('h3,.prdct-desc-cntnr-name,[class*="prdct-desc-cntnr-name"],[class*="product-name"],[class*="productName"],[class*="title"],[data-testid*="product-title"]'); } catch (_) {}
-    var title = String((anchor.getAttribute('aria-label') || anchor.getAttribute('title') ||
-      (titleNode && (titleNode.innerText || titleNode.textContent)) || anchor.innerText || anchor.textContent || 'Trendyol product'))
-      .replace(/\s+/g,' ').trim().slice(0,240);
+    function validProductTitle(raw) {
+      var value = String(raw || '').replace(/\s+/g,' ').trim();
+      if (!value || value.length < 3 || value.length > 240) return '';
+      if (/^(?:bugün\s+kargoda|bugun\s+kargoda|yarın\s+kargoda|yarin\s+kargoda|hızlı\s+teslimat|hizli\s+teslimat|aynı\s+gün\s+kargo|ayni\s+gun\s+kargo|ücretsiz\s+kargo|ucretsiz\s+kargo|kargo\s+bedava|sepette\s+indirim|çok\s+satan|cok\s+satan|yeni\s+ürün|yeni\s+urun)$/i.test(value)) return '';
+      if (/^(?:-%?\s*\d{1,3}|\d{1,3}\s*%|\d+[.,]?\d*\s*(?:TL|₺))$/i.test(value)) return '';
+      return value;
+    }
+    var titleCandidates = [];
+    try {
+      ['h3','.prdct-desc-cntnr-name','[class*="prdct-desc-cntnr-name"]','[data-testid*="product-title"]',
+       '[class*="product-name"]','[class*="productName"]'].forEach(function (selector) {
+        var nodes = Array.from(card.querySelectorAll(selector));
+        nodes.slice(0,8).forEach(function (node) {
+          var cls = String(node.className && node.className.baseVal || node.className || '').toLowerCase();
+          if (/shipping|delivery|cargo|kargo|badge|campaign|flash|discount/.test(cls)) return;
+          var candidate = validProductTitle(node.innerText || node.textContent);
+          if (candidate) titleCandidates.push(candidate);
+        });
+      });
+    } catch (_) {}
+    var imageAlt = '';
+    try { var titleImage = card.querySelector('img'); imageAlt = titleImage && titleImage.getAttribute('alt') || ''; } catch (_) {}
+    var title = validProductTitle(anchor.getAttribute('aria-label')) ||
+      validProductTitle(anchor.getAttribute('title')) ||
+      titleCandidates.sort(function(a,b){ return b.length-a.length; })[0] ||
+      validProductTitle(imageAlt) ||
+      validProductTitle(anchor.innerText || anchor.textContent) ||
+      'Trendyol product';
     var image = null;
     try {
       var img = card.querySelector('img');
@@ -569,7 +589,7 @@
           var reason = result && result.reason || 'CARD_PARSE_FAILED';
           state.lastFailureReason = reason;
           var firstSeen = state.discoveredAt.get(id) || state.startedAt;
-          if (attemptNo < 5 && now - firstSeen < 12000) {
+          if (attemptNo < 9 && now - firstSeen < 30000) {
             var retryDelays = [700,1300,2100,3200];
             state.nextAttemptAt.set(id,now + retryDelays[Math.min(attemptNo - 1,retryDelays.length - 1)]);
           } else {
@@ -659,10 +679,10 @@
     var config = options || {};
     var speed = Math.floor(Number(config.speedLevel) || 5);
     speed = Math.max(1,Math.min(10,speed));
-    var maxSteps = Math.floor(Number(config.maxScrollSteps) || 10);
-    maxSteps = Math.max(1,Math.min(10,maxSteps));
-    var duration = Math.floor(Number(config.maxDurationMs) || 120000);
-    duration = Math.max(10000,Math.min(120000,duration));
+    var maxSteps = Math.floor(Number(config.maxScrollSteps) || 50);
+    maxSteps = Math.max(1,Math.min(50,maxSteps));
+    var duration = Math.floor(Number(config.maxDurationMs) || 600000);
+    duration = Math.max(10000,Math.min(600000,duration));
     run = {
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
       speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,
@@ -685,7 +705,7 @@
     parsePriceMinorForTest:function (value) { return amountMinor(value,false); },
     parseDiscountBadgeForTest:function (value) { return parseBadge(value); },
     readDiscountBadgeForTest:function (card) { return readBadge(card); },
-    version:'0.1.4',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    version:'0.1.5',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }
