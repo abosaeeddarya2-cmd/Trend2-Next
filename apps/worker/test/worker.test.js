@@ -61,6 +61,11 @@ class FakeRepository extends StoreProfileRepository {
       const value=Number(input[key]??0);
       if(!Number.isSafeInteger(value)||value<0||value>100000)return {ok:false,error:'DEVICE_SCAN_METRIC_INVALID',field:key};
     }
+    const diagnostics = input.diagnostics ?? {};
+    for (const key of ['extracted','cardNotFound','priceNotFound','otherRejected','discountUnknown','duplicateAnchors','uploadFailed']) {
+      const value = Number(diagnostics[key] ?? 0);
+      if (!Number.isSafeInteger(value) || value < 0 || value > 100000) return { ok:false,error:'DEVICE_SCAN_DIAGNOSTIC_INVALID',field:key };
+    }
     if(input.pageUrl) {
       try { const url=new URL(input.pageUrl); if(url.protocol!=='https:'||!['www.trendyol.com','trendyol.com'].includes(url.hostname.toLowerCase())) return {ok:false,error:'DEVICE_SCAN_PAGE_INVALID'}; }
       catch { return {ok:false,error:'DEVICE_SCAN_PAGE_INVALID'}; }
@@ -74,7 +79,7 @@ class FakeRepository extends StoreProfileRepository {
     if (!snapshot || snapshot.format !== 'trend2-next-backup' || snapshot.schemaVersion !== 1) return { ok: false, error: 'BACKUP_FORMAT_OR_LIMIT_INVALID' };
     return { ok: true, restored: { stores: snapshot.stores?.length ?? 0, links: snapshot.links?.length ?? 0, listings: snapshot.listings?.length ?? 0, observations: snapshot.observations?.length ?? 0 }, scanningEnabled: false };
   }
-  async dashboardSummary() { return { stores: 5, scanReadyStores: 0, links: 2, enabledLinks: 1, listings: 0, observations: 0, confirmedObservations: 0, outbox: {}, events: 0, scannerConfigured: false, scannerStatus: 'NOT_IMPLEMENTED', generatedAt: new Date().toISOString() }; }
+  async dashboardSummary() { return { stores: 5, scanReadyStores: 0, links: 2, enabledLinks: 1, listings: 0, observations: 0, confirmedObservations: 0, outbox: {}, events: 0, scannerConfigured: false, androidVisiblePageScanner: true, scannerStatus: 'ANDROID_VISIBLE_PAGE_ONLY', generatedAt: new Date().toISOString() }; }
   async listListings({ storeId = null } = {}) { return storeId ? [] : []; }
   async getPriceHistoryForListings(listingKeys, sinceIso) {
     const since = Date.parse(sinceIso);
@@ -263,11 +268,18 @@ test('paired device can claim and acknowledge Telegram-directed scan commands', 
 
 test('device scan status validation rejects negative counters and is owner-readable', async () => {
   const {call,callDevice}=setup();
-  const base={storeId:'trendyol',state:'running',scanned:24,stored:18,qualified:3,steps:2,pageUrl:'https://www.trendyol.com/sr'};
+  const base={storeId:'trendyol',state:'running',scanned:24,stored:14,qualified:3,steps:2,pageUrl:'https://www.trendyol.com/sr',
+    diagnostics:{extracted:18,cardNotFound:2,priceNotFound:3,otherRejected:1,discountUnknown:4,duplicateAnchors:5,uploadFailed:0}};
   assert.equal((await callDevice('/api/v1/device/scan/status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(base)})).status,200);
-  assert.equal((await call('/api/v1/scan/status')).status,200);
+  const statusResponse=await call('/api/v1/scan/status');
+  const statuses=await statusResponse.json();
+  assert.equal(statusResponse.status,200);
+  assert.equal(statuses.statuses[0].diagnostics.extracted,18);
+  assert.equal(statuses.statuses[0].diagnostics.priceNotFound,3);
   const invalid=await callDevice('/api/v1/device/scan/status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...base,scanned:-1})});
   assert.equal(invalid.status,400);
+  const invalidDiagnostic=await callDevice('/api/v1/device/scan/status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...base,diagnostics:{...base.diagnostics,uploadFailed:-1}})});
+  assert.equal(invalidDiagnostic.status,400);
 });
 
 test('health endpoint reports missing database and integrations without hiding diagnostics', async () => {
@@ -280,7 +292,9 @@ test('health endpoint reports missing database and integrations without hiding d
   assert.equal(body.telegramConfigured, false);
   assert.equal(body.miniAppConfigured, false);
   assert.equal(body.scannerConfigured, false);
-  assert.equal(body.scannerStatus, 'RUNNER_NOT_IMPLEMENTED');
+  assert.equal(body.scannerStatus, 'ANDROID_VISIBLE_PAGE_ONLY');
+  assert.equal(body.androidVisiblePageScanner, true);
+  assert.equal(body.capabilities.androidVisiblePageScanner, true);
   assert.equal(body.capabilities.searchLinks, false);
   assert.equal(body.capabilities.scannerRunner, false);
 });
