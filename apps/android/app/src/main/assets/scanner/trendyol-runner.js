@@ -1,19 +1,19 @@
 (function () {
   'use strict';
-  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.0') return;
+  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.1') return;
 
   var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
-  var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,[data-testid="product-card"],[data-testid*="product-card"],.p-card-wrppr,article';
+  var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,.p-card-chldrn-cntnr,.prdct-cntnr-wrppr,.p-card-wrppr,[data-testid="product-card"],[data-testid*="product-card"],article';
   var CURRENT_PRICE_SELECTORS = [
-    '.prc-box-dscntd','[class*="prc-box-dscntd"]',
+    '.prc-box-dscntd','[class*="prc-box-dscntd"]','.prc-dsc','.prc-dscntd',
     '.prc-box-sllng','[class*="prc-box-sllng"]','[class*="sellingPrice"]',
-    '[class*="price-current"]','[data-testid*="current-price"]','[data-testid*="currentPrice"]',
+    '[class*="price-current"]','[class*="priceCurrent"]','[data-testid*="current-price"]','[data-testid*="currentPrice"]',
     '[data-testid*="sale-price"]','[data-testid*="discounted-price"]','[data-testid*="salePrice"]',
-    '[data-sale-price]','[data-current-price]','[data-discounted-price]',
-    '[class*="price-box-current"]','[class*="price__current"]','[itemprop="price"]'
+    '[data-sale-price]','[data-current-price]','[data-discounted-price]','[data-price]',
+    '[class*="price-box-current"]','[class*="price__current"]','[data-testid*="price"]','[itemprop="price"]'
   ];
   var ORIGINAL_PRICE_SELECTORS = [
-    '.prc-box-orgnl','[class*="prc-box-orgnl"]','[class*="originalPrice"]',
+    '.prc-box-orgnl','[class*="prc-box-orgnl"]','.prc-orgnl','[class*="originalPrice"]','[class*="oldPrice"]',
     '[class*="price-original"]','[data-testid*="original-price"]','[data-testid*="originalPrice"]',
     '[data-testid*="list-price"]','[data-testid*="previous-price"]','[data-original-price]',
     '[data-list-price]','[data-old-price]','[data-previous-price]','[class*="old-price"]','[class*="strikethrough"]','del','s'
@@ -89,12 +89,17 @@
   function readPrice(node) {
     if (!node || isHidden(node)) return null;
     var text = String(node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim().slice(0,180);
+    var className = '';
+    try { className = String(node.className && node.className.baseVal || node.className || '').toLowerCase(); } catch (_) {}
+    var semantic = String(node.getAttribute('itemprop') || '').toLowerCase() === 'price' ||
+      /(?:price|prc|fiyat)/i.test(className) || node.hasAttribute('data-price') ||
+      node.hasAttribute('data-sale-price') || node.hasAttribute('data-current-price') ||
+      node.hasAttribute('data-discounted-price');
     if (text && !NON_PRODUCT_CONTEXT.test(text)) {
-      var parsed = amountMinor(text, false);
+      var parsed = amountMinor(text, semantic);
       if (parsed != null) return {minor:parsed,text:text};
     }
     var attrs = ['content','data-sale-price','data-current-price','data-discounted-price','data-original-price','data-list-price','data-old-price','data-previous-price'];
-    var semantic = String(node.getAttribute('itemprop') || '').toLowerCase() === 'price';
     for (var i = 0; i < attrs.length; i++) {
       var value = String(node.getAttribute(attrs[i]) || '').trim();
       if (!value || NON_PRODUCT_CONTEXT.test(value)) continue;
@@ -367,13 +372,20 @@
   function onVisibilityChange() {
     if (run && run.running && document.visibilityState !== 'visible') stop('PAGE_HIDDEN');
   }
+  function pendingRetryCount(state) {
+    var pendingCount = 0;
+    state.discovered.forEach(function (id) {
+      if (!state.completed.has(id) && !state.ignored.has(id)) pendingCount++;
+    });
+    return pendingCount;
+  }
   function progressPayload(state) {
     return {
-      scanned:state.scanned,extracted:state.extracted,stored:state.stored,serverStored:state.serverStored,qualified:state.qualified,
-      enqueued:state.enqueued,steps:state.steps,cardNotFound:state.cardNotFound,
-      priceNotFound:state.priceNotFound,otherRejected:state.otherRejected,
-      discountUnknown:state.discountUnknown,duplicateAnchors:state.duplicateAnchors,
-      uploadFailed:state.uploadFailed
+      scanned:state.scanned,attempted:state.attempted,pendingRetry:pendingRetryCount(state),
+      lastFailureReason:state.lastFailureReason || '',extracted:state.extracted,stored:state.stored,
+      serverStored:state.serverStored,qualified:state.qualified,enqueued:state.enqueued,steps:state.steps,
+      cardNotFound:state.cardNotFound,priceNotFound:state.priceNotFound,otherRejected:state.otherRejected,
+      discountUnknown:state.discountUnknown,duplicateAnchors:state.duplicateAnchors,uploadFailed:state.uploadFailed
     };
   }
   async function runLoop(state) {
@@ -429,6 +441,7 @@
         var attemptNo = (state.attempts.get(id) || 0) + 1;
         state.attempts.set(id,attemptNo);
         state.lastAttemptAt.set(id,now);
+        state.attempted++;
         processedThisStep++;
         var result = extractCard(anchor,id);
         if (result && result.item) {
@@ -439,6 +452,7 @@
           state.nextAttemptAt.delete(id);
         } else {
           var reason = result && result.reason || 'CARD_PARSE_FAILED';
+          state.lastFailureReason = reason;
           var firstSeen = state.discoveredAt.get(id) || state.startedAt;
           if (attemptNo < 5 && now - firstSeen < 12000) {
             var retryDelays = [700,1300,2100,3200];
@@ -472,11 +486,17 @@
             break;
           }
         }
-        if (state.scanned >= state.maxProducts) break;
       }
       if (state.paused) continue;
       if (state.reason === 'BATCH_UPLOAD_FAILED') break;
       if (state.scanned >= state.maxProducts || state.steps >= state.maxScrollSteps) {
+        var pendingRetry = pendingRetryCount(state);
+        if (pendingRetry > 0 && Date.now() - state.startedAt < state.maxDurationMs) {
+          // Do not end a page while discovered cards still have scheduled extraction retries.
+          event('progress',progressPayload(state));
+          await delay(180);
+          continue;
+        }
         state.reason = state.scanned >= state.maxProducts ? 'PRODUCT_BUDGET_REACHED' : 'SCROLL_BUDGET_REACHED';
         break;
       }
@@ -533,7 +553,7 @@
     run = {
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
       speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps,maxDurationMs:duration,
-      startedAt:Date.now(),lastNewProductAt:Date.now(),discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
+      startedAt:Date.now(),lastNewProductAt:Date.now(),discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
     document.addEventListener('visibilitychange',onVisibilityChange);
     event('started',{sessionId:run.sessionId,speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps});
@@ -547,9 +567,9 @@
 
   window.Trend2TrendyolScanner = {
     parsePriceMinorForTest:function (value) { return amountMinor(value,false); },
-    version:'0.1.0',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    version:'0.1.1',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
-      return run ? {running:run.running,scanned:run.scanned,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
+      return run ? {running:run.running,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }
   };
 }());
