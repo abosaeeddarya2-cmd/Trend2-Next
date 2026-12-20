@@ -318,6 +318,21 @@ export class D1StoreRepository {
       .bind(status, messageId == null ? null : String(messageId), error, nowIso(), Number(updateId)).run();
   }
 
+  async persistScannedObservations(rows) {
+    if (!Array.isArray(rows) || rows.length < 1 || rows.length > 10) return { ok: false, error: 'SCAN_BATCH_SIZE_INVALID' };
+    const statements = [];
+    for (const row of rows) {
+      statements.push(this.db.prepare('INSERT INTO listings(listing_key,store_id,listing_id,seller_key,variant_key,condition_key,currency,price_basis,title,canonical_url,image_url,first_seen_at,last_seen_at,parser_version,evidence_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(listing_key) DO UPDATE SET title=excluded.title,canonical_url=excluded.canonical_url,image_url=COALESCE(excluded.image_url,listings.image_url),last_seen_at=MAX(listings.last_seen_at,excluded.last_seen_at),parser_version=excluded.parser_version,evidence_hash=excluded.evidence_hash')
+        .bind(row.listingKey,row.storeId,row.listingId,row.sellerKey,row.variantKey,row.condition,row.currency,row.priceBasis,
+          row.title,row.productUrl,row.imageUrl,row.observedAt,row.observedAt,row.parserVersion,row.evidenceHash));
+      statements.push(this.db.prepare('INSERT OR IGNORE INTO price_observations(observation_id,listing_key,observed_at,price_minor,currency,price_basis,confirmed,evidence_json,parser_version) VALUES(?,?,?,?,?,?,?,?,?)')
+        .bind(row.observationId,row.listingKey,row.observedAt,row.currentPriceMinor,row.currency,row.priceBasis,row.confirmed ? 1 : 0,json(row.evidence),row.parserVersion));
+    }
+    const results = await this.db.batch(statements);
+    let inserted = 0;
+    for (let i = 1; i < results.length; i += 2) inserted += Number(results[i]?.meta?.changes ?? 0);
+    return { ok: true, listings: rows.length, observationsInserted: inserted };
+  }
   async getLinks(storeId) {
     const result = await this.db.prepare('SELECT * FROM search_links WHERE store_id=? ORDER BY sort_order ASC, created_at ASC').bind(storeId).all();
     return (result.results ?? []).map((r) => ({ linkId: r.link_id, storeId: r.store_id, url: r.url, label: r.label, enabled: Boolean(r.enabled), sortOrder: r.sort_order, pageType: r.page_type, state: r.state }));
