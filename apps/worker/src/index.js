@@ -267,7 +267,7 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
       if (quiet) { suppressed++; continue; }
       const evidence = deal.evidence;
       const isPriceDrop = deal.alertType === 'PRICE_DROP';
-      const percent = Math.floor(isPriceDrop ? deal.qualification.percentDrop : deal.qualification.calculatedDiscountPercent);
+      const percent = Math.floor(isPriceDrop ? deal.qualification.percentDrop : (deal.qualification.thresholdPercent ?? deal.qualification.calculatedDiscountPercent));
       const referencePriceMinor = isPriceDrop ? deal.qualification.baselinePriceMinor : evidence.referencePriceMinor;
       const fingerprint = await sha256Hex(['trendyol-visible-deal', deal.alertType, deal.listingKey, evidence.currentPriceMinor, referencePriceMinor, percent].join('|'));
       const chatId = String(env.TELEGRAM_CHAT_ID || actor.userId || '');
