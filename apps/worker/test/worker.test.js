@@ -43,6 +43,14 @@ class FakeRepository extends StoreProfileRepository {
   }
   async updateDeviceScanStatus(deviceId,owner,input) {
     if(input.storeId!=='trendyol'||!['idle','starting','running','paused','completed','stopped','rejected','failed'].includes(input.state))return {ok:false,error:'DEVICE_SCAN_STATUS_INVALID'};
+    for (const key of ['scanned','stored','qualified','steps']) {
+      const value=Number(input[key]??0);
+      if(!Number.isSafeInteger(value)||value<0||value>100000)return {ok:false,error:'DEVICE_SCAN_METRIC_INVALID',field:key};
+    }
+    if(input.pageUrl) {
+      try { const url=new URL(input.pageUrl); if(url.protocol!=='https:'||!['www.trendyol.com','trendyol.com'].includes(url.hostname.toLowerCase())) return {ok:false,error:'DEVICE_SCAN_PAGE_INVALID'}; }
+      catch { return {ok:false,error:'DEVICE_SCAN_PAGE_INVALID'}; }
+    }
     const row={device_id:deviceId,device_name:this.devices.get(deviceId)?.deviceName??'Android',owner_telegram_id:String(owner),...input,updated_at:new Date().toISOString()};
     this.deviceScanStatuses.set(deviceId,row);return {ok:true};
   }
