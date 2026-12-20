@@ -42,7 +42,7 @@ checks.update({
     "miniapp_health_reports_d1_telegram_miniapp_runner_and_image_capabilities": all(field in mini_js for field in ("databaseConfigured", "telegramConfigured", "miniAppConfigured", "scannerStatus", "imageWorker")),
     "miniapp_pairing_refreshes_health_before_each_pair_code": "const health = await refreshHealth();" in mini_js,
     "miniapp_image_policy_discloses_unpublished_fetch_worker": "عامل جلب الصور غير منشور في هذه النسخة" in mini_js,
-    "miniapp_pairing_checks_health_dependencies_before_creating_code": "state.health ?? await refreshHealth()" in mini_js and "TELEGRAM_BOT_TOKEN" in mini_js and "قاعدة D1 غير مهيأة" in mini_js,
+    "miniapp_pairing_checks_health_dependencies_before_creating_code": "const health = await refreshHealth();" in mini_js and "TELEGRAM_BOT_TOKEN" in mini_js and "قاعدة D1 غير مهيأة" in mini_js,
     "miniapp_health_is_read_before_telegram_authentication": "await refreshHealth();" in mini_js and mini_js.index("await refreshHealth();") < mini_js.index("if (!tg?.initData)"),
     "miniapp_backup_uses_pbkdf2_aes_gcm": "PBKDF2-SHA256" in mini_js and "AES-256-GCM" in mini_js and "iterations: 310000" in mini_js,
     "miniapp_backup_uses_server_export_restore": "api('/backup/export')" in mini_js and "api('/backup/restore'" in mini_js,
