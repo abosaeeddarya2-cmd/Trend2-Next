@@ -190,7 +190,7 @@ private fun Trend2Browser() {
             val viewportWidth = maxWidth
             val viewportHeight = maxHeight
             val effectivePanelWidth = minOf(panelWidth.dp, (viewportWidth - 24.dp).coerceAtLeast(260.dp))
-            val panelMaxHeight = (viewportHeight - 200.dp).coerceAtLeast(260.dp)
+            val panelMaxHeight = (viewportHeight - 180.dp).coerceAtLeast(260.dp)
             key(webViewGeneration) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -283,7 +283,7 @@ private fun Trend2Browser() {
                                     detectDragGestures { change, drag ->
                                         change.consume()
                                         val maxX = with(density) { (viewportWidth - effectivePanelWidth - 24.dp).toPx() }.coerceAtLeast(0f)
-                                        val maxY = with(density) { (viewportHeight - panelMaxHeight - 120.dp).toPx() }.coerceAtLeast(0f)
+                                        val maxY = with(density) { (viewportHeight - panelMaxHeight - 150.dp).toPx() }.coerceAtLeast(0f)
                                         panelOffset = Offset(
                                             (panelOffset.x + drag.x).coerceIn(0f, maxX),
                                             (panelOffset.y + drag.y).coerceIn(0f, maxY)
