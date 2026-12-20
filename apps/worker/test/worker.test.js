@@ -823,7 +823,8 @@ test('visible manual Trendyol scan ignores scheduled enablement, normalizes lega
   assert.equal(response.status,200);
   assert.equal(result.stored,1);
   assert.equal(result.qualified,1);
-  assert.equal(result.enqueued,1);
+  assert.equal(result.enqueued + result.queuePending,1);
+  assert.equal(repository.outbox.size,1);
   assert.equal(repository.scannedRows[0].title,'ornek urun');
   assert.equal(repository.outbox.values().next().value.payload.title,'ornek urun');
 });
