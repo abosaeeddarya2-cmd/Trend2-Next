@@ -247,3 +247,15 @@
 - APK artifact `17374193706`; source artifact `17374610824`; server artifact `17374770180`. APK SHA-256: `31754fbc6c4ea514f21137976b76eeb7d614e24359fe94d2ca3cc1271f1799e2`.
 - Important install compatibility note: the new APK's debug signing certificate differs from the previous debug APK (`6ae241188d467f71d2f4ff357b3aab21fc3558e7a97c001c7562616e76bdd3bd` vs `0e897521394fdd2c4f5882c4afdfa4c406e613333ad9a67565d894961eec9ce1`). Android will reject an in-place update of the old `com.trend2.app` debug install. Do not uninstall the old app before its data is safely exported. A persistent release keystore is not configured in GitHub secrets.
 - NOT RUN: real handset interaction/WebView tests; Android document-picker save/restore on a physical device; Cloudflare Staging deployment and remote D1 migration; real Telegram webhook/device E2E. These require a connected Android device and authorized Cloudflare/Telegram staging credentials. No scheduled or 24/7 scanning was enabled; Amazon and other unapproved stores remain disabled.
+
+
+## 2026-12-20 — Trendyol scanner extraction hardening, diagnostics and compact branding
+
+- Reworked the visible-page runner to deduplicate product anchors by product ID, select the best product-specific ancestor card, and look for current/original prices through both known selectors and bounded currency-bearing fallback nodes.
+- Card extraction now returns explicit reasons. Late-loading cards receive up to five backoff retries across separate DOM passes; final failures include a bounded sample of product IDs and reason codes.
+- Fixed batch-loss behavior: product buffers are removed only after the native Android bridge acknowledges local-first persistence. An upload failure halts page navigation and reports unsaved products.
+- Worker stores rejection details for batches with zero accepted products and includes bounded rejection examples/parse diagnostics in event history.
+- Added D1 migration 0006 and structured per-device scan diagnostics (extracted, card/price failures, unknown discount, duplicate anchors and upload failures). Telegram status view displays these counters.
+- Health reporting now distinguishes the visible Android scanner from a server-side runner: androidVisiblePageScanner=true, scannerRunner=false, scannerConfigured=false.
+- Reduced Android / Telegram control-center typography and spacing. Added an adaptive Trend2 Next launcher icon; application ID remains com.trend2.app, distinct from legacy com.trendyolhunter.app.
+- Latest source branch head is being reconciled with the current main; final CI and APK build status must be refreshed before delivery. Physical device, live Trendyol DOM, Worker/D1 and Telegram E2E verification remain NOT RUN.
