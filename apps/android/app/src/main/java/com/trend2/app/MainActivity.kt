@@ -30,7 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.KeyboardType
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
@@ -147,6 +147,8 @@ private fun Trend2Browser() {
         onBackground = Color.White, secondary = Muted
     )) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Navy)) {
+            val viewportWidth = maxWidth
+            val viewportHeight = maxHeight
             key(webViewGeneration) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -209,12 +211,12 @@ private fun Trend2Browser() {
                     .offset { IntOffset(panelOffset.x.roundToInt(), panelOffset.y.roundToInt()) }
                     .align(Alignment.TopStart)
                     .padding(top = 12.dp, start = 12.dp)
-                    .widthIn(max = maxWidth - 24.dp),
+                    .widthIn(max = viewportWidth - 24.dp),
                 colors = CardDefaults.cardColors(containerColor = Panel.copy(alpha = 0.97f)),
                 shape = RoundedCornerShape(16.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
             ) {
-                Column(Modifier.width(panelWidth.dp).widthIn(min = 180.dp, max = maxWidth - 48.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.width(panelWidth.dp).widthIn(min = 180.dp, max = viewportWidth - 48.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Text(
                             "⠿",
@@ -222,11 +224,11 @@ private fun Trend2Browser() {
                             modifier = Modifier
                                 .background(Navy, RoundedCornerShape(8.dp))
                                 .padding(horizontal = 10.dp, vertical = 7.dp)
-                                .pointerInput(maxWidth, maxHeight, panelWidth) {
+                                .pointerInput(viewportWidth, viewportHeight, panelWidth) {
                                     detectDragGestures { change, drag ->
                                         change.consume()
-                                        val maxX = with(density) { (maxWidth - panelWidth.dp - 24.dp).toPx() }.coerceAtLeast(0f)
-                                        val maxY = with(density) { (maxHeight - 100.dp).toPx() }.coerceAtLeast(0f)
+                                        val maxX = with(density) { (viewportWidth - panelWidth.dp - 24.dp).toPx() }.coerceAtLeast(0f)
+                                        val maxY = with(density) { (viewportHeight - 100.dp).toPx() }.coerceAtLeast(0f)
                                         panelOffset = Offset(
                                             (panelOffset.x + drag.x).coerceIn(0f, maxX),
                                             (panelOffset.y + drag.y).coerceIn(0f, maxY)
