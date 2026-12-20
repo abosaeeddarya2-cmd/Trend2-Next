@@ -6,6 +6,9 @@ source = Path("apps/android/app/src/main/java/com/trend2/app/MainActivity.kt").r
 scanner = Path("apps/android/app/src/main/assets/scanner/trendyol-runner.js").read_text(encoding="utf-8")
 worker_source = Path("apps/worker/src/index.js").read_text(encoding="utf-8")
 updater = Path("apps/android/app/src/main/java/com/trend2/app/AppUpdater.kt").read_text(encoding="utf-8")
+backup_crypto = Path("apps/android/app/src/main/java/com/trend2/app/BackupCrypto.kt").read_text(encoding="utf-8")
+link_parser = Path("apps/android/app/src/main/java/com/trend2/app/SavedLinkInputParser.kt").read_text(encoding="utf-8")
+miniapp = Path("apps/miniapp/app.js").read_text(encoding="utf-8")
 manifest = Path("apps/android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
 build = Path("apps/android/app/build.gradle.kts").read_text(encoding="utf-8")
 wrangler = Path("apps/worker/wrangler.toml").read_text(encoding="utf-8")
@@ -32,7 +35,7 @@ checks = {
     "android_bulk_links_preflight_store_origin_and_secure_scheme": "val allowedHosts = targetStore.origins" in source and "SearchUrlPolicy.validate(targetStoreId, rawUrl, allowedHosts)" in source and 'uri.scheme.equals("https", ignoreCase = true)' in Path("apps/android/app/src/main/java/com/trend2/app/SearchUrlPolicy.kt").read_text(encoding="utf-8"),
     "android_bulk_links_report_save_and_refresh_failures_separately": "localFirstStore.addLink(targetStoreId, normalized, label, allowedHosts)" in source and "linksBusy = false" in source and "ينتظر المزامنة" in source,
     "android_bulk_links_retain_failed_urls_and_matching_labels_after_partial_save": "val failedEntries = mutableListOf<Pair<Int, String>>()" in source and "failedEntries += originalLine to rawUrl" in source and 'failedEntries.joinToString("\\n") { it.second }' in source and "labelLines.getOrNull(line)" in source,
-    "android_bulk_links_keep_original_line_indexes_for_labels_and_errors": "val entries = bulkLinkUrls.lines().mapIndexedNotNull" in source and "originalLine to rawUrl" in source and "labelLines.getOrNull(originalLine)" in source and "originalLine + 1" in source,
+    "android_bulk_links_keep_original_line_indexes_for_labels_and_errors": "SavedLinkInputParser.parse(bulkLinkUrls, bulkLinkLabels)" in source and "val originalLine = entry.lineIndex" in source and "labelLines.getOrNull(index)" in link_parser and "originalLine + 1" in source,
     "android_backup_export_has_busy_and_cancel_feedback": "backupBusy" in source and "تم إلغاء اختيار مكان حفظ النسخة" in source and "pendingBackupEnvelope = \"\"" in source,
     "android_image_policy_discloses_unpublished_fetch_worker": 'field.key == "imageAfterMatch"' in source and "عامل جلب الصور غير منشور" in source,
     "store_activation_can_be_saved_before_scan_readiness": "يمكن حفظ تفعيل المتجر كإعداد" in source,
@@ -85,7 +88,7 @@ checks = {
     "android_offers_tab_reads_real_listing_data": "fetchRemoteListings" in source and '"/api/v1/listings?' in source,
     "android_monitor_tab_reads_dashboard_and_events": "fetchDashboardSummary" in source and "fetchServerEvents" in source,
     "android_backup_saf_export_and_import_are_present": "ActivityResultContracts.CreateDocument" in source and "ActivityResultContracts.OpenDocument" in source,
-    "android_backup_crypto_matches_miniapp": "PBKDF2WithHmacSHA256" in source and "310_000" in source and "AES/GCM/NoPadding" in source and "trend2-next-encrypted-backup" in source,
+    "android_backup_crypto_matches_miniapp": "PBKDF2WithHmacSHA256" in backup_crypto and "ITERATIONS = 310_000" in backup_crypto and 'Cipher.getInstance("AES/GCM/NoPadding")' in backup_crypto and "trend2-next-encrypted-backup" in source and "iterations: 310000" in miniapp and "format: 'trend2-next-encrypted-backup'" in miniapp,
     "android_backup_checks_file_size_and_schema": "BACKUP_FILE_TOO_LARGE" in source and "BACKUP_DATA_INVALID" in source,
     "android_tab_selection_is_persisted": 'putString("activeTab", selectedPanelTab)' in source,
     "android_tab_data_comes_from_shared_worker": '"/api/v1/dashboard/summary"' in source and '"/api/v1/events?limit=' in source and '"/api/v1/stores/$storeId/links"' in source,
