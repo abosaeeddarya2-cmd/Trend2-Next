@@ -22,7 +22,11 @@ class FakeRepository extends StoreProfileRepository {
   }
   async dashboardSummary() { return { stores: 5, scanReadyStores: 0, links: 2, enabledLinks: 1, listings: 0, observations: 0, confirmedObservations: 0, outbox: {}, events: 0, scannerConfigured: false, scannerStatus: 'NOT_IMPLEMENTED', generatedAt: new Date().toISOString() }; }
   async listListings({ storeId = null } = {}) { return storeId ? [] : []; }
-  async persistScannedObservations(rows) { this.scannedRows = [...(this.scannedRows ?? []), ...structuredClone(rows)]; return { ok: true, listings: rows.length, observationsInserted: rows.length }; }
+  async getPriceHistoryForListings(listingKeys, sinceIso) {
+    const since = Date.parse(sinceIso);
+    return (this.priceHistory ?? []).filter((item) => listingKeys.includes(item.listingKey) && item.observedAt >= since).map((item) => structuredClone(item));
+  }
+    async persistScannedObservations(rows) { this.scannedRows = [...(this.scannedRows ?? []), ...structuredClone(rows)]; return { ok: true, listings: rows.length, observationsInserted: rows.length }; }
   async reserveVisibleScanBatch({ sessionId, batchId, deviceId, storeId, pageUrl, productCount, payloadHash, createdAt }) {
     this.scanSessions ??= new Map(); this.scanBatchIds ??= new Map();
     const batchKey = sessionId + '|' + batchId;
@@ -776,4 +780,63 @@ test('visible Trendyol batch ID cannot be reused with different content', async 
   const conflict = await handler(make(altered),{});
   assert.equal(conflict.status,429);
   assert.equal((await conflict.json()).error,'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT');
+});
+
+
+test('visible Trendyol scan emits a price-history drop alert only for identical offer identity', async () => {
+  const { repository, handler } = setup();
+  const originalGet = repository.get.bind(repository);
+  repository.get = (id) => {
+    const store = originalGet(id);
+    if (store && id === 'trendyol') {
+      store.settings.enabled = true;
+      store.settings.monitorMode = 'price_history_drop';
+      store.settings.historyDays = 90;
+      store.settings.baselinePolicy = 'highest_confirmed_in_window';
+      store.settings.minimumDropPercent = 10;
+      store.settings.minimumDropAmountMinor = 1000;
+    }
+    return store;
+  };
+  repository.priceHistory = [
+    { listingKey:'prior', storeId:'trendyol', listingId:'555', sellerKey:'seller-a', variantKey:'blue',
+      condition:'NEW', currency:'TRY', priceBasis:'STANDARD_BUY_NOW', priceMinor:100000, observedAt:Date.now()-86400000, confirmed:true },
+    { listingKey:'different-seller', storeId:'trendyol', listingId:'555', sellerKey:'seller-b', variantKey:'blue',
+      condition:'NEW', currency:'TRY', priceBasis:'STANDARD_BUY_NOW', priceMinor:200000, observedAt:Date.now()-86400000, confirmed:true }
+  ];
+  const published=[];
+  const body={mode:'visible_page_manual',pageVisible:true,sessionId:'session-drop-123',batchId:'batch-drop-123',
+    pageUrl:'https://www.trendyol.com/sr',
+    items:[{listingId:'555',productUrl:'https://www.trendyol.com/item-p-555',title:'Price drop phone',
+      currentPriceMinor:80000,referencePriceMinor:null,advertisedDiscountPercent:null,currency:'TRY',
+      sellerKey:'seller-a',variantKey:'blue',condition:'NEW',priceBasis:'STANDARD_BUY_NOW',
+      priceContextText:'800 TL',observedAt:new Date().toISOString()}]};
+  const response=await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches',{
+    method:'POST',headers:{'x-test-auth':'device','content-type':'application/json'},body:JSON.stringify(body)
+  }),{DELIVERY_QUEUE:{async send(message){published.push(message);}}});
+  const result=await response.json();
+  assert.equal(response.status,200);
+  assert.equal(result.qualified,1);
+  assert.equal(result.enqueued,1);
+  assert.match(repository.outbox.values().next().value.payload.text,/هبوط سعر مؤكد 20%/);
+  assert.equal(repository.outbox.values().next().value.payload.alertType,'PRICE_DROP');
+});
+
+test('visible Trendyol price-history alert is not emitted without comparable confirmed history', async () => {
+  const { repository, handler } = setup();
+  const originalGet=repository.get.bind(repository);
+  repository.get=(id)=>{const store=originalGet(id);if(store&&id==='trendyol'){store.settings.enabled=true;store.settings.monitorMode='price_history_drop';}return store;};
+  repository.priceHistory=[];
+  const payload={mode:'visible_page_manual',pageVisible:true,sessionId:'session-drop-empty',batchId:'batch-drop-empty',
+    pageUrl:'https://www.trendyol.com/sr',items:[{listingId:'556',productUrl:'https://www.trendyol.com/item-p-556',title:'No history phone',
+      currentPriceMinor:10000,referencePriceMinor:null,advertisedDiscountPercent:null,currency:'TRY',sellerKey:'seller-a',
+      variantKey:'blue',condition:'NEW',priceBasis:'STANDARD_BUY_NOW',priceContextText:'100 TL',observedAt:new Date().toISOString()}]};
+  const response=await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches',{
+    method:'POST',headers:{'x-test-auth':'device','content-type':'application/json'},body:JSON.stringify(payload)
+  }),{});
+  const result=await response.json();
+  assert.equal(response.status,200);
+  assert.equal(result.qualified,0);
+  assert.equal(result.enqueued,0);
+  assert.equal(repository.outbox.size,0);
 });
