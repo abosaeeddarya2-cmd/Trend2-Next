@@ -72,3 +72,52 @@ jobs:
             apps/android/app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
           retention-days: 14
+
+  package-deliverables:
+    name: Source and Cloudflare server packages
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Create clean source archive
+        shell: bash
+        run: |
+          mkdir -p dist
+          git archive --format=zip --prefix=Trend2-Next/ HEAD -o dist/Trend2-Next-Source.zip
+      - name: Create Cloudflare Worker server package
+        shell: bash
+        run: |
+          mkdir -p dist
+          zip -qr dist/Trend2-Next-Server.zip \
+            apps/worker apps/miniapp packages/core \
+            tools/deploy_cloudflare.sh tools/set_telegram_webhook.sh tools/verify_ops_config.py \
+            docs/SERVER_DEPLOY_AR.md docs/ARCHITECTURE.md docs/SECURITY_THREAT_MODEL.md \
+            package.json .gitignore
+          {
+            echo "Trend2 Next delivery package"
+            echo "Commit: ${GITHUB_SHA}"
+            echo
+            echo "Source archive: Trend2-Next-Source.zip"
+            echo "Cloudflare server package: Trend2-Next-Server.zip"
+            echo "No API tokens, bot tokens, D1 IDs or signing keystores are included."
+            echo "The Worker is a control-plane foundation; live store scanning is not implemented."
+            echo
+            sha256sum dist/Trend2-Next-Source.zip dist/Trend2-Next-Server.zip
+          } > dist/DELIVERY-MANIFEST.txt
+      - name: Upload complete source ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: trend2-next-source
+          path: dist/Trend2-Next-Source.zip
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload Cloudflare server package
+        uses: actions/upload-artifact@v4
+        with:
+          name: trend2-next-server
+          path: |
+            dist/Trend2-Next-Server.zip
+            dist/DELIVERY-MANIFEST.txt
+          if-no-files-found: error
+          retention-days: 30
