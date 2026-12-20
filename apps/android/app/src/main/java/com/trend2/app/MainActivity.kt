@@ -1072,17 +1072,17 @@ private fun Trend2Browser() {
                 elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 0.82f)) {
+                    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 0.74f)) {
                     Column(
                         Modifier.fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(
-                                start = 12.dp,
-                                top = if (expanded) 30.dp else 8.dp,
-                                end = 12.dp,
-                                bottom = if (expanded) 28.dp else 8.dp
+                                start = 9.dp,
+                                top = if (expanded) 26.dp else 7.dp,
+                                end = 9.dp,
+                                bottom = if (expanded) 24.dp else 7.dp
                             ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.weight(1f)) {
@@ -1108,7 +1108,7 @@ private fun Trend2Browser() {
                     }
                     if (expanded) {
                         val tabs = listOf("control" to "التحكم", "links" to "الروابط", "offers" to "العروض", "monitor" to "المراقبة", "more" to "المزيد", "backup" to "النسخ", "stores" to "المتاجر")
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             tabs.forEach { (id, label) ->
                                 FilterChip(selected = selectedPanelTab == id, onClick = { selectedPanelTab = id }, label = { Text(label, maxLines = 1, softWrap = false) })
                             }
@@ -1116,7 +1116,7 @@ private fun Trend2Browser() {
                         when (selectedPanelTab) {
                             "control" -> {
                                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF283342)), modifier = Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                         Text("■ Hunter — حالة التشغيل", color = Color.White, fontWeight = FontWeight.Bold)
                                         Text("يفحص الصفحة المفتوحة داخل WebView على الهاتف فقط. الخادم لا يفتح المتجر ولا يشغّل متصفحًا؛ بل يتحقق من البيانات ويحفظها ويرسل التنبيهات.", color = Muted, style = MaterialTheme.typography.bodySmall)
                                         Button(onClick = {
