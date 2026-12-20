@@ -243,8 +243,8 @@ internal class LocalFirstStore(context: Context) {
             rejectedReasons.put(JSONObject().put("reason", "SERVER_BATCH_ALREADY_PROCESSED_REVIEW_REMOTE_EVENTS"))
         }
         val archivedPayload = JSONObject(payload.toString())
-            .remove("products")
-            .put("items", rejectedItems)
+        archivedPayload.remove("products")
+        archivedPayload.put("items", rejectedItems)
         val record = JSONObject()
             .put("batchId", batchId)
             .put("payload", archivedPayload)
