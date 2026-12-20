@@ -130,6 +130,11 @@ private fun PanelResizeGrip(
     }
 }
 
+private fun normalizeDiscountPercent(raw: Double): Double {
+    val normalized = if (raw > 100.0 && raw <= 1000.0) raw / 10.0 else raw
+    return normalized.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: 70.0
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -546,8 +551,8 @@ private fun Trend2Browser() {
             return
         }
         val options=JSONObject().put("speedLevel",settings.optInt("speedLevel",5).coerceIn(1,10))
-            .put("maxScrollSteps",10).put("maxDurationMs",120000)
-            .put("minimumDiscountPercent",settings.optDouble("minimumDiscountPercent",70.0).coerceIn(0.0, 100.0))
+            .put("maxScrollSteps",50).put("maxDurationMs",600000)
+            .put("minimumDiscountPercent",normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
             .put("applyDiscountThreshold",settings.optString("monitorMode","advertised_discount") == "advertised_discount")
         val safe=JSONObject.quote(options.toString())
         val js=when(action) {
@@ -686,7 +691,7 @@ private fun Trend2Browser() {
                                     "؛ مستخرج " + event.optInt("extracted") + "؛ قيد إعادة المحاولة " + event.optInt("pendingRetry") +
                                     "؛ حفظ محلي " + event.optInt("stored") + "؛ قبل الخادم " + event.optInt("serverStored") +
                                     "؛ خصم مؤكد " + event.optInt("qualified") +
-                                    "؛ حد الخصم ≥" + event.optDouble("minimumDiscountPercent",70.0) + "%" +
+                                    "؛ حد الخصم ≥" + normalizeDiscountPercent(event.optDouble("minimumDiscountPercent",70.0)) + "%" +
                                     "؛ مطابق للحد " + event.optInt("thresholdMatched") + "؛ أقل من الحد " + event.optInt("belowThreshold") +
                                     "؛ خصم غير معروف مستبعد " + event.optInt("discountUnknownFiltered") +
                                     "؛ بطاقة غير معروفة " + event.optInt("cardNotFound") + "؛ سعر غير موجود " + event.optInt("priceNotFound") +
@@ -1073,7 +1078,7 @@ private fun Trend2Browser() {
                                             val profile = stores.firstOrNull { it.id == "trendyol" }
                                             val settings = runCatching { JSONObject(profile?.settingsJson ?: "{}") }.getOrDefault(JSONObject())
                                             val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
-                                                .put("maxScrollSteps", 10).put("maxDurationMs", 120000)
+                                                .put("maxScrollSteps", 50).put("maxDurationMs", 600000)
                                                 .put("minimumDiscountPercent", settings.optDouble("minimumDiscountPercent",70.0).coerceIn(0.0, 100.0))
                                                 .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
                                             val safeOptions = JSONObject.quote(options.toString())
@@ -1095,7 +1100,7 @@ private fun Trend2Browser() {
                                                             autoScanStartInFlight = false
                                                             autoScanGeneration += 1
                                                             scannerMessage = "بدأ فحص الرابط المحفوظ تلقائيًا؛ حد الخصم ≥" +
-                                                                options.optDouble("minimumDiscountPercent",70.0) + "%."
+                                                                normalizeDiscountPercent(options.optDouble("minimumDiscountPercent",70.0)) + "%."
                                                         }
                                                     }
                                                 }, 1100L)
