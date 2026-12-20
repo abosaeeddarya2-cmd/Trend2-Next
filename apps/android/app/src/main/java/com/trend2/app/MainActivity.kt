@@ -107,7 +107,7 @@ private fun PanelResizeGrip(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { Trend2Browser() }
+        setContent {\n            val compactDensity = LocalDensity.current.copy(fontScale = (LocalDensity.current.fontScale * 0.90f).coerceIn(0.85f, 1f))\n            CompositionLocalProvider(LocalDensity provides compactDensity) { Trend2Browser() }\n        }
     }
 }
 
