@@ -7,14 +7,23 @@ export function evaluateAdvertisedDiscount(evidence, settings) {
   if (!evidence || evidence.currency !== 'TRY') return { qualified: false, status: 'UNKNOWN', reason: 'CURRENCY_OR_EVIDENCE_MISSING' };
   const discount = calculateDiscountPercent(evidence.currentPriceMinor, evidence.referencePriceMinor);
   if (discount === null) return { qualified: false, status: 'UNKNOWN', reason: 'PRICE_PAIR_INVALID' };
+  let thresholdPercent = discount;
   if (typeof evidence.advertisedDiscountPercent === 'number') {
-    if (!Number.isFinite(evidence.advertisedDiscountPercent) || Math.abs(evidence.advertisedDiscountPercent - discount) > (settings.badgeTolerancePercent ?? 1)) {
+    if (!Number.isFinite(evidence.advertisedDiscountPercent) || evidence.advertisedDiscountPercent < 1 ||
+        evidence.advertisedDiscountPercent > 100 ||
+        Math.abs(evidence.advertisedDiscountPercent - discount) > (settings.badgeTolerancePercent ?? 1)) {
       return { qualified: false, status: 'UNKNOWN', reason: 'BADGE_PRICE_MISMATCH', calculatedDiscountPercent: discount };
     }
+    // Use the verified retailer badge for inclusive thresholding; price-pair rounding can make
+    // a displayed 100% badge calculate as 99.99% in minor currency units.
+    thresholdPercent = evidence.advertisedDiscountPercent;
   } else if (settings.discountEvidence === 'price_pair_and_badge') {
     return { qualified: false, status: 'UNKNOWN', reason: 'DISCOUNT_BADGE_MISSING', calculatedDiscountPercent: discount };
   }
-  return { qualified: discount >= settings.minimumDiscountPercent, status: 'CONFIRMED', reason: discount >= settings.minimumDiscountPercent ? 'THRESHOLD_MET' : 'BELOW_THRESHOLD', calculatedDiscountPercent: discount };
+  const qualified = thresholdPercent >= settings.minimumDiscountPercent;
+  return { qualified, status: 'CONFIRMED', reason: qualified ? 'THRESHOLD_MET' : 'BELOW_THRESHOLD',
+    calculatedDiscountPercent: discount, thresholdPercent,
+    advertisedDiscountPercent: typeof evidence.advertisedDiscountPercent === 'number' ? evidence.advertisedDiscountPercent : null };
 }
 
 export function sameOfferIdentity(a, b) {
