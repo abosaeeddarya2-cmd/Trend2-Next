@@ -331,7 +331,8 @@ private fun Trend2Browser() {
         }
     }
     fun dispatchRemoteDeviceCommand(command: JSONObject) {
-        val commandId=command.optString("command_id"), action=command.optString("action")
+        val commandId=command.optString("command_id")
+        val action=command.optString("action")
         val storeId=command.optString("store_id","trendyol")
         if(action=="link_next") {
             scope.launch {
@@ -339,7 +340,8 @@ private fun Trend2Browser() {
                     val result=withContext(Dispatchers.IO) {
                         apiRequest(serverBase,"/api/v1/device/link-cursor/advance","POST",deviceToken,JSONObject().put("storeId",storeId))
                     }
-                    val cursor=result.getJSONObject("cursor"), target=cursor.optString("url")
+                    val cursor=result.getJSONObject("cursor")
+                    val target=cursor.optString("url")
                     if(target.isBlank()) error("NEXT_SAVED_LINK_EMPTY")
                     webView?.post { webView?.loadUrl(target) }
                     linkCursorMessage="فتح الرابط " + cursor.optInt("position") + " من " + cursor.optInt("total") + " · الدورة " + cursor.optInt("cycleCount")
