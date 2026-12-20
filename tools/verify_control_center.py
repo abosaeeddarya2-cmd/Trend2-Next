@@ -72,6 +72,7 @@ checks.update({
     "telegram_lists_device_preferences_per_paired_device": "device.preferences" in mini_js and "device.preferences_revision" in mini_js,
     "telegram_saves_revisioned_device_preferences": "'/devices/' + device.device_id + '/preferences'" in mini_js and "expectedRevision" in mini_js,
     "telegram_exposes_screen_desktop_night_zoom_card_size_and_tab": all(field in mini_js for field in ("keepScreenOn", "desktopMode", "websiteNightMode", "pageZoomPercent", "cardScalePercent", "panelWidthDp", "panelExpanded", "activePanelTab")),
+    "telegram_panel_dimensions_follow_android_corner_resize_not_width_slider": "panelHeightDp" in mini_js and "range('panelWidthDp'" not in mini_js and "اسحب إحدى زواياها الأربع" in mini_js and "panelWidthDp: Number(prefs.panelWidthDp ?? 320)" in mini_js,
     "android_reads_device_preferences_from_worker": '"/api/v1/device/preferences"' in android and "fetchRemoteDevicePreferences" in android,
     "android_pushes_revisioned_device_preferences_to_worker": "updateRemoteDevicePreferences" in android and "devicePreferencesRevision" in android,
     "android_applies_remote_panel_and_display_settings": all(field in android for field in ("applyRemoteDevicePreferences", "panelExpanded", "panelWidthDp", "resetPanelPositionAt")),

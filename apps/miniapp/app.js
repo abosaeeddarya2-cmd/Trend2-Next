@@ -223,7 +223,7 @@ async function loadDevices() {
 
       if (device.status === 'active') {
         const defaults = {
-          panelExpanded: true, activePanelTab: 'control', panelWidthDp: 320, keepScreenOn: false, desktopMode: false,
+          panelExpanded: true, activePanelTab: 'control', panelWidthDp: 320, panelHeightDp: 560, keepScreenOn: false, desktopMode: false,
           websiteNightMode: false, pageZoomPercent: 100, cardScalePercent: 100, resetPanelPositionAt: 0
         };
         const prefs = { ...defaults, ...(device.preferences ?? {}) };
@@ -257,17 +257,15 @@ async function loadDevices() {
         checkbox('keepScreenOn', 'إبقاء الشاشة مضاءة', 'مفعّل فقط أثناء ظهور تطبيق Android.');
         checkbox('desktopMode', 'وضع سطح المكتب', 'يُطبق عند تحديث التفضيلات على الجهاز.');
         checkbox('websiteNightMode', 'الوضع الليلي للموقع', 'حسب دعم نسخة WebView في الجهاز.');
-        range('panelWidthDp', 'عرض اللوحة', 260, 420, 10, ' dp');
+        const panelSizeNote = document.createElement('p');
+        panelSizeNote.className = 'muted';
+        panelSizeNote.textContent = 'غيّر عرض وارتفاع لوحة Android بسحب إحدى زواياها الأربع؛ يُحفظ المقاس تلقائيًا على الجهاز.';
+        grid.append(panelSizeNote);
         range('pageZoomPercent', 'تكبير صفحة المتجر', 50, 200, 5, '%');
         range('cardScalePercent', 'حجم بطاقات المنتجات', 80, 140, 5, '%');
 
         const buttons = document.createElement('div'); buttons.className = 'device-pref-actions';
-        const reset = document.createElement('button'); reset.className = 'secondary'; reset.textContent = 'إعادة موضع اللوحة';
         const save = document.createElement('button'); save.className = 'primary'; save.textContent = 'حفظ تفضيلات الجهاز';
-        reset.addEventListener('click', () => {
-          prefs.resetPanelPositionAt = Math.max(Date.now(), Number(prefs.resetPanelPositionAt ?? 0) + 1);
-          reset.textContent = 'سيُعاد الموضع عند المزامنة';
-        });
         save.addEventListener('click', async () => {
           save.disabled = true; save.textContent = 'جارٍ الحفظ…';
           try {
@@ -277,7 +275,8 @@ async function loadDevices() {
               keepScreenOn: controls.keepScreenOn.checked,
               desktopMode: controls.desktopMode.checked,
               websiteNightMode: controls.websiteNightMode.checked,
-              panelWidthDp: Number(controls.panelWidthDp.value),
+              panelWidthDp: Number(prefs.panelWidthDp ?? 320),
+              panelHeightDp: Number(prefs.panelHeightDp ?? 560),
               pageZoomPercent: Number(controls.pageZoomPercent.value),
               cardScalePercent: Number(controls.cardScalePercent.value),
               resetPanelPositionAt: Number(prefs.resetPanelPositionAt ?? 0)
@@ -293,7 +292,7 @@ async function loadDevices() {
             save.disabled = false; save.textContent = 'حفظ تفضيلات الجهاز';
           }
         });
-        buttons.append(reset, save);
+        buttons.append(save);
         const hint = document.createElement('p'); hint.className = 'muted';
         hint.textContent = 'تُحفظ على هذا الجهاز فقط. افتح قسم التحكم في Android واضغط «تحديث إعدادات Telegram» لتطبيقها. لا يوجد تشغيل Hunter بالخلفية في هذا الإصدار.';
         details.append(heading, grid, buttons, hint);

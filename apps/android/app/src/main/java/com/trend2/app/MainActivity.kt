@@ -55,7 +55,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -68,12 +67,42 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
 import java.net.URI
-import kotlin.math.roundToInt
 
 private val Navy = Color(0xFF0B1220)
 private val Panel = Color(0xFF142237)
 private val Orange = Color(0xFFFF8A36)
 private val Muted = Color(0xFFACB9C9)
+
+private enum class PanelResizeCorner(val left: Boolean, val top: Boolean) {
+    TOP_START(true, true),
+    TOP_END(false, true),
+    BOTTOM_START(true, false),
+    BOTTOM_END(false, false)
+}
+
+@Composable
+private fun PanelResizeGrip(
+    corner: PanelResizeCorner,
+    symbol: String,
+    modifier: Modifier = Modifier,
+    onResize: (PanelResizeCorner, Float, Float) -> Unit
+) {
+    val currentOnResize by rememberUpdatedState(onResize)
+    Box(
+        modifier = modifier
+            .size(24.dp)
+            .background(Navy.copy(alpha = 0.92f), RoundedCornerShape(7.dp))
+            .pointerInput(corner) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    currentOnResize(corner, dragAmount.x, dragAmount.y)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(symbol, color = Orange, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -99,10 +128,13 @@ private fun Trend2Browser() {
     var expanded by remember { mutableStateOf(panelPrefs.getBoolean("expanded", true)) }
     var showSettings by remember { mutableStateOf(false) }
     var selectedStoreId by remember { mutableStateOf("trendyol") }
-    var panelOffset by remember { mutableStateOf(Offset(panelPrefs.getFloat("x", 0f), panelPrefs.getFloat("y", 0f))) }
-    // Older builds persisted a narrow 260dp width. Migrate it to a usable default.
-    var panelWidth by remember {
-        mutableFloatStateOf(panelPrefs.getFloat("widthDp", 320f).let { if (it < 280f) 320f else it.coerceIn(260f, 420f) })
+    // The panel stays fixed; resizing a top/left corner moves its anchor only to keep the opposite corner in place.
+    var panelLeftDp by remember { mutableFloatStateOf(panelPrefs.getFloat("leftDp", 12f).coerceIn(12f, 420f)) }
+    var panelTopDp by remember { mutableFloatStateOf(panelPrefs.getFloat("topDp", 82f).coerceIn(72f, 900f)) }
+    var panelWidth by remember { mutableFloatStateOf(panelPrefs.getFloat("widthDp", 320f).coerceIn(190f, 420f)) }
+    var panelHeightDp by remember { mutableFloatStateOf(panelPrefs.getFloat("heightDp", 560f).coerceIn(220f, 900f)) }
+    var panelDimensionsCustomized by remember {
+        mutableStateOf(panelPrefs.getBoolean("dimensionsCustomized", panelPrefs.contains("widthDp")))
     }
     var keepScreenOn by remember { mutableStateOf(browserPrefs.getBoolean("keep_screen_on", false)) }
     var desktopMode by remember { mutableStateOf(browserPrefs.getBoolean("desktop_mode", true)) }
@@ -147,14 +179,21 @@ private fun Trend2Browser() {
     fun recordBrowserEvent(message: String) {
         browserLogs = saveBrowserLog(context, browserLogs, message)
     }
-    fun applyRemoteDevicePreferences(remote: JSONObject) {
+    fun applyRemoteDevicePreferences(remote: JSONObject, forcePanelDimensions: Boolean = false) {
         val preferences = remote.optJSONObject("preferences") ?: JSONObject()
         devicePreferencesRevision = remote.optInt("revision", 0)
         expanded = preferences.optBoolean("panelExpanded", expanded)
         selectedPanelTab = preferences.optString("activePanelTab", selectedPanelTab).takeIf {
             it in setOf("control","links","offers","monitor","more","backup","stores")
         } ?: selectedPanelTab
-        panelWidth = preferences.optDouble("panelWidthDp", panelWidth.toDouble()).toFloat().coerceIn(260f, 420f)
+        if (forcePanelDimensions || !panelDimensionsCustomized) {
+            panelWidth = preferences.optDouble("panelWidthDp", panelWidth.toDouble()).toFloat().coerceIn(190f, 420f)
+            panelHeightDp = preferences.optDouble("panelHeightDp", panelHeightDp.toDouble()).toFloat().coerceIn(220f, 900f)
+            if (forcePanelDimensions) {
+                panelDimensionsCustomized = true
+                panelPrefs.edit().putBoolean("dimensionsCustomized", true).apply()
+            }
+        }
         keepScreenOn = preferences.optBoolean("keepScreenOn", keepScreenOn)
         desktopMode = preferences.optBoolean("desktopMode", desktopMode)
         websiteNightMode = preferences.optBoolean("websiteNightMode", websiteNightMode)
@@ -163,8 +202,13 @@ private fun Trend2Browser() {
         val remoteResetAt = preferences.optLong("resetPanelPositionAt", 0L)
         val appliedResetAt = panelPrefs.getLong("lastRemotePanelResetAt", 0L)
         if (remoteResetAt > appliedResetAt) {
-            panelOffset = Offset.Zero
-            panelPrefs.edit().putLong("lastRemotePanelResetAt", remoteResetAt).apply()
+            panelLeftDp = 12f
+            panelTopDp = 82f
+            panelPrefs.edit()
+                .putFloat("leftDp", 12f)
+                .putFloat("topDp", 82f)
+                .putLong("lastRemotePanelResetAt", remoteResetAt)
+                .apply()
         }
         devicePreferencesMessage = "تمت مزامنة إعدادات الجهاز من Telegram (الإصدار $devicePreferencesRevision)."
         recordBrowserEvent("تمت مزامنة تفضيلات الجهاز من Telegram")
@@ -172,7 +216,8 @@ private fun Trend2Browser() {
     fun currentDevicePreferencesPayload(): JSONObject = JSONObject()
         .put("panelExpanded", expanded)
         .put("activePanelTab", selectedPanelTab)
-        .put("panelWidthDp", panelWidth.toInt().coerceIn(260, 420))
+        .put("panelWidthDp", panelWidth.toInt().coerceIn(190, 420))
+        .put("panelHeightDp", panelHeightDp.toInt().coerceIn(220, 900))
         .put("keepScreenOn", keepScreenOn)
         .put("desktopMode", desktopMode)
         .put("websiteNightMode", websiteNightMode)
@@ -275,10 +320,15 @@ private fun Trend2Browser() {
         view.reload()
     }
 
-    LaunchedEffect(panelOffset, panelWidth, expanded, selectedPanelTab) {
-        panelPrefs.edit().putFloat("x", panelOffset.x).putFloat("y", panelOffset.y)
-            .putFloat("widthDp", panelWidth).putBoolean("expanded", expanded)
-            .putString("activeTab", selectedPanelTab).apply()
+    LaunchedEffect(panelLeftDp, panelTopDp, panelWidth, panelHeightDp, expanded, selectedPanelTab) {
+        panelPrefs.edit()
+            .putFloat("leftDp", panelLeftDp)
+            .putFloat("topDp", panelTopDp)
+            .putFloat("widthDp", panelWidth)
+            .putFloat("heightDp", panelHeightDp)
+            .putBoolean("expanded", expanded)
+            .putString("activeTab", selectedPanelTab)
+            .apply()
     }
 
     LaunchedEffect(serverBase, deviceToken) {
@@ -342,8 +392,71 @@ private fun Trend2Browser() {
         BoxWithConstraints(Modifier.fillMaxSize().background(Navy)) {
             val viewportWidth = maxWidth
             val viewportHeight = maxHeight
-            val effectivePanelWidth = minOf(panelWidth.dp, (viewportWidth - 24.dp).coerceAtLeast(260.dp))
-            val panelMaxHeight = (viewportHeight - 250.dp).coerceAtLeast(220.dp)
+            val minPanelWidthDp = 190f
+            val minPanelHeightDp = 220f
+            val maxPanelWidthDp = 420f
+            val maxPanelHeightDp = 900f
+            val effectivePanelWidth = panelWidth.coerceIn(
+                minPanelWidthDp,
+                (viewportWidth.value - panelLeftDp - 12f).coerceAtLeast(minPanelWidthDp).coerceAtMost(maxPanelWidthDp)
+            ).dp
+            val effectivePanelHeight = panelHeightDp.coerceIn(
+                minPanelHeightDp,
+                (viewportHeight.value - panelTopDp - 12f).coerceAtLeast(minPanelHeightDp).coerceAtMost(maxPanelHeightDp)
+            ).dp
+
+            LaunchedEffect(viewportWidth, viewportHeight) {
+                val maxLeft = (viewportWidth.value - minPanelWidthDp - 12f).coerceAtLeast(12f)
+                val maxTop = (viewportHeight.value - minPanelHeightDp - 12f).coerceAtLeast(72f)
+                panelLeftDp = panelLeftDp.coerceIn(12f, maxLeft)
+                panelTopDp = panelTopDp.coerceIn(72f, maxTop)
+                val maxWidth = (viewportWidth.value - panelLeftDp - 12f).coerceAtLeast(minPanelWidthDp).coerceAtMost(maxPanelWidthDp)
+                val maxHeight = (viewportHeight.value - panelTopDp - 12f).coerceAtLeast(minPanelHeightDp).coerceAtMost(maxPanelHeightDp)
+                panelWidth = panelWidth.coerceIn(minPanelWidthDp, maxWidth)
+                panelHeightDp = panelHeightDp.coerceIn(minPanelHeightDp, maxHeight)
+            }
+
+            fun resizePanelFromCorner(corner: PanelResizeCorner, dragXpx: Float, dragYpx: Float) {
+                val deltaX = with(density) { dragXpx.toDp().value }
+                val deltaY = with(density) { dragYpx.toDp().value }
+                val safeLeft = panelLeftDp.coerceIn(12f, (viewportWidth.value - minPanelWidthDp - 12f).coerceAtLeast(12f))
+                val safeTop = panelTopDp.coerceIn(72f, (viewportHeight.value - minPanelHeightDp - 12f).coerceAtLeast(72f))
+                val oldWidth = panelWidth.coerceIn(minPanelWidthDp,
+                    (viewportWidth.value - safeLeft - 12f).coerceAtLeast(minPanelWidthDp).coerceAtMost(maxPanelWidthDp))
+                val oldHeight = panelHeightDp.coerceIn(minPanelHeightDp,
+                    (viewportHeight.value - safeTop - 12f).coerceAtLeast(minPanelHeightDp).coerceAtMost(maxPanelHeightDp))
+                val fixedRight = safeLeft + oldWidth
+                val fixedBottom = safeTop + oldHeight
+
+                val newWidth = if (corner.left) {
+                    val maximum = (fixedRight - 12f).coerceAtLeast(minPanelWidthDp).coerceAtMost(maxPanelWidthDp)
+                    (oldWidth - deltaX).coerceIn(minPanelWidthDp, maximum)
+                } else {
+                    val maximum = (viewportWidth.value - safeLeft - 12f).coerceAtLeast(minPanelWidthDp).coerceAtMost(maxPanelWidthDp)
+                    (oldWidth + deltaX).coerceIn(minPanelWidthDp, maximum)
+                }
+                val newHeight = if (corner.top) {
+                    val maximum = (fixedBottom - 72f).coerceAtLeast(minPanelHeightDp).coerceAtMost(maxPanelHeightDp)
+                    (oldHeight - deltaY).coerceIn(minPanelHeightDp, maximum)
+                } else {
+                    val maximum = (viewportHeight.value - safeTop - 12f).coerceAtLeast(minPanelHeightDp).coerceAtMost(maxPanelHeightDp)
+                    (oldHeight + deltaY).coerceIn(minPanelHeightDp, maximum)
+                }
+
+                panelLeftDp = if (corner.left) fixedRight - newWidth else safeLeft
+                panelTopDp = if (corner.top) fixedBottom - newHeight else safeTop
+                panelWidth = newWidth
+                panelHeightDp = newHeight
+                panelDimensionsCustomized = true
+                panelPrefs.edit()
+                    .putFloat("leftDp", panelLeftDp)
+                    .putFloat("topDp", panelTopDp)
+                    .putFloat("widthDp", panelWidth)
+                    .putFloat("heightDp", panelHeightDp)
+                    .putBoolean("dimensionsCustomized", true)
+                    .apply()
+            }
+
             key(webViewGeneration) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -417,39 +530,33 @@ private fun Trend2Browser() {
             // Compose-owned panel: mounted in the very first composition, independently from WebView/DOM.
             Card(
                 modifier = Modifier
-                    .offset { IntOffset(panelOffset.x.roundToInt(), panelOffset.y.roundToInt()) }
+                    .offset {
+                        IntOffset(
+                            with(density) { panelLeftDp.dp.roundToPx() },
+                            with(density) { panelTopDp.dp.roundToPx() }
+                        )
+                    }
                     .align(Alignment.TopStart)
-                    .padding(top = 82.dp, start = 12.dp)
                     .width(effectivePanelWidth)
-                    .heightIn(max = panelMaxHeight),
+                    .height(if (expanded) effectivePanelHeight else 68.dp),
                 colors = CardDefaults.cardColors(containerColor = Panel.copy(alpha = 0.97f)),
                 shape = RoundedCornerShape(16.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
             ) {
-                Column(
-                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            "⠿",
-                            color = Orange,
-                            modifier = Modifier
-                                .background(Navy, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 10.dp, vertical = 7.dp)
-                                .pointerInput(viewportWidth, viewportHeight, panelWidth) {
-                                    detectDragGestures { change, drag ->
-                                        change.consume()
-                                        val maxX = with(density) { (viewportWidth - effectivePanelWidth - 24.dp).toPx() }.coerceAtLeast(0f)
-                                        val maxY = with(density) { (viewportHeight - panelMaxHeight - 150.dp).toPx() }.coerceAtLeast(0f)
-                                        panelOffset = Offset(
-                                            (panelOffset.x + drag.x).coerceIn(0f, maxX),
-                                            (panelOffset.y + drag.y).coerceIn(0f, maxY)
-                                        )
-                                    }
-                                }
-                        )
-                        Column(Modifier.weight(1f)) {
+                Box(Modifier.fillMaxSize()) {
+                    Column(
+                        Modifier.fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(
+                                start = 12.dp,
+                                top = if (expanded) 30.dp else 8.dp,
+                                end = 12.dp,
+                                bottom = if (expanded) 28.dp else 8.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.weight(1f)) {
                             Text("TREND2 NEXT", color = Orange, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                             Text(selectedStore.name, color = Color.White, fontWeight = FontWeight.Bold)
                         }
@@ -540,7 +647,7 @@ private fun Trend2Browser() {
                                             scope.launch {
                                                 try {
                                                     val remote = withContext(Dispatchers.IO) { fetchRemoteDevicePreferences(serverBase, deviceToken!!) }
-                                                    applyRemoteDevicePreferences(remote)
+                                                    applyRemoteDevicePreferences(remote, forcePanelDimensions = true)
                                                 } catch (error: Exception) { devicePreferencesMessage = "تعذر جلب إعدادات Telegram: " + error.message }
                                             }
                                         },
@@ -554,7 +661,7 @@ private fun Trend2Browser() {
                                                     val result = withContext(Dispatchers.IO) {
                                                         updateRemoteDevicePreferences(serverBase, deviceToken!!, devicePreferencesRevision, currentDevicePreferencesPayload())
                                                     }
-                                                    applyRemoteDevicePreferences(result.getJSONObject("devicePreferences"))
+                                                    applyRemoteDevicePreferences(result.getJSONObject("devicePreferences"), forcePanelDimensions = true)
                                                     devicePreferencesMessage = "تمت مزامنة إعدادات Android إلى Telegram."
                                                 } catch (error: Exception) {
                                                     devicePreferencesMessage = if (error.message?.contains("DEVICE_PREFERENCES_CONFLICT") == true) {
@@ -836,9 +943,14 @@ private fun Trend2Browser() {
                                 }, enabled = !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) { Text("تحديث المتاجر") }
                             }
                         }
-                        Text("عرض اللوحة", color = Muted, style = MaterialTheme.typography.labelSmall)
-                        Slider(value = panelWidth.coerceIn(260f, 420f), onValueChange = { panelWidth = it }, valueRange = 260f..420f, steps = 7)
-                        Text("اسحب من مقبض ⠿ لتحريك اللوحة؛ المحتوى قابل للتمرير ويحفظ موضعه وحجمه والقسم المفتوح.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        Text("اسحب أي زاوية لتغيير عرض اللوحة وارتفاعها. يُحفظ المقاس تلقائيًا.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    }
+                    }
+                    if (expanded) {
+                        PanelResizeGrip(PanelResizeCorner.TOP_START, "↘", Modifier.align(Alignment.TopStart).padding(3.dp), ::resizePanelFromCorner)
+                        PanelResizeGrip(PanelResizeCorner.TOP_END, "↙", Modifier.align(Alignment.TopEnd).padding(3.dp), ::resizePanelFromCorner)
+                        PanelResizeGrip(PanelResizeCorner.BOTTOM_START, "↗", Modifier.align(Alignment.BottomStart).padding(3.dp), ::resizePanelFromCorner)
+                        PanelResizeGrip(PanelResizeCorner.BOTTOM_END, "↖", Modifier.align(Alignment.BottomEnd).padding(3.dp), ::resizePanelFromCorner)
                     }
                 }
             }

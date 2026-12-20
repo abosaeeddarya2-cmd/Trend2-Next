@@ -48,7 +48,7 @@ class FakeRepository extends StoreProfileRepository {
     return [...this.devices.values()].filter((d) => d.ownerTelegramId === String(owner)).map((d) => ({
       device_id: d.deviceId, device_name: d.deviceName, status: d.status ?? 'active',
       preferences_revision: d.preferencesRevision ?? 0,
-      preferences: { panelExpanded: true, activePanelTab: 'control', panelWidthDp: 320, keepScreenOn: false, desktopMode: false,
+      preferences: { panelExpanded: true, activePanelTab: 'control', panelWidthDp: 320, panelHeightDp: 560, keepScreenOn: false, desktopMode: false,
         websiteNightMode: false, pageZoomPercent: 100, cardScalePercent: 100, resetPanelPositionAt: 0,
         ...(d.preferences ?? {}) }
     }));
@@ -57,7 +57,7 @@ class FakeRepository extends StoreProfileRepository {
     const d = this.devices.get(id);
     if (!d || (d.status && d.status !== 'active')) return null;
     return { deviceId: id, revision: d.preferencesRevision ?? 0,
-      preferences: { panelExpanded: true, activePanelTab: 'control', panelWidthDp: 320, keepScreenOn: false, desktopMode: false,
+      preferences: { panelExpanded: true, activePanelTab: 'control', panelWidthDp: 320, panelHeightDp: 560, keepScreenOn: false, desktopMode: false,
         websiteNightMode: false, pageZoomPercent: 100, cardScalePercent: 100, resetPanelPositionAt: 0,
         ...(d.preferences ?? {}) }, updatedAt: d.preferencesUpdatedAt ?? null };
   }
@@ -68,7 +68,8 @@ class FakeRepository extends StoreProfileRepository {
     if (current.revision !== expectedRevision) return { ok: false, status: 409, error: 'DEVICE_PREFERENCES_CONFLICT', currentRevision: current.revision };
     const prefs = { ...current.preferences, ...patch };
     if (!['control','links','offers','monitor','more','backup','stores'].includes(prefs.activePanelTab) ||
-        !Number.isInteger(prefs.panelWidthDp) || prefs.panelWidthDp < 260 || prefs.panelWidthDp > 420 ||
+        !Number.isInteger(prefs.panelWidthDp) || prefs.panelWidthDp < 190 || prefs.panelWidthDp > 420 ||
+        !Number.isInteger(prefs.panelHeightDp) || prefs.panelHeightDp < 220 || prefs.panelHeightDp > 900 ||
         !Number.isInteger(prefs.pageZoomPercent) || prefs.pageZoomPercent < 50 || prefs.pageZoomPercent > 200 ||
         !Number.isInteger(prefs.cardScalePercent) || prefs.cardScalePercent < 80 || prefs.cardScalePercent > 140 ||
         ['panelExpanded','keepScreenOn','desktopMode','websiteNightMode'].some((key) => typeof prefs[key] !== 'boolean') ||
@@ -224,16 +225,19 @@ test('paired-device UI preferences are owner-scoped, versioned and range-validat
   const first = (await initial.json()).devicePreferences;
   assert.equal(first.revision, 0);
   assert.equal(first.preferences.panelWidthDp, 320);
+  assert.equal(first.preferences.panelHeightDp, 560);
 
   const saved = await call('/api/v1/devices/' + deviceId + '/preferences', {
     method: 'PUT',
-    body: JSON.stringify({ expectedRevision: 0, preferences: { desktopMode: true, activePanelTab: 'monitor', panelWidthDp: 360, pageZoomPercent: 125 } })
+    body: JSON.stringify({ expectedRevision: 0, preferences: { desktopMode: true, activePanelTab: 'monitor', panelWidthDp: 190, panelHeightDp: 820, pageZoomPercent: 125 } })
   });
   assert.equal(saved.status, 200);
   const savedBody = await saved.json();
   assert.equal(savedBody.devicePreferences.revision, 1);
   assert.equal(savedBody.devicePreferences.preferences.desktopMode, true);
   assert.equal(savedBody.devicePreferences.preferences.activePanelTab, 'monitor');
+  assert.equal(savedBody.devicePreferences.preferences.panelWidthDp, 190);
+  assert.equal(savedBody.devicePreferences.preferences.panelHeightDp, 820);
 
   const deviceRead = await callDevice('/api/v1/device/preferences');
   assert.equal(deviceRead.status, 200);
@@ -255,6 +259,14 @@ test('paired-device UI preferences are owner-scoped, versioned and range-validat
     method: 'PUT', body: JSON.stringify({ expectedRevision: 2, preferences: { panelWidthDp: 999 } })
   });
   assert.equal(invalid.status, 400);
+  const tooNarrow = await call('/api/v1/devices/' + deviceId + '/preferences', {
+    method: 'PUT', body: JSON.stringify({ expectedRevision: 2, preferences: { panelWidthDp: 180 } })
+  });
+  assert.equal(tooNarrow.status, 400);
+  const tooTall = await call('/api/v1/devices/' + deviceId + '/preferences', {
+    method: 'PUT', body: JSON.stringify({ expectedRevision: 2, preferences: { panelHeightDp: 901 } })
+  });
+  assert.equal(tooTall.status, 400);
 
   const invalidTab = await call('/api/v1/devices/' + deviceId + '/preferences', {
     method: 'PUT', body: JSON.stringify({ expectedRevision: 2, preferences: { activePanelTab: 'unknown' } })

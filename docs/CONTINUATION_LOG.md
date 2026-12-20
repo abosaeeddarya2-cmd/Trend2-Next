@@ -112,3 +112,14 @@
 - Updated the Control Center regression checks for the new entry model and the failed-row retention behavior.
 - Local `npm run verify`: 50/50 Node tests PASS; SQLite migration PASS; Android static contracts 70/70 PASS; Control Center contracts 76/76 PASS; syntax, operations configuration and store-catalog parity PASS.
 - The earlier CI/APK run is for the Android-only commit and does not include this Telegram parity change; a new CI build is required for the final combined source.
+
+
+## Fixed panel with four-corner resize — 20 Dec 2026
+
+- Removed the free-drag handle and the panel-width slider from Android; Telegram no longer exposes a separate width slider or a position-drag reset action.
+- The panel remains anchored under the browser toolbar. Four isolated corner grips resize width and height while keeping the opposite corner anchored; pointer gestures are captured only by the grips, not by buttons, tabs, form fields or scrollable content.
+- Panel width now ranges from 190dp to 420dp (previous minimum 260dp). Panel height ranges from 220dp to 900dp, bounded by the current viewport. Collapsed mode remains compact and hides resize handles until reopened.
+- Width, height and the anchor coordinates created by top/left resizing are saved to Android SharedPreferences on every drag update and restored on next launch. Local custom dimensions are protected from routine startup sync; explicit Telegram pull/push actions can intentionally synchronize the saved dimensions.
+- Added `panelHeightDp` to the versioned device-preferences schema and Worker validation; Telegram preserves the dimensions but directs users to resize on Android.
+- Added regression assertions for all four grips, removal of free-drag handling, minimum width, bounded/persisted height, remote sync and no overlap with scrollable content. Worker tests cover the new 190dp width and 220–900dp height bounds.
+- Physical touch ergonomics, Android composition/layout on a real phone and gesture conflict testing remain required; CI build and contract tests do not substitute for those checks.

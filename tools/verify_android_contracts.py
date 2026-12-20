@@ -48,9 +48,14 @@ checks = {
     "app_update_preserves_application_id": 'applicationId = "com.trend2.app"' in build,
     "app_update_increments_version_code_by_release_input": 'APP_VERSION_CODE' in build and 'APP_VERSION_NAME' in build,
     "app_update_route_runs_before_static_asset_fallback": '"/app-updates/*"' in wrangler and 'run_worker_first' in wrangler,
-    "legacy_narrow_panel_width_is_migrated": 'getFloat("widthDp", 320f)' in source and 'if (it < 280f) 320f' in source,
-    "overlay_panel_has_bounded_scrollable_content": "heightIn(max = panelMaxHeight)" in source and "verticalScroll(rememberScrollState())" in source,
-    "overlay_panel_uses_screen_aware_width": "effectivePanelWidth" in source and "viewportWidth - 24.dp" in source,
+    "panel_width_can_shrink_below_legacy_minimum": 'getFloat("widthDp", 320f).coerceIn(190f, 420f)' in source and "minPanelWidthDp = 190f" in source,
+    "overlay_panel_has_fixed_persisted_width_and_height": ".width(effectivePanelWidth)" in source and ".height(if (expanded) effectivePanelHeight else 68.dp)" in source and 'putFloat("heightDp", panelHeightDp)' in source,
+    "overlay_panel_content_remains_scrollable_inside_resized_bounds": "verticalScroll(rememberScrollState())" in source and 'putFloat("widthDp", panelWidth)' in source,
+    "panel_is_not_free_draggable": "panelOffset" not in source and '"⠿"' not in source and "Modifier.pointerInput(corner)" in source,
+    "panel_resizes_from_all_four_corners": all(name in source for name in ("PanelResizeCorner.TOP_START", "PanelResizeCorner.TOP_END", "PanelResizeCorner.BOTTOM_START", "PanelResizeCorner.BOTTOM_END")),
+    "panel_resize_handles_do_not_overlap_scroll_content": "top = if (expanded) 30.dp" in source and "bottom = if (expanded) 28.dp" in source,
+    "panel_geometry_is_saved_on_every_resize": 'putBoolean("dimensionsCustomized", true)' in source and 'putFloat("leftDp", panelLeftDp)' in source and 'putFloat("topDp", panelTopDp)' in source,
+    "panel_dimension_remote_sync_includes_height_and_small_width": 'put("panelWidthDp", panelWidth.toInt().coerceIn(190, 420))' in source and 'put("panelHeightDp", panelHeightDp.toInt().coerceIn(220, 900))' in source,
     "keep_screen_awake_is_persisted_and_applied": 'putBoolean("keep_screen_on", keepScreenOn)' in source and "FLAG_KEEP_SCREEN_ON" in source,
     "desktop_mode_uses_desktop_user_agent_and_wide_viewport": "desktopUserAgent(context)" in source and "settings.useWideViewPort = true" in source and "width=1280, initial-scale=" in source and "settings.loadWithOverviewMode = false" in source,
     "desktop_mode_preference_is_persisted": 'putBoolean("desktop_mode", desktopMode)' in source,
@@ -81,7 +86,8 @@ checks = {
     "remote_preferences_can_select_the_opened_dashboard_tab": 'activePanelTab' in source and '"activePanelTab", selectedPanelTab' in source,
     "android_applies_only_supported_remote_tabs": '"control","links","offers","monitor","more","backup","stores"' in source,
 
-    "remote_panel_position_reset_is_applied_once": "resetPanelPositionAt" in source and "lastRemotePanelResetAt" in source,
+    "remote_panel_position_reset_is_applied_once": "resetPanelPositionAt" in source and "lastRemotePanelResetAt" in source and "panelLeftDp = 12f" in source,
+    "remote_panel_dimensions_can_be_explicitly_pulled_without_overwriting_local_resize": "forcePanelDimensions" in source and "panelDimensionsCustomized" in source,
 
 }
 failed = [name for name, ok in checks.items() if not ok]
