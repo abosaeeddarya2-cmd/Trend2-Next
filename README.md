@@ -6,19 +6,19 @@ A clean-room rebuild of Trend2: Android native browser shell, native floating co
 
 The source tree, Cloudflare server package and an Android **debug APK** have been built through GitHub Actions. The latest CI run passed the source/contract test suite, built the Android debug APK, verified package identity and debug APK signature, generated SHA-256, and created source/server ZIP artifacts.
 
-This is **not yet a production price-monitoring release**. The current branch adds a **manual, visible-page Trendyol scanner proof of concept** inside Android WebView. It can scan the Trendyol search/category page currently open in the app, then submit bounded batches to the Worker when the store is enabled and the device is paired. This is not a background runner, scheduled link rotation, or a production-approved retailer adapter. There is still no approved/live production source, Cloudflare deployment, live Telegram webhook, real-store end-to-end test, or physical-device test. The debug APK is for testing; it is not a persistent-key signed production release.
+This is **not yet a production price-monitoring release**. The current branch includes a **manual, visible-page Trendyol scanner** inside Android WebView. It deduplicates repeated product anchors, searches multiple card boundaries and price selectors, retries cards that load late, records extraction failures, preserves batches until acknowledgement, saves locally first, and submits bounded batches to the Worker when the store is enabled and the device is paired. Telegram can send start/pause/resume/stop commands to the paired foreground Android app and read per-device extraction diagnostics. The saved-link cursor and manual next-link action are available, but automatic once/continuous rotation and scheduled scanning are not yet implemented. There is still no approved/live production source, Cloudflare deployment, live Telegram webhook, real-store end-to-end test, or physical-device test. The debug APK is for testing; it is not a persistent-key signed production release.
 
 ## Seven-section control center
 
 The Android overlay and Telegram Mini App are being aligned around the same seven sections: Control, Links, Offers, Monitoring, More, Backup and Stores. Both clients use the shared Worker APIs for per-store links, saved listings, D1 monitoring counters, owner-scoped event history and encrypted backup export/restore. See [docs/CONTROL_CENTER_PARITY.md](docs/CONTROL_CENTER_PARITY.md) for the contract and limitations.
 
-The manual Trendyol proof of concept is deliberately separate from the server-side scan_start runner. The server health field scannerConfigured=false still means that no approved server-side/scheduled runner is configured; it does not describe the manual WebView scanner. Saved-link rotation, durable per-store cursor scheduling, Telegram remote start/pause/stop for the phone scanner, image fetching and adapters for other retailers remain unimplemented. Confirmed price-history drop alerts are supported only in the manually started Trendyol flow, not as a scheduled or all-store service. Keep screen on only applies while the Android activity is visible; it is not a 24/7 background guarantee.
+The Android visible-page scanner is deliberately separate from a server-side scan runner. The server health field scannerConfigured=false means that no cloud or scheduled runner is configured; it does not mean the Android scanner is absent. Remote foreground controls and manual saved-link cursor advancement are implemented. Automatic link rotation (once/continuous), interval scheduling, image fetching and adapters for other retailers remain unimplemented. Confirmed price-history drop alerts are supported only in the manually started Trendyol flow, not as a scheduled or all-store service. Keep screen on only applies while the Android activity is visible; it is not a 24/7 background guarantee.
 
 ## Dynamic store administration
 
 The Android shell and Mini App read store definitions and setting fields from a versioned registry/schema. Every store gets an independent settings profile and can be configured, disabled, or archived without rebuilding the Android shell. A new store can be added as a `BROWSE_ONLY` profile from the Telegram Mini App. Android can refresh the registry without reinstalling.
 
-Built-in retailer profiles: Trendyol, Amazon Türkiye, Hepsiburada, Teknosa and MediaMarkt Türkiye. All remain disabled and not `SCAN_READY`. Automatic scanning requires a dedicated adapter, documented and permitted data source/routes, parser fixtures, end-to-end tests and a measured resource/rollback plan.
+Built-in retailer profiles: Trendyol, Amazon Türkiye, Hepsiburada, Teknosa and MediaMarkt Türkiye. Profiles remain disabled by default and not SCAN_READY for production automation. Trendyol has a manual visible-page Android path; production/scheduled automation requires a dedicated approved adapter, documented permitted sources/routes, fixtures, live checks and a measured resource/rollback plan.
 
 ## Downloads and build workflows
 
@@ -47,7 +47,7 @@ These automated checks do not prove live Cloudflare D1 deployment, Telegram deli
 
 ## Server deployment
 
-Read `docs/SERVER_DEPLOY_AR.md`. The server package deploys the control plane only to Cloudflare Workers + D1. The owner must create the dedicated D1 database and delivery Queue, set its database ID, authenticate Wrangler, and enter Telegram secrets. The Worker intentionally reports scannerConfigured=false until an approved server-side/scheduled scan runner exists. The manual visible-page Trendyol proof of concept does not change that status.
+Read `docs/SERVER_DEPLOY_AR.md`. The server package deploys the control plane only to Cloudflare Workers + D1. The owner must create the dedicated D1 database and delivery Queue, set its database ID, authenticate Wrangler, and enter Telegram secrets. The Worker intentionally reports scannerConfigured=false until an approved server-side/scheduled runner exists. Its separate androidVisiblePageScanner capability reports the manual Android WebView path.
 
 ## Local verification
 
