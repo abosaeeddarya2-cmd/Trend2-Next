@@ -37,6 +37,28 @@ test('reads wrapper-level discount attributes after card wrapper class changes',
  assert.equal(result.thresholdMatched,1);
  assert.equal(e.batches[0].items[0].advertisedDiscountPercent,78);
 });
+test('does not mistake shipping badge text for the product title',async()=>{
+ const root=new N('body');
+ const wrapper=card('765432199',true,78);
+ const anchor=wrapper.querySelector('a');
+ anchor.append(new N('div',{class:'shipping-badge-title'},'Bugün Kargoda'));
+ root.append(wrapper);
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000}).ok,true);
+ const result=await done(e);
+ assert.equal(result.extracted,1);
+ assert.equal(e.batches[0].items[0].title,'Örnek ürün başlığı');
+});
+test('continues extracting more than five threshold-matching products in one session',async()=>{
+ const root=new N('body');
+ for(let i=0;i<25;i++) root.append(card(String(910000000+i),true,80,20000,100000));
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent:70,applyDiscountThreshold:true}).ok,true);
+ const result=await done(e);
+ assert.equal(result.thresholdMatched,25);
+ assert.equal(e.batches.flatMap(x=>x.items).length,25);
+ assert.equal(result.reason,'SCROLL_BUDGET_REACHED');
+});
 test('reads visible percentage text on an unknown badge class but ignores material composition',()=>{
  const root=new N('body');
  const wrapper=card('765432102',true,null);
