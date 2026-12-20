@@ -49,7 +49,7 @@ class SearchUrlPolicyTest {
         }
     }
 
-    @Test fun rejectsSiscMatchedHostsAndNonSearchPages() {
+    @Test fun rejectsMismatchedHostsAndNonSearchPages() {
         assertThrows(IllegalArgumentException::class.java) {
             SearchUrlPolicy.validate("trendyol", "https://example.com/sr?q=x", trendyolHosts)
         }
