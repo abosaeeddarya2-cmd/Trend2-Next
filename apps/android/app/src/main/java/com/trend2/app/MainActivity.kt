@@ -363,7 +363,6 @@ private fun Trend2Browser() {
         val validation=when {
             webView==null -> "WEBVIEW_NOT_READY"
             action=="scan_start" && host !in setOf("www.trendyol.com","trendyol.com") -> "OPEN_TRENDYOL_SEARCH_PAGE_FIRST"
-            action=="scan_start" && !settings.optBoolean("enabled",false) -> "TRENDYOL_MONITOR_DISABLED"
             action=="scan_start" && scannerScript.isBlank() -> "SCANNER_SCRIPT_MISSING"
             else -> null
         }
@@ -629,8 +628,11 @@ private fun Trend2Browser() {
         try {
             when (selectedPanelTab) {
                 "links" -> {
-                    val remote = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStoreId) }
-                    withContext(Dispatchers.IO) { localFirstStore.mergeRemoteLinks(selectedStoreId, remote) }
+                    val profile = stores.firstOrNull { it.id == selectedStoreId } ?: selectedStore
+                    withContext(Dispatchers.IO) {
+                        syncLocalSavedLinks(context, serverBase, deviceToken!!, profile)
+                        syncPendingScanBatches(context, serverBase, deviceToken!!, 2)
+                    }
                     remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
                     val cursorResponse = withContext(Dispatchers.IO) {
                         apiRequest(serverBase, "/api/v1/device/link-cursor?storeId=" + selectedStoreId, "GET", deviceToken)
@@ -768,6 +770,7 @@ private fun Trend2Browser() {
                                     browserPrefs.edit().putString("last_url", url).apply()
                                     if (desktopMode && safeHostLabel(url).endsWith("trendyol.com")) view?.evaluateJavascript(desktopViewportScript(), null)
                                     view?.evaluateJavascript(pageDisplayScript(pageZoomPercent, cardScalePercent), null)
+                                    view?.evaluateJavascript(websiteNightModeScript(websiteNightMode), null)
                                     val host = try { URI(url).host?.lowercase() } catch (_: Exception) { null }
                                     if ((host == "www.trendyol.com" || host == "trendyol.com") && scannerScript.isNotBlank()) {
                                         view?.evaluateJavascript(scannerScript, null)
@@ -893,8 +896,6 @@ private fun Trend2Browser() {
                                             when {
                                                 selectedStore.id != "trendyol" -> scannerMessage = "الماسح الحالي مخصص لـ Trendyol فقط."
                                                 host !in setOf("www.trendyol.com", "trendyol.com") -> scannerMessage = "افتح صفحة بحث أو تصنيف Trendyol أولًا."
-                                                !settings.optBoolean("enabled", false) -> scannerMessage = "فعّل مراقبة متجر Trendyol من إعدادات المتجر أولًا."
-                                                serverBase.isBlank() || deviceToken.isNullOrBlank() -> scannerMessage = "اربط الجهاز بالخادم أولًا لحفظ النتائج."
                                                 scannerScript.isBlank() -> scannerMessage = "ملف ماسح Trendyol غير موجود داخل التطبيق؛ أعد تثبيت إصدار يحتوي عليه."
                                                 else -> {
                                                     scannerBusy = true
@@ -1454,13 +1455,21 @@ private fun Trend2Browser() {
                             val normalizedBase = validateApiBase(base)
                             withContext(Dispatchers.IO) { checkWorkerHealth(normalizedBase) }
                             val token = withContext(Dispatchers.IO) { enrollDevice(normalizedBase, code) }
+                            // Keep a valid pairing even when catalog/link synchronization later fails.
+                            check(DeviceTokenVault(context).save(token)) { "DEVICE_TOKEN_SAVE_FAILED" }
+                            check(context.getSharedPreferences("trend2_server", 0).edit().putString("base", normalizedBase).commit()) {
+                                "SERVER_BASE_SAVE_FAILED"
+                            }
+                            serverBase = normalizedBase
+                            deviceToken = token
                             val remote = withContext(Dispatchers.IO) { fetchRemoteStores(normalizedBase, token) }
                             val synced = withContext(Dispatchers.IO) { syncPendingStoreProfiles(context, normalizedBase, token, remote) }
-                            // Persist only after the new device session can read its store catalog.
-                            DeviceTokenVault(context).save(token)
-                            context.getSharedPreferences("trend2_server", 0).edit().putString("base", normalizedBase).apply()
-                            serverBase = normalizedBase; deviceToken = token
+                            withContext(Dispatchers.IO) {
+                                synced.profiles.forEach { syncLocalSavedLinks(context, normalizedBase, token, it) }
+                                syncPendingScanBatches(context, normalizedBase, token, 2)
+                            }
                             stores = synced.profiles
+                            remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
                             syncConflictIds = synced.conflicts
                             syncMessage = when {
                                 synced.conflicts.isNotEmpty() -> "تم الربط؛ توجد ${synced.conflicts.size} تعارضات تحتاج اختيارًا صريحًا"
@@ -1508,6 +1517,41 @@ private fun desktopViewportScript(): String = """
       } catch(e) {}
     })();
 """.trimIndent()
+
+private fun websiteNightModeScript(enabled: Boolean): String {
+    val css = if (enabled) """
+        :root{color-scheme:dark!important;background:#111820!important}
+        html,body{background:#111820!important;color:#e6edf3!important}
+        body,main,header,footer,nav,aside,section,article,li,td,th,div,span,p,h1,h2,h3,h4,h5,h6,label{color:inherit}
+        input,textarea,select,button{color-scheme:dark!important}
+        a{color:#8ab4f8!important}
+        img,video,canvas,svg{filter:none!important}
+    """.trimIndent() else ""
+    val serialized = JSONObject.quote(css)
+    val active = if (enabled) "true" else "false"
+    return """
+        (function(){
+          try{
+            var id='trend2-next-night-mode';
+            var apply=function(){
+              var head=document.head||document.documentElement;
+              if(!head)return;
+              var style=document.getElementById(id);
+              if(!$active){if(style)style.remove();document.documentElement.style.colorScheme='';return;}
+              if(!style){style=document.createElement('style');style.id=id;head.appendChild(style);}
+              style.textContent=JSON.parse($serialized);
+              document.documentElement.style.colorScheme='dark';
+            };
+            apply();
+            if(window.__trend2NightObserver)window.__trend2NightObserver.disconnect();
+            if(window.MutationObserver){
+              window.__trend2NightObserver=new MutationObserver(function(){apply();});
+              window.__trend2NightObserver.observe(document.documentElement,{childList:true,subtree:true});
+            }
+          }catch(e){}
+        })();
+    """.trimIndent()
+}
 
 private fun pageDisplayScript(pageZoomPercent: Float, cardScalePercent: Float): String {
     val pageZoom = (pageZoomPercent.coerceIn(50f, 200f) / 100f).toString()
@@ -1931,6 +1975,22 @@ private fun syncLocalSavedLinks(
     }
     val remote = fetchRemoteLinks(base, token, profile.id)
     local.mergeRemoteLinks(profile.id, remote)
+}
+
+private fun syncPendingScanBatches(context: Context, base: String, token: String, limit: Int = 2): Int {
+    val local = LocalFirstStore(context)
+    var synced = 0
+    local.pendingBatches(limit).forEach { row ->
+        val id = row.optString("batchId")
+        val payload = row.optJSONObject("payload") ?: return@forEach
+        try {
+            apiRequest(base, "/api/v1/scans/trendyol/batches", "POST", token, payload)
+            if (local.markBatchSynced(id)) synced++
+        } catch (_: Exception) {
+            // Keep the batch on device for a later retry.
+        }
+    }
+    return synced
 }
 
 private fun fetchRemoteLinks(base: String, token: String, storeId: String): List<JSONObject> {
