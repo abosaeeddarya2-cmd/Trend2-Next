@@ -29,3 +29,13 @@ The native Android overlay and Telegram Mini App share a seven-section navigatio
 - Cloudflare D1 and Worker are not deployed by the source commit alone.
 - Live Telegram WebApp auth, webhook and message delivery have not been run in production.
 - Physical Android visual/touch/layout, foreground screen-awake, desktop-site compatibility and backup file round-trip still require device tests.
+
+
+## Per-device preferences and Telegram remote control
+
+- D1 migration `0002_device_preferences.sql` stores a revisioned preference document per paired device. It is separate from store settings and is deleted with the paired device.
+- Telegram can choose the active dashboard tab (one of the seven supported values), panel open/closed state, panel width, keep-screen-on, desktop mode, website night mode, page zoom, product-card scale, and one-shot panel-position reset.
+- Owner endpoints: `GET/PUT /api/v1/devices/{deviceId}/preferences`. Paired Android endpoints: `GET/PUT /api/v1/device/preferences`; the latter requires paired-device authentication.
+- Every write requires `expectedRevision`. A stale write returns `DEVICE_PREFERENCES_CONFLICT` and the client must refresh before retrying.
+- On first pairing, Android writes its current local preferences as the initial device profile. Thereafter it reads Telegram-saved values on startup. Explicit controls allow applying remote settings or pushing Android settings to Telegram.
+- Preferences are device-specific, not global. Keep-screen-on only applies while the Android activity is visible and does not enable background scanning or bypass Doze.
