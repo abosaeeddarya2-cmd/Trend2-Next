@@ -9,11 +9,12 @@
     "test:core": "node --test packages/core/test/*.test.js",
     "test:worker": "node --test apps/worker/test/*.test.js",
     "check": "node --check packages/core/src/*.js && node --check apps/worker/src/*.js && node --check apps/miniapp/app.js && npm run check:android-catalog",
-    "verify": "npm run check && npm test && npm run test:db && npm run test:android-contract",
+    "verify": "npm run check && npm run check:ops && npm test && npm run test:db && npm run test:android-contract",
     "test:db": "python3 tools/verify_sqlite_migration.py",
     "generate:android-catalog": "node tools/generate_android_store_catalog.mjs",
     "check:android-catalog": "node tools/generate_android_store_catalog.mjs --check",
-    "test:android-contract": "python3 tools/verify_android_contracts.py"
+    "test:android-contract": "python3 tools/verify_android_contracts.py",
+    "check:ops": "python3 tools/verify_ops_config.py"
   },
   "engines": {
     "node": ">=22"
