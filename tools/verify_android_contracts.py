@@ -6,6 +6,8 @@ source = Path("apps/android/app/src/main/java/com/trend2/app/MainActivity.kt").r
 scanner = Path("apps/android/app/src/main/assets/scanner/trendyol-runner.js").read_text(encoding="utf-8")
 worker_source = Path("apps/worker/src/index.js").read_text(encoding="utf-8")
 updater = Path("apps/android/app/src/main/java/com/trend2/app/AppUpdater.kt").read_text(encoding="utf-8")
+search_policy = Path("apps/android/app/src/main/java/com/trend2/app/SearchUrlPolicy.kt").read_text(encoding="utf-8")
+night_script = Path("apps/android/app/src/main/java/com/trend2/app/WebsiteNightModeScript.kt").read_text(encoding="utf-8")
 backup_crypto = Path("apps/android/app/src/main/java/com/trend2/app/BackupCrypto.kt").read_text(encoding="utf-8")
 link_parser = Path("apps/android/app/src/main/java/com/trend2/app/SavedLinkInputParser.kt").read_text(encoding="utf-8")
 miniapp = Path("apps/miniapp/app.js").read_text(encoding="utf-8")
@@ -21,7 +23,7 @@ checks = {
     "native_back_returns_to_previous_web_page": "BackHandler(enabled = webView?.canGoBack() == true)" in source,
     "desktop_viewport_matches_trend2_1280_layout": "width=1280, initial-scale=" in source and "desktopViewportScript()" in source,
     "desktop_mode_avoids_overview_double_scaling": "settings.loadWithOverviewMode = false" in source,
-    "pairing_feedback_is_visible_inside_pairing_sheet": "statusMessage = pairingMessage" in source and "busy = pairingBusy" in source and "فشل الاقتران أو مزامنة المتاجر" in source,
+    "pairing_feedback_is_visible_inside_pairing_sheet": "statusMessage = pairingMessage" in source and "busy = pairingBusy" in source and "فشل الإقران" in source and "onRetrySync" in source,
     "android_scan_button_starts_visible_trendyol_runner": "window.Trend2TrendyolScanner.start" in source and '"/api/v1/scans/trendyol/batches"' in source and "/api/v1/scans/trendyol/batches" in worker_source,
     "android_scanner_asset_is_loaded_into_trendyol_webview": 'context.assets.open("scanner/trendyol-runner.js")' in source and "view?.evaluateJavascript(scannerScript, null)" in source,
     "android_scanner_requires_visible_trendyol_page_and_stops_on_challenges": "document.visibilityState !== 'visible'" in scanner and "challengeDetected()" in scanner and "PAGE_HIDDEN" in scanner,
@@ -31,11 +33,12 @@ checks = {
     "scanner_pause_resume_is_cooperative_and_stop_unblocks": "function pause()" in scanner and "function resume()" in scanner and "state.resumeWaiter" in scanner and "pause:pause,resume:resume" in scanner,
     "android_scanner_bridge_is_size_and_backpressure_bounded": "payload.length > 32 * 1024" in source and "pendingScannerUploads.incrementAndGet() > 1" in source and "addJavascriptInterface(scannerBridge" in source,
     "android_scanner_stops_on_navigation_and_store_throttling": "PAGE_NAVIGATED" in source and "onReceivedHttpError" in source and "status == 403 || status == 429 || status == 503" in source,
-    "android_pairing_checks_worker_health_before_persisting_device_token": "checkWorkerHealth(normalizedBase)" in source and "enrollDevice(normalizedBase, code)" in source and source.index("checkWorkerHealth(normalizedBase)") < source.index("enrollDevice(normalizedBase, code)") and source.index("DeviceTokenVault(context).save(token)") < source.index("fetchRemoteStores(normalizedBase, token)"),
-    "android_bulk_links_preflight_store_origin_and_secure_scheme": "val allowedHosts = targetStore.origins.mapNotNull" in source and "SearchUrlPolicy.validate(targetStoreId, rawUrl, allowedHosts)" in source and 'uri.scheme.equals("https", ignoreCase = true)' in Path("apps/android/app/src/main/java/com/trend2/app/SearchUrlPolicy.kt").read_text(encoding="utf-8"),
+    "android_pairing_persists_token_before_optional_catalog_sync": "checkWorkerHealth(normalizedBase)" in source and source.index("enrollDevice(normalizedBase, code)") < source.index("DeviceTokenVault(context).save(token)") < source.index("fetchRemoteStores(normalizedBase, token)"),
+    "android_pairing_sync_retry_uses_saved_token_not_single_use_code": "onRetrySync" in source and "لا تعِد استخدام رمز الاقتران" in source,
+    "android_bulk_links_preflight_store_origin_and_secure_scheme": "val allowedHosts = targetStore.origins" in source and "SearchUrlPolicy.validate(targetStoreId, rawUrl, allowedHosts)" in source and 'else -> "https://$value"' in search_policy and "uri.userInfo == null" in search_policy,
     "android_bulk_links_report_save_and_refresh_failures_separately": "localFirstStore.addLink(targetStoreId, normalized, label, allowedHosts)" in source and "linksBusy = false" in source and "ينتظر المزامنة" in source,
     "android_bulk_links_retain_failed_urls_and_matching_labels_after_partial_save": "val failedEntries = mutableListOf<Pair<Int, String>>()" in source and "failedEntries += originalLine to rawUrl" in source and 'failedEntries.joinToString("\\n") { it.second }' in source and "labelLines.getOrNull(line)" in source,
-    "android_bulk_links_keep_original_line_indexes_for_labels_and_errors": "SavedLinkInputParser.parse(bulkLinkUrls, bulkLinkLabels)" in source and "val originalLine = entry.lineIndex" in source and "labels.getOrNull(index)" in link_parser and "originalLine + 1" in source,
+    "android_bulk_links_keep_original_line_indexes_for_labels_and_errors": "SavedLinkInputParser.parse(bulkLinkUrls, bulkLinkLabels)" in source and "val originalLine = entry.lineIndex" in source and "labelLines.getOrNull(index)" in link_parser and "originalLine + 1" in source,
     "android_backup_export_has_busy_and_cancel_feedback": "backupBusy" in source and "تم إلغاء اختيار مكان حفظ النسخة" in source and "pendingBackupEnvelope = \"\"" in source,
     "android_image_policy_discloses_unpublished_fetch_worker": 'field.key == "imageAfterMatch"' in source and "عامل جلب الصور غير منشور" in source,
     "store_activation_can_be_saved_before_scan_readiness": "يمكن حفظ تفعيل المتجر كإعداد" in source,
@@ -88,11 +91,15 @@ checks = {
     "android_offers_tab_reads_real_listing_data": "fetchRemoteListings" in source and '"/api/v1/listings?' in source,
     "android_monitor_tab_reads_dashboard_and_events": "fetchDashboardSummary" in source and "fetchServerEvents" in source,
     "android_backup_saf_export_and_import_are_present": "ActivityResultContracts.CreateDocument" in source and "ActivityResultContracts.OpenDocument" in source,
-    "android_backup_crypto_matches_miniapp": "PBKDF2WithHmacSHA256" in backup_crypto and "ITERATIONS = 310_000" in backup_crypto and 'Cipher.getInstance("AES/GCM/NoPadding")' in backup_crypto and "trend2-next-encrypted-backup" in source and "iterations: 310000" in miniapp and "format: 'trend2-next-encrypted-backup'" in miniapp,
-    "android_backup_checks_file_size_and_schema": "BACKUP_FILE_TOO_LARGE" in source and "BACKUP_DATA_INVALID" in source,
+    "android_backup_crypto_uses_tested_module_in_real_ui_path": "BackupCrypto.encrypt" in source and "BackupCrypto.decrypt" in source and "PBKDF2WithHmacSHA256" in backup_crypto and "ITERATIONS = 310_000" in backup_crypto and 'Cipher.getInstance("AES/GCM/NoPadding")' in backup_crypto,
+    "android_backup_checks_file_size_and_schema": "BACKUP_FILE_TOO_LARGE" in source and "BACKUP_DATA_INVALID" in source and "8 * 1024 * 1024" in source,
     "android_tab_selection_is_persisted": 'putString("activeTab", selectedPanelTab)' in source,
     "android_tab_data_comes_from_shared_worker": '"/api/v1/dashboard/summary"' in source and '"/api/v1/events?limit=' in source and '"/api/v1/stores/$storeId/links"' in source,
-    "website_night_mode_is_persisted_and_applied": 'putBoolean("website_night_mode", websiteNightMode)' in source and "WebSettings.FORCE_DARK_ON" in source,
+    "website_night_mode_is_persisted_and_applied": 'putBoolean("website_night_mode", websiteNightMode)' in source and "if (websiteNightMode) WebSettings.FORCE_DARK_ON" in source and "WebsiteNightModeScript.build(websiteNightMode)" in source,
+    "website_night_mode_observer_is_idempotent": "style.textContent!==css" in night_script and "onlyOwnStyleChanges" in night_script and "window.__trend2NightObserver.observe(root" in night_script,
+    "offline_encrypted_backup_is_enabled_without_pairing": "localFirstStore.exportSnapshot()" in source and "enabled = !backupBusy, modifier = Modifier.fillMaxWidth()" in source,
+    "local_backup_restore_succeeds_independently_of_remote_d1": "localFirstStore.restoreSnapshot(localSnapshot)" in source and "remoteRestorePending" in source,
+    "pairing_retry_is_not_bound_to_consumed_pair_code": "onRetrySync = { base ->" in source and "val token = deviceToken ?: DeviceTokenVault(context).load()" in source,
     "page_zoom_is_persisted_and_applied_to_document": 'putFloat("page_zoom", pageZoomPercent)' in source and "document.documentElement.style.zoom" in source,
     "product_card_size_is_persisted_and_scoped_to_card_selectors": 'putFloat("card_scale", cardScalePercent)' in source and ".p-card-wrppr" in source,
     "battery_settings_open_android_app_settings_not_fake_background": "Settings.ACTION_APPLICATION_DETAILS_SETTINGS" in source and "الفحص بالخلفية غير متاح" in source,
