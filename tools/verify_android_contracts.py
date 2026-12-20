@@ -36,6 +36,15 @@ checks = {
     "app_update_preserves_application_id": 'applicationId = "com.trend2.app"' in build,
     "app_update_increments_version_code_by_release_input": 'APP_VERSION_CODE' in build and 'APP_VERSION_NAME' in build,
     "app_update_route_runs_before_static_asset_fallback": '"/app-updates/*"' in wrangler and 'run_worker_first' in wrangler,
+    "legacy_narrow_panel_width_is_migrated": 'getFloat("widthDp", 320f)' in source and 'if (it < 280f) 320f' in source,
+    "overlay_panel_has_bounded_scrollable_content": "heightIn(max = panelMaxHeight)" in source and "verticalScroll(rememberScrollState())" in source,
+    "overlay_panel_uses_screen_aware_width": "effectivePanelWidth" in source and "viewportWidth - 24.dp" in source,
+    "keep_screen_awake_is_persisted_and_applied": 'putBoolean("keep_screen_on", keepScreenOn)' in source and "FLAG_KEEP_SCREEN_ON" in source,
+    "desktop_mode_uses_desktop_user_agent_and_wide_viewport": "desktopUserAgent(context)" in source and "settings.useWideViewPort = true" in source and "settings.loadWithOverviewMode = desktopMode" in source,
+    "desktop_mode_preference_is_persisted": 'putBoolean("desktop_mode", desktopMode)' in source,
+    "bottom_browser_toolbar_uses_compact_address_field": 'height(56.dp)' in source and "fontSize = 14.sp" in source and "pageTitle.ifBlank" not in source,
+    "store_list_and_product_image_sections_are_visible": "showStoresSheet = true" in source and "ImagesGallerySheet" in source,
+    "browser_logs_are_persisted_and_bounded": 'putString("browser_events"' in source and "takeLast(100)" in source and "BrowserLogsSheet" in source,
 }
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():
