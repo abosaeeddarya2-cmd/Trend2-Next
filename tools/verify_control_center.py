@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Static contract checks for the seven-section control center across Android, Telegram Mini App and Worker."""
+from pathlib import Path
+
+android = Path("apps/android/app/src/main/java/com/trend2/app/MainActivity.kt").read_text(encoding="utf-8")
+mini_html = Path("apps/miniapp/index.html").read_text(encoding="utf-8")
+mini_js = Path("apps/miniapp/app.js").read_text(encoding="utf-8")
+worker = Path("apps/worker/src/index.js").read_text(encoding="utf-8")
+repository = Path("apps/worker/src/repository.js").read_text(encoding="utf-8")
+migration = Path("apps/worker/migrations/0001_initial.sql").read_text(encoding="utf-8")
+
+tabs = {
+    "control": "التحكم",
+    "links": "الروابط",
+    "offers": "العروض",
+    "monitor": "المراقبة",
+    "more": "المزيد",
+    "backup": "النسخ",
+    "stores": "المتاجر",
+}
+checks = {}
+for key, label in tabs.items():
+    checks[f"miniapp_has_{key}_tab"] = f'data-tab="{key}"' in mini_html
+    checks[f"miniapp_has_{key}_panel"] = f'data-panel="{key}"' in mini_html
+    checks[f"android_has_{key}_tab"] = f'"{key}" to "{label}"' in android
+    checks[f"android_has_{key}_content"] = f'"{key}" ->' in android
+
+checks.update({
+    "miniapp_uses_shared_store_settings_api": "'/stores" in mini_js and "/settings" in mini_js,
+    "miniapp_bulk_links_are_bounded": "urls.length > 50" in mini_js,
+    "miniapp_bulk_links_use_per_store_api": "/stores/' + storeId + '/links" in mini_js,
+    "miniapp_monitor_uses_worker_summary": "api('/dashboard/summary')" in mini_js,
+    "miniapp_monitor_uses_owner_event_feed": "api('/events?limit=30')" in mini_js,
+    "miniapp_offers_use_real_listings_endpoint": "api('/listings" in mini_js,
+    "miniapp_offers_filter_by_store": "listings-store" in mini_html and "storeId=" in mini_js,
+    "miniapp_health_uses_worker_health": "fetch('/health'" in mini_js,
+    "miniapp_backup_uses_pbkdf2_aes_gcm": "PBKDF2-SHA256" in mini_js and "AES-256-GCM" in mini_js and "iterations: 310000" in mini_js,
+    "miniapp_backup_uses_server_export_restore": "api('/backup/export')" in mini_js and "api('/backup/restore'" in mini_js,
+    "android_uses_same_backup_format": "trend2-next-encrypted-backup" in android and "PBKDF2-SHA256" in android and "AES-256-GCM" in android,
+    "android_backup_uses_same_kdf_work_factor": "310_000" in android and "PBKDF2WithHmacSHA256" in android,
+    "android_reads_shared_links": "/api/v1/stores/$storeId/links" in android and "fetchRemoteLinks" in android,
+    "android_reads_shared_listings": "/api/v1/listings" in android and "fetchRemoteListings" in android,
+    "android_reads_shared_monitoring": "/api/v1/dashboard/summary" in android and "/api/v1/events" in android,
+    "android_reads_shared_backup_api": "/api/v1/backup/export" in android and "/api/v1/backup/restore" in android,
+    "worker_has_authenticated_dashboard_route": "url.pathname === '/api/v1/dashboard/summary'" in worker,
+    "worker_has_authenticated_listings_route": "url.pathname === '/api/v1/listings'" in worker,
+    "worker_has_authenticated_events_route": "url.pathname === '/api/v1/events'" in worker,
+    "worker_has_authenticated_backup_routes": "url.pathname === '/api/v1/backup/export'" in worker and "url.pathname === '/api/v1/backup/restore'" in worker,
+    "worker_dashboard_reports_scanner_unconfigured": "scannerConfigured: false" in repository and "scannerStatus: 'NOT_IMPLEMENTED'" in repository,
+    "backup_restore_forces_scanning_disabled": "enabled: false" in repository and "scanningEnabled: false" in repository,
+    "backup_excludes_device_and_delivery_secrets": "device tokens" in repository and "delivery outbox" in repository,
+    "server_has_durable_event_log": "CREATE TABLE IF NOT EXISTS event_log" in migration and "INSERT INTO event_log" in repository,
+    "scanner_start_remains_fail_closed": "if (!env.SCAN_QUEUE)" in worker and "SCAN_ENGINE_NOT_CONFIGURED" in worker,
+    "image_policy_remains_after_match_only": "imageAfterMatch" in android and "imageAfterMatch cannot be disabled" in Path("packages/core/src/settings.js").read_text(encoding="utf-8"),
+})
+failed = [name for name, ok in checks.items() if not ok]
+for name, ok in checks.items():
+    print(f"{'PASS' if ok else 'FAIL'} {name}")
+if failed:
+    raise SystemExit("CONTROL_CENTER_CONTRACT_FAIL: " + ", ".join(failed))
+print(f"CONTROL_CENTER_CONTRACT_PASS: {len(checks)}/{len(checks)}")
