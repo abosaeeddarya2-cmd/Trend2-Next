@@ -192,7 +192,7 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
     const referencePriceMinor = item.referencePriceMinor == null ? null : Number(item.referencePriceMinor);
     const advertisedDiscountPercent = item.advertisedDiscountPercent == null ? null : Number(item.advertisedDiscountPercent);
     if (referencePriceMinor != null && (!Number.isSafeInteger(referencePriceMinor) || referencePriceMinor <= Number(item.currentPriceMinor))) { rejected.push({ index, reason: 'REFERENCE_PRICE_INVALID' }); continue; }
-    if (advertisedDiscountPercent != null && (!Number.isFinite(advertisedDiscountPercent) || advertisedDiscountPercent < 1 || advertisedDiscountPercent > 99)) { rejected.push({ index, reason: 'DISCOUNT_BADGE_INVALID' }); continue; }
+    if (advertisedDiscountPercent != null && (!Number.isFinite(advertisedDiscountPercent) || advertisedDiscountPercent < 1 || advertisedDiscountPercent > 100)) { rejected.push({ index, reason: 'DISCOUNT_BADGE_INVALID' }); continue; }
     const identity = {
       listingId, title: String(item.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 240),
       currentPriceMinor: Number(item.currentPriceMinor), currency: item.currency,
