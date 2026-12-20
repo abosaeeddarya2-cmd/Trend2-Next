@@ -1881,6 +1881,58 @@ private fun apiRequest(base: String, path: String, method: String, token: String
 }
 
 
+private fun syncLocalSavedLinks(
+    context: Context,
+    base: String,
+    token: String,
+    profile: StoreProfile
+) {
+    val local = LocalFirstStore(context)
+    val all = local.listAllLinks(profile.id)
+    val allowedHosts = profile.origins.mapNotNull { origin ->
+        try { URI(origin).host?.lowercase() } catch (_: Exception) { null }
+    }.toSet()
+    var orderChanged = false
+    all.forEach { row ->
+        val localId = row.optString("localId")
+        val remoteId = row.optString("remoteId")
+        val state = row.optString("syncState")
+        when {
+            state == "pending_delete" -> {
+                if (remoteId.isBlank()) local.removeDeletedLink(profile.id, localId)
+                else {
+                    apiRequest(base, "/api/v1/links/" + remoteId, "DELETE", token)
+                    local.removeDeletedLink(profile.id, localId)
+                }
+            }
+            remoteId.isBlank() -> {
+                val safeUrl = SearchUrlPolicy.validate(profile.id, row.optString("url"), allowedHosts)
+                val result = apiRequest(base, "/api/v1/stores/" + profile.id + "/links", "POST", token,
+                    JSONObject().put("url", safeUrl).put("label", row.optString("label")))
+                val id = result.optJSONObject("link")?.optString("linkId").orEmpty()
+                require(id.isNotBlank()) { "REMOTE_LINK_ID_MISSING" }
+                local.markLinkSynced(profile.id, localId, id)
+            }
+            state == "pending_update" -> {
+                apiRequest(base, "/api/v1/links/" + remoteId, "PATCH", token,
+                    JSONObject().put("enabled", row.optBoolean("enabled", true)))
+                local.markLinkSynced(profile.id, localId, remoteId)
+            }
+            state == "pending_order" -> orderChanged = true
+        }
+    }
+    if (orderChanged) {
+        val ordered = local.listAllLinks(profile.id).filter { it.optString("syncState") != "pending_delete" }
+        if (ordered.all { it.optString("remoteId").isNotBlank() }) {
+            val ids = org.json.JSONArray(ordered.map { it.optString("remoteId") })
+            apiRequest(base, "/api/v1/stores/" + profile.id + "/links/order", "PUT", token, JSONObject().put("linkIds", ids))
+            ordered.forEach { local.markLinkSynced(profile.id, it.optString("localId"), it.optString("remoteId")) }
+        }
+    }
+    val remote = fetchRemoteLinks(base, token, profile.id)
+    local.mergeRemoteLinks(profile.id, remote)
+}
+
 private fun fetchRemoteLinks(base: String, token: String, storeId: String): List<JSONObject> {
     val response = apiRequest(base, "/api/v1/stores/$storeId/links", "GET", token)
     val array = response.optJSONArray("links") ?: return emptyList()
