@@ -259,3 +259,11 @@
 - Health reporting now distinguishes the visible Android scanner from a server-side runner: androidVisiblePageScanner=true, scannerRunner=false, scannerConfigured=false.
 - Reduced Android / Telegram control-center typography and spacing. Added an adaptive Trend2 Next launcher icon; application ID remains com.trend2.app, distinct from legacy com.trendyolhunter.app.
 - Latest source branch head is being reconciled with the current main; final CI and APK build status must be refreshed before delivery. Physical device, live Trendyol DOM, Worker/D1 and Telegram E2E verification remain NOT RUN.
+
+
+## 2026-12-20 — Saved-link once/continuous cycle
+
+- Saved-link advancement now accepts the currently visible search URL, matching saved links while ignoring Trendyol page-number/tracking query noise. This prevents manual or automatic next-link actions from immediately reopening the same saved link.
+- After PAGE_END_CONFIRMED and only when all product batches were acknowledged, Android advances to the next enabled saved search URL and restarts the visible-page scanner after navigation.
+- Once mode stops when the saved-link cursor wraps. Continuous mode observes scanIntervalMinutes between full cycles. Budget exits, challenge, hidden page, user stop and upload failure do not advance links.
+- This is an Android foreground cycle, not a server queue, scheduled Worker or 24/7 background service. Physical-device sequence and pause/stop behavior still require live verification.
