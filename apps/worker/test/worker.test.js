@@ -757,6 +757,42 @@ test('visible-page Trendyol batch is bounded, validated and persisted before del
   assert.match(repository.outbox.values().next().value.payload.text, /خصم مؤكد 90%/);
 });
 
+test('visible-page Trendyol ingestion accepts and alerts a verified 100 percent badge', async () => {
+  const { repository, handler } = setup();
+  const originalGet = repository.get.bind(repository);
+  repository.get = (id) => {
+    const store = originalGet(id);
+    if (store && id === 'trendyol') {
+      store.settings.enabled = true;
+      store.settings.minimumDiscountPercent = 100;
+    }
+    return store;
+  };
+  const published = [];
+  const env = { DELIVERY_QUEUE: { async send(message) { published.push(message); } } };
+  const body = {
+    mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-100badge-12', batchId: 'batch-100badge-12',
+    pageUrl: 'https://www.trendyol.com/sr',
+    items: [{
+      listingId: '100123', productUrl: 'https://www.trendyol.com/sample-item-p-100123',
+      title: 'Sample item with fully discounted badge', currentPriceMinor: 1, referencePriceMinor: 10000,
+      advertisedDiscountPercent: 100, currency: 'TRY', sellerKey: 'unknown', variantKey: 'default',
+      condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW', priceContextText: '0.01 TL',
+      observedAt: new Date().toISOString()
+    }]
+  };
+  const response = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' }, body: JSON.stringify(body)
+  }), env);
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.stored, 1);
+  assert.equal(result.qualified, 1);
+  assert.equal(result.enqueued, 1);
+  assert.equal(result.rejected.length, 0);
+  assert.match(published[0].payload.text, /خصم مؤكد 100%/);
+});
+
 test('visible-page Trendyol batch never qualifies coupon context or missing reference price', async () => {
   const { repository, handler } = setup();
   const originalGet = repository.get.bind(repository);
