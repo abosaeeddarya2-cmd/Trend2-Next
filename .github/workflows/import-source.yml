@@ -1,0 +1,80 @@
+name: Import Trend2 Next source
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/import-source.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  import-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Validate and safely extract project archive
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import hashlib, shutil, stat
+          archive = Path("Trend2-Next-GitHub-Upload-2026-12-20.zip")
+          expected = "c2361cf0bc1c695ea13cc804ab02dffa0004a2daf4c7e189d9cf899fac1b1a21"
+          if not archive.is_file():
+              raise SystemExit("Uploaded source archive is missing.")
+          actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+          if actual != expected:
+              raise SystemExit(f"SHA-256 mismatch: {actual}")
+          stage = Path("/tmp/trend2-next-import")
+          shutil.rmtree(stage, ignore_errors=True)
+          stage.mkdir(parents=True)
+          with ZipFile(archive) as z:
+              for info in z.infolist():
+                  name = info.filename.replace("\\\\", "/")
+                  parts = Path(name).parts
+                  if name.startswith("/") or ".." in parts:
+                      raise SystemExit(f"Unsafe archive path: {name}")
+                  mode = info.external_attr >> 16
+                  if stat.S_ISLNK(mode):
+                      raise SystemExit(f"Symlink not allowed in archive: {name}")
+                  if ".git" in parts:
+                      raise SystemExit(f"Git metadata not allowed in archive: {name}")
+                  if any(part in {".env", "node_modules", "build"} for part in parts):
+                      raise SystemExit(f"Unexpected generated/secret path: {name}")
+              z.extractall(stage)
+          source = stage / "Trend2-Next"
+          required = ["package.json", "packages/core/src", "apps/android", "apps/worker", "apps/miniapp", "docs"]
+          missing = [item for item in required if not (source / item).exists()]
+          if missing:
+              raise SystemExit("Archive incomplete; missing: " + ", ".join(missing))
+          for p in source.rglob("*"):
+              if p.is_file() and (p.suffix.lower() in {".jks", ".keystore", ".pem", ".p12"} or p.name == "local.properties"):
+                  raise SystemExit(f"Sensitive build artifact is not allowed: {p.relative_to(source)}")
+          shutil.copytree(source, Path.cwd(), dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git", ".github"))
+          print("Verified archive and copied project source.")
+          PY
+      - name: Verify source tree
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm run verify
+      - name: Commit extracted source files
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -f Trend2-Next-GitHub-Upload-2026-12-20.zip
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No extracted source changes found."
+            exit 0
+          fi
+          git commit -m "chore: import Trend2 Next source baseline"
+          git push
