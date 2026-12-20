@@ -1079,11 +1079,16 @@ private fun Trend2Browser() {
                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
                                 if (request?.isForMainFrame == true) {
                                     autoScanAfterNavigation = false
+                                    autoScanStartInFlight = false
+                                    autoScanGeneration += 1
                                     loading = false
                                     navigationError = "تعذر تحميل الصفحة: ${error?.description ?: "خطأ اتصال"}"
                                     if (scannerBusy) {
                                         view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('MAIN_FRAME_LOAD_ERROR')", null)
                                         scannerBusy = false
+                                        autoScanAfterNavigation = false
+                                        autoScanStartInFlight = false
+                                        autoScanGeneration += 1
                                         scannerMessage = "توقف الماسح بسبب خطأ في تحميل الصفحة."
                                     }
                                     recordBrowserEvent(navigationError)
@@ -1093,6 +1098,9 @@ private fun Trend2Browser() {
                                 if (request?.isForMainFrame == true) {
                                     val status = errorResponse?.statusCode ?: 0
                                     if (status == 403 || status == 429 || status == 503) {
+                                        autoScanAfterNavigation = false
+                                        autoScanStartInFlight = false
+                                        autoScanGeneration += 1
                                         view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('HTTP_" + status + "')", null)
                                         scannerBusy = false
                                         scannerMessage = "أوقف الماسح تلقائيًا بسبب استجابة المتجر HTTP " + status + "؛ لا يحاول تجاوز الحماية أو إعادة الطلب تلقائيًا."
