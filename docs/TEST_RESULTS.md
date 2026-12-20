@@ -1,36 +1,39 @@
 # Test results — 2026-12-20 (Europe/Istanbul)
 
-## Executed in this container
+## Latest GitHub Actions run
 
-- JavaScript source syntax checks: PASS.
-- Android XML manifest/provider path parsing: PASS.
-- GitHub Actions YAML parsing: PASS.
-- Local build helper shell syntax: PASS.
-- Node core + Worker tests: 45/45 PASS.
-- SQLite migration / schema / constraints / lease SQL / outbox-claim SQL smoke test: PASS.
-- Mini App JavaScript syntax check: PASS (behavior has not been exercised inside a live Telegram client).
-- SQL migration is exercised against SQLite 3.46.1, not against a live Cloudflare D1 database.
+Repository: `abosaeeddarya2-cmd/Trend2-Next`  
+Snapshot commit: `1689ed9c6c4309541acf16efe07b671ba44832ee`  
+Workflow run: `50568748625` — completed successfully.
 
-## Not run / blocked
+- Complete source/contract verification job: PASS.
+- JavaScript syntax and Android store-catalog parity: PASS.
+- Node core + Worker tests: **45/45 PASS**.
+- SQLite migration/schema/constraints/lease/outbox checks: PASS. This runs against SQLite compatibility tooling, not a remote Cloudflare D1 database.
+- Android static integration contracts: **28/28 PASS**.
+- Operations configuration checks (Wrangler config, D1 placeholder guard, queue bindings, local vars template, deployment script shell syntax, Android package identity): PASS as part of `npm run verify`.
+- Android SDK platform 35 and build-tools 35.0.0 setup: PASS.
+- Gradle 8.9 setup: PASS.
+- Android Gradle debug APK compilation: PASS.
+- APK package identity check for `com.trend2.app`: PASS.
+- APK signature verification for the debug build: PASS.
+- APK SHA-256 generation and Actions artifact upload: PASS.
+- Clean source ZIP and Cloudflare server ZIP packaging: PASS.
 
-- Kotlin syntax-only parser: no syntax diagnostics; full Kotlin/Compose/Gradle compilation: NOT RUN — Android/Compose dependencies, Gradle and Android SDK are not installed in this environment.
-- APK/AAB generation and signing: NOT RUN; `release/APK_NOT_INCLUDED.txt` records the blocker.
-- Physical Android/WebView overlay, touch, orientation, renderer-death and background/power tests: NOT RUN.
-- Cloudflare D1 remote migration, Worker deploy, Telegram webhook registration, BotFather Mini App registration: NOT RUN.
-- Live pairing/revocation against deployed D1: NOT RUN.
-- Live store pages and parser fixtures: NOT RUN; all five built-in store profiles are deliberately not scan-ready.
-- Server scan queue, alert delivery processor, Telegram photo worker, backup/restore and long-running resource tests: NOT RUN / NOT IMPLEMENTED.
+Debug APK SHA-256:
+`36a9a5821fab3dba447a6ed3eea1ecef4a2a3bd8bb8cf23de353aa6be877bde6`
 
-No PASS status is claimed for any item in the second section. See `IMPLEMENTATION_STATUS.md` for the complete per-area status matrix.
+The generated artifact is a **debug-signed test APK**, not a release-signed production APK.
 
+## Not run / not implemented
 
-## Additional source-level checks
+- Physical Android installation, overlay interaction, orientation, renderer-death, pairing round-trip, update/upgrade preservation, battery/Doze and long-run tests: NOT RUN.
+- Cloudflare account deployment, remote D1 migration, Worker route validation, queue operation and secret configuration: NOT RUN; the D1 ID remains a placeholder until configured by the owner.
+- Live Telegram webhook registration, live Mini App auth and real Telegram delivery: NOT RUN.
+- Live retailer pages, permitted source verification, parser fixtures and price comparison tests: NOT RUN.
+- Production scanner adapters and scan queue/runner for Trendyol, Amazon TR, Hepsiburada, Teknosa and MediaMarkt: NOT IMPLEMENTED. All built-in stores remain disabled and not `SCAN_READY`.
+- Production image retrieval worker with SSRF/redirect/DNS protections: NOT IMPLEMENTED.
+- Encrypted backup/restore and unattended scanner scheduler: NOT IMPLEMENTED.
+- 24-hour battery/resource/cost test: NOT RUN.
 
-- Android static integration contracts: 28/28 PASS, including update manifest validation, HTTPS-only downloads, bounded redirects, SHA-256, package/version inspection, FileProvider and Android Package Installer handoff.
-- Worker update-manifest endpoint: mocked route tests PASS; no live release URL or Worker deployment.
-- Android update installation is not device-tested; production release requires a persistent keystore and the CI release workflow.
-
-- Built-in settings parity: all five stores accept independent updates to the shared monitoring fields, including price reference, seller/condition policy, speed, interval and once/continuous cycle mode.
-- Android catalog generator: `npm run check:android-catalog` PASS; generated asset matches the shared catalog.
-- Kotlin parser invocation: syntax diagnostics absent. This is not a type-check or Android build.
-- Secret scan: no bot token, private key, or bearer credential pattern found in tracked source files.
+No PASS status is claimed for any item in the second section. The successful debug APK build proves compilation and package/signature checks in GitHub's runner; it does not prove installation or correct behavior on a physical phone or production readiness.
