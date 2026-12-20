@@ -48,7 +48,7 @@
   function currencyToken(value) {
     var source = normalizeDigits(value).replace(/\s+/g, ' ').trim();
     if (!source || source.length > 180 || NON_PRODUCT_CONTEXT.test(source)) return '';
-    var pattern = /(?:₺\s*)?((?:\d{1,3}(?:[.,\s]\d{3})+|\d+)(?:[.,]\d{1,2})?)(?:\s*(?:TL|₺))/gi;
+    var pattern = /(?:₺\s*)?((?:\d{1,3}(?:[.,\s]\d{3})+|\d+)(?:[.,]\d{1,2})?)(?:\s*(?:TL|₺))?/gi;
     var matches = [];
     var match;
     while ((match = pattern.exec(source)) !== null) matches.push({start:match.index,end:pattern.lastIndex,text:match[1]});
@@ -402,6 +402,7 @@
   }
 
   window.Trend2TrendyolScanner = {
+    parsePriceMinorForTest:function (value) { return amountMinor(value,false); },
     version:'0.1.0',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
       return run ? {running:run.running,scanned:run.scanned,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};

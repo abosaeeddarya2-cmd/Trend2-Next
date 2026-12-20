@@ -943,7 +943,7 @@ private fun Trend2Browser() {
                 elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 0.86f)) {
+                    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 0.82f)) {
                     Column(
                         Modifier.fillMaxSize()
                             .verticalScroll(rememberScrollState())
