@@ -612,7 +612,7 @@ test('visible-page Trendyol batch never qualifies coupon context or missing refe
     return store;
   };
   const body = {
-    mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-abcdef12',
+    mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-abcdef12', batchId: 'batch-abcdef13',
     pageUrl: 'https://www.trendyol.com/sr',
     items: [
       { listingId: '200', productUrl: 'https://www.trendyol.com/a-p-200', title: 'Coupon price', currentPriceMinor: 10000,
@@ -698,4 +698,18 @@ test('visible Trendyol scan batch retries with same batch ID do not consume budg
   assert.equal(duplicate.status, 200);
   assert.equal((await duplicate.json()).duplicateBatch, true);
   assert.equal(repository.scanSessions.get(payload.sessionId).productCount, 1);
+});
+
+
+test('visible Trendyol scan rejects non-HTTPS origins', async () => {
+  const { callDevice } = setup();
+  const response = await callDevice('/api/v1/scans/trendyol/batches', {
+    method: 'POST', body: JSON.stringify({
+      mode:'visible_page_manual', pageVisible:true, sessionId:'session-https-123',
+      batchId:'batch-https-123', pageUrl:'http://www.trendyol.com/sr',
+      items:[{ listingId:'1' }]
+    })
+  });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, 'TRENDYOL_LISTING_PAGE_REQUIRED');
 });
