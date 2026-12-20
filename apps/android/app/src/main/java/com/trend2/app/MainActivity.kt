@@ -704,7 +704,6 @@ private fun Trend2Browser() {
                                 scannerPaused = false
                                 val reason = when (event.optString("reason")) {
                                     "PAGE_END_CONFIRMED" -> "وصل إلى نهاية الصفحة"
-                                    "PRODUCT_BUDGET_REACHED" -> "اكتملت ميزانية 100 منتج لهذا الرابط"
                                     "SCROLL_BUDGET_REACHED" -> "اكتملت ميزانية التمرير لهذا الرابط"
                                     "TIME_BUDGET_REACHED" -> "اكتملت مهلة الفحص لهذا الرابط"
                                     "PAGE_HIDDEN" -> "توقّف لأن الصفحة أصبحت مخفية"
@@ -733,12 +732,11 @@ private fun Trend2Browser() {
                                 recordBrowserEvent("انتهى ماسح Trendyol: " + scannerMessage)
                                 val terminalState=if(event.optString("reason") in setOf("USER_STOP","REMOTE_STOP")) "stopped" else "completed"
                                 postDeviceScanStatus(terminalState,event,
-                                    event.optString("reason").takeIf { it !in setOf("COMPLETED","PAGE_END_CONFIRMED","PRODUCT_BUDGET_REACHED","SCROLL_BUDGET_REACHED","TIME_BUDGET_REACHED","USER_STOP","REMOTE_STOP") })
+                                    event.optString("reason").takeIf { it !in setOf("COMPLETED","PAGE_END_CONFIRMED","SCROLL_BUDGET_REACHED","TIME_BUDGET_REACHED","USER_STOP","REMOTE_STOP") })
                                 val finishReason = event.optString("reason")
                                 val mayAdvanceSavedLink = finishReason in setOf(
                                     "PAGE_END_CONFIRMED",
                                     "SCROLL_BUDGET_REACHED",
-                                    "PRODUCT_BUDGET_REACHED",
                                     "TIME_BUDGET_REACHED",
                                     "COMPLETED"
                                 ) && uploadMiss == 0 && event.optInt("pendingRetry",0) == 0
@@ -2536,7 +2534,7 @@ private fun loadLocalPendingListings(context: Context, storeId: String): List<JS
             .put("observedAt", product.optString("observedAt"))
     }
     val local = LocalFirstStore(context)
-    local.pendingBatches(10).forEach { batch ->
+    local.pendingBatches(250).forEach { batch ->
         val payload = batch.optJSONObject("payload") ?: return@forEach
         if (payload.optString("storeId", "trendyol") != storeId) return@forEach
         val items = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: return@forEach
