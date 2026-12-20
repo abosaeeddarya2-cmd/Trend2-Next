@@ -504,6 +504,40 @@ private fun Trend2Browser() {
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("إعدادات البطارية والأذونات للتطبيق") }
                                 Text("الفحص بالخلفية غير متاح في هذا الإصدار؛ إعداد البطارية لا ينشئ Runner ولا يتجاوز Doze.", color = Orange, style = MaterialTheme.typography.labelSmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                try {
+                                                    val remote = withContext(Dispatchers.IO) { fetchRemoteDevicePreferences(serverBase, deviceToken!!) }
+                                                    applyRemoteDevicePreferences(remote)
+                                                } catch (error: Exception) { devicePreferencesMessage = "تعذر جلب إعدادات Telegram: " + error.message }
+                                            }
+                                        },
+                                        enabled = !deviceToken.isNullOrBlank(),
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("تحديث إعدادات Telegram") }
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                try {
+                                                    val result = withContext(Dispatchers.IO) {
+                                                        updateRemoteDevicePreferences(serverBase, deviceToken!!, devicePreferencesRevision, currentDevicePreferencesPayload())
+                                                    }
+                                                    applyRemoteDevicePreferences(result.getJSONObject("devicePreferences"))
+                                                    devicePreferencesMessage = "تمت مزامنة إعدادات Android إلى Telegram."
+                                                } catch (error: Exception) {
+                                                    devicePreferencesMessage = if (error.message?.contains("DEVICE_PREFERENCES_CONFLICT") == true) {
+                                                        "توجد نسخة أحدث على الخادم؛ اضغط تحديث إعدادات Telegram أولًا."
+                                                    } else "تعذرت مزامنة الإعدادات: " + error.message
+                                                }
+                                            }
+                                        },
+                                        enabled = !deviceToken.isNullOrBlank(),
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("مزامنة إلى Telegram") }
+                                }
+                                Text(devicePreferencesMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                             }
                             "links" -> {
                                 Text("مدير الروابط — " + selectedStore.name, color = Color.White, fontWeight = FontWeight.Bold)
