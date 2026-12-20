@@ -27,6 +27,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -301,43 +302,47 @@ private fun Trend2Browser() {
     val scannerBridge = remember {
         Trend2NativeScannerBridge(
             onBatch = { rawPayload ->
-                val currentHost = try { URI(webView?.url ?: "").host?.lowercase() } catch (_: Exception) { null }
-                if (!scannerBusy || selectedStore.id != "trendyol" ||
-                    currentHost !in setOf("www.trendyol.com", "trendyol.com") ||
-                    serverBase.isBlank() || deviceToken.isNullOrBlank()) {
-                    false
-                } else if (pendingScannerUploads.incrementAndGet() > 1) {
+                if (pendingScannerUploads.incrementAndGet() > 1) {
                     pendingScannerUploads.decrementAndGet()
                     false
                 } else {
-                    val batch = try { JSONObject(rawPayload) } catch (_: Exception) { null }
-                    if (batch == null) {
-                        pendingScannerUploads.decrementAndGet()
-                        false
-                    } else {
-                        val batchId = batch.optString("batchId", "")
-                        scope.launch {
-                            var acknowledgement = JSONObject().put("ok", false).put("error", "SCAN_BATCH_UPLOAD_FAILED")
-                            try {
-                                val result = withContext(Dispatchers.IO) {
-                                    apiRequest(serverBase, "/api/v1/scans/trendyol/batches", "POST", deviceToken, batch)
-                                }
+                    scope.launch {
+                        var batchId = ""
+                        var acknowledgement = JSONObject().put("ok", false).put("error", "SCAN_BATCH_UPLOAD_FAILED")
+                        try {
+                            val batch = JSONObject(rawPayload)
+                            batchId = batch.optString("batchId", "")
+                            val currentHost = try { URI(webView?.url ?: "").host?.lowercase() } catch (_: Exception) { null }
+                            if (!scannerBusy || selectedStoreId != "trendyol" ||
+                                currentHost !in setOf("www.trendyol.com", "trendyol.com") ||
+                                serverBase.isBlank() || deviceToken.isNullOrBlank()) {
+                                error("SCANNER_CONTEXT_CHANGED_OR_DEVICE_UNPAIRED")
+                            }
+                            val result = withContext(Dispatchers.IO) {
+                                apiRequest(serverBase, "/api/v1/scans/trendyol/batches", "POST", deviceToken, batch)
+                            }
+                            if (result.optBoolean("duplicateBatch", false)) {
+                                acknowledgement = JSONObject().put("ok", true).put("duplicate", true)
+                            } else {
                                 val stored = result.optInt("stored", 0)
                                 val qualified = result.optInt("qualified", 0)
                                 val enqueued = result.optInt("enqueued", 0)
                                 val pending = result.optInt("queuePending", 0)
+                                val rejected = result.optJSONArray("rejected")?.length() ?: 0
                                 scannerMessage = "حُفظت " + stored + " منتجات؛ الخصم المؤكد: " + qualified +
-                                    "؛ نُشر في طابور Telegram: " + enqueued + if (pending > 0) "؛ ينتظر الطابور: " + pending else ""
+                                    "؛ طابور Telegram: " + enqueued + if (pending > 0) "؛ ينتظر الطابور: " + pending else "" +
+                                    if (rejected > 0) "؛ رُفضت بيانات غير موثوقة: " + rejected else ""
                                 acknowledgement = JSONObject().put("ok", true).put("stored", stored)
-                                    .put("qualified", qualified).put("enqueued", enqueued)
-                                    .put("rejected", result.optJSONArray("rejected")?.length() ?: 0)
+                                    .put("qualified", qualified).put("enqueued", enqueued).put("rejected", rejected)
                                 recordBrowserEvent("حفظ دفعة Trendyol: " + stored + " منتج")
-                            } catch (error: Exception) {
-                                val reason = error.message ?: "خطأ اتصال"
-                                scannerMessage = "تعذر حفظ دفعة الفحص: " + reason
-                                acknowledgement = JSONObject().put("ok", false).put("error", reason)
-                            } finally {
-                                pendingScannerUploads.decrementAndGet()
+                            }
+                        } catch (error: Exception) {
+                            val reason = error.message ?: "خطأ اتصال"
+                            scannerMessage = "تعذر حفظ دفعة الفحص: " + reason
+                            acknowledgement = JSONObject().put("ok", false).put("error", reason)
+                        } finally {
+                            pendingScannerUploads.decrementAndGet()
+                            if (batchId.isNotBlank()) {
                                 webView?.post {
                                     val safeBatch = JSONObject.quote(batchId)
                                     val safeResult = JSONObject.quote(acknowledgement.toString())
@@ -349,8 +354,8 @@ private fun Trend2Browser() {
                                 }
                             }
                         }
-                        true
                     }
+                    true
                 }
             },
             onEvent = { rawEvent ->
@@ -586,6 +591,11 @@ private fun Trend2Browser() {
                         settings.userAgentString = if (desktopMode) desktopUserAgent(ctx) else WebSettings.getDefaultUserAgent(ctx)
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                if (scannerBusy) {
+                                    view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('PAGE_NAVIGATED')", null)
+                                    scannerBusy = false
+                                    scannerMessage = "توقف الفحص بسبب الانتقال إلى صفحة أخرى."
+                                }
                                 loading = true
                                 navigationError = ""
                                 if (!url.isNullOrBlank()) {
@@ -613,6 +623,17 @@ private fun Trend2Browser() {
                                     loading = false
                                     navigationError = "تعذر تحميل الصفحة: ${error?.description ?: "خطأ اتصال"}"
                                     recordBrowserEvent(navigationError)
+                                }
+                            }
+                            override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
+                                if (request?.isForMainFrame == true) {
+                                    val status = errorResponse?.statusCode ?: 0
+                                    if (status == 403 || status == 429 || status == 503) {
+                                        view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('HTTP_" + status + "')", null)
+                                        scannerBusy = false
+                                        scannerMessage = "أوقف الماسح تلقائيًا بسبب استجابة المتجر HTTP " + status + "؛ لا يحاول تجاوز الحماية أو إعادة الطلب تلقائيًا."
+                                        recordBrowserEvent(scannerMessage)
+                                    }
                                 }
                             }
                             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
