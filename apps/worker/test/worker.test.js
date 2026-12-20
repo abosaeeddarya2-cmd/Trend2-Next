@@ -62,7 +62,7 @@ class FakeRepository extends StoreProfileRepository {
       if(!Number.isSafeInteger(value)||value<0||value>100000)return {ok:false,error:'DEVICE_SCAN_METRIC_INVALID',field:key};
     }
     const diagnostics = input.diagnostics ?? {};
-    for (const key of ['extracted','cardNotFound','priceNotFound','otherRejected','discountUnknown','duplicateAnchors','uploadFailed']) {
+    for (const key of ['extracted','serverStored','cardNotFound','priceNotFound','otherRejected','discountUnknown','duplicateAnchors','uploadFailed']) {
       const value = Number(diagnostics[key] ?? 0);
       if (!Number.isSafeInteger(value) || value < 0 || value > 100000) return { ok:false,error:'DEVICE_SCAN_DIAGNOSTIC_INVALID',field:key };
     }
@@ -269,12 +269,13 @@ test('paired device can claim and acknowledge Telegram-directed scan commands', 
 test('device scan status validation rejects negative counters and is owner-readable', async () => {
   const {call,callDevice}=setup();
   const base={storeId:'trendyol',state:'running',scanned:24,stored:14,qualified:3,steps:2,pageUrl:'https://www.trendyol.com/sr',
-    diagnostics:{extracted:18,cardNotFound:2,priceNotFound:3,otherRejected:1,discountUnknown:4,duplicateAnchors:5,uploadFailed:0}};
+    diagnostics:{extracted:18,serverStored:12,cardNotFound:2,priceNotFound:3,otherRejected:1,discountUnknown:4,duplicateAnchors:5,uploadFailed:0}};
   assert.equal((await callDevice('/api/v1/device/scan/status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(base)})).status,200);
   const statusResponse=await call('/api/v1/scan/status');
   const statuses=await statusResponse.json();
   assert.equal(statusResponse.status,200);
   assert.equal(statuses.statuses[0].diagnostics.extracted,18);
+  assert.equal(statuses.statuses[0].diagnostics.serverStored,12);
   assert.equal(statuses.statuses[0].diagnostics.priceNotFound,3);
   const invalid=await callDevice('/api/v1/device/scan/status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...base,scanned:-1})});
   assert.equal(invalid.status,400);
