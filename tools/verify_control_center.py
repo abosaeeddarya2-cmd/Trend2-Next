@@ -28,8 +28,10 @@ for key, label in tabs.items():
 
 checks.update({
     "miniapp_uses_shared_store_settings_api": "'/stores" in mini_js and "/settings" in mini_js,
-    "miniapp_bulk_links_are_bounded": "urls.length > 50" in mini_js,
+    "miniapp_bulk_links_are_bounded": "entries.length > 50" in mini_js,
     "miniapp_link_preflight_checks_store_origin": "const validUrls = []" in mini_js and "النطاق لا يطابق المتجر المحدد" in mini_js,
+    "miniapp_bulk_links_retain_failed_rows_and_original_label_indexes": "failures.push({ index: entry.index, raw: entry.raw" in mini_js and "failures.push({ index: item.index, raw: item.raw" in mini_js and "failures.map((item) => item.raw).join('\\n')" in mini_js and "labelLines[item.index]" in mini_js,
+    "miniapp_bulk_link_errors_are_sorted_by_original_input_line": "failures.sort((a, b) => a.index - b.index)" in mini_js and "item.index + 1" in mini_js,
     "miniapp_scan_button_posts_command": "requestScanStart" in mini_js and "api('/commands'" in mini_js,
     "miniapp_backup_uses_telegram_native_download": "tg.downloadFile({ url: prepared.url, file_name: prepared.fileName }" in mini_js and "backup/downloads" in mini_js,
     "miniapp_backup_keeps_browser_download_fallback": "setTimeout(() => URL.revokeObjectURL(url), 60_000)" in mini_js,

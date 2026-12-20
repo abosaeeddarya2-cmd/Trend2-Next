@@ -103,3 +103,12 @@
 - The bulk-link retry fix, regression assertions and incident note are committed to `main`.
 - A fresh push-triggered CI run is required for the final source head; the previous run belongs to the pre-fix commit and does not validate this change.
 - APK build and artifact status are intentionally left pending until the new run completes.
+
+
+## Telegram Mini App bulk-link retry parity — 20 Dec 2026
+
+- Found the same partial-save data-loss behavior in Telegram Mini App: one successful URL caused the input list to be cleared even when other lines failed validation or Worker persistence; blank lines could also misalign labels.
+- Updated the Mini App to preserve original line indexes, keep failed URL/label pairs after partial success, sort error reporting in original order, and clear both inputs only after all submitted rows are accepted.
+- Updated the Control Center regression checks for the new entry model and the failed-row retention behavior.
+- Local `npm run verify`: 50/50 Node tests PASS; SQLite migration PASS; Android static contracts 70/70 PASS; Control Center contracts 76/76 PASS; syntax, operations configuration and store-catalog parity PASS.
+- The earlier CI/APK run is for the Android-only commit and does not include this Telegram parity change; a new CI build is required for the final combined source.

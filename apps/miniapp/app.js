@@ -498,37 +498,49 @@ async function loadBulkLinks() {
 }
 async function addBulkLinks() {
   const storeId = $('bulk-links-store').value;
-  const urls = $('bulk-links').value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-  const labels = $('bulk-link-labels').value.split(/\r?\n/).map((x) => x.trim());
-  if (!storeId || !urls.length) { $('bulk-link-status').textContent = 'اختر متجرًا وأدخل رابطًا واحدًا على الأقل.'; return; }
-  if (urls.length > 50) { $('bulk-link-status').textContent = 'الحد الأقصى 50 رابطًا في العملية الواحدة.'; return; }
+  const labelLines = $('bulk-link-labels').value.split(/\r?\n/);
+  const entries = $('bulk-links').value.split(/\r?\n/)
+    .map((raw, index) => ({ index, raw: raw.trim() }))
+    .filter((item) => item.raw);
+  if (!storeId || !entries.length) { $('bulk-link-status').textContent = 'اختر متجرًا وأدخل رابطًا واحدًا على الأقل.'; return; }
+  if (entries.length > 50) { $('bulk-link-status').textContent = 'الحد الأقصى 50 رابطًا في العملية الواحدة.'; return; }
   const store = state.stores.find((item) => item.storeId === storeId && !item.archived);
   if (!store) { $('bulk-link-status').textContent = 'ملف المتجر غير موجود أو مؤرشف.'; return; }
-  const validUrls = []; const preflightErrors = [];
-  for (const [index, raw] of urls.entries()) {
+  const validUrls = []; const failures = [];
+  for (const entry of entries) {
     try {
-      const url = new URL(raw);
+      const url = new URL(entry.raw);
       if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) throw new Error('رابط HTTPS غير آمن');
       const allowed = (store.origins ?? []).some((origin) => new URL(origin).hostname.toLowerCase() === url.hostname.toLowerCase());
       if (!allowed) throw new Error('النطاق لا يطابق المتجر المحدد');
-      url.hash = ''; validUrls.push({ index, url: url.toString() });
-    } catch (error) { preflightErrors.push('السطر ' + (index + 1) + ': ' + (error.message || 'رابط غير صالح')); }
+      url.hash = ''; validUrls.push({ index: entry.index, raw: entry.raw, url: url.toString() });
+    } catch (error) {
+      failures.push({ index: entry.index, raw: entry.raw, error: error.message || 'رابط غير صالح' });
+    }
   }
-  if (!validUrls.length) { $('bulk-link-status').textContent = 'لم يُحفظ أي رابط. ' + preflightErrors.slice(0, 5).join(' | '); return; }
+  if (!validUrls.length) {
+    $('bulk-link-status').textContent = 'لم يُحفظ أي رابط. ' + failures.slice(0, 5).map((item) => 'السطر ' + (item.index + 1) + ': ' + item.error).join(' | ');
+    return;
+  }
   $('bulk-link-submit').disabled = true; $('bulk-link-status').textContent = 'تم فحص النطاقات محليًا؛ جارٍ التحقق النهائي والحفظ في الخادم…';
-  let saved = 0; const failures = [];
+  let saved = 0;
   try {
     for (const item of validUrls) {
       try {
-        await api('/stores/' + storeId + '/links', { method: 'POST', body: JSON.stringify({ url: item.url, label: labels[item.index] ?? '' }) });
+        await api('/stores/' + storeId + '/links', { method: 'POST', body: JSON.stringify({ url: item.url, label: labelLines[item.index] ?? '' }) });
         saved += 1;
-      } catch (error) { failures.push('السطر ' + (item.index + 1) + ': ' + error.message); }
+      } catch (error) {
+        failures.push({ index: item.index, raw: item.raw, error: error.message || 'فشل الحفظ في الخادم' });
+      }
     }
-    failures.unshift(...preflightErrors);
-    $('bulk-link-status').textContent = 'تم حفظ ' + saved + ' من ' + urls.length + ' رابطًا.' +
-      (failures.length ? ' تعذر حفظ ' + failures.length + ': ' + failures.slice(0,5).join(' | ') : '');
-    if (saved) $('bulk-links').value = '';
-    await loadBulkLinks(); // Store profiles did not change; keep the current tab and settings editor open.
+    failures.sort((a, b) => a.index - b.index);
+    $('bulk-link-status').textContent = 'تم حفظ ' + saved + ' من ' + entries.length + ' رابطًا.' +
+      (failures.length ? ' بقيت الروابط الفاشلة في الحقول لإعادة المحاولة: ' + failures.slice(0, 5).map((item) => 'السطر ' + (item.index + 1) + ': ' + item.error).join(' | ') : '');
+    if (saved) {
+      $('bulk-links').value = failures.map((item) => item.raw).join('\n');
+      $('bulk-link-labels').value = failures.map((item) => labelLines[item.index] ?? '').join('\n');
+    }
+    await loadBulkLinks(); // Refresh the saved list without discarding failed input rows.
   } finally { $('bulk-link-submit').disabled = false; }
 }
 function bytesToBase64(bytes) {
