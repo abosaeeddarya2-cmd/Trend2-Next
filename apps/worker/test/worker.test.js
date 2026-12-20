@@ -21,12 +21,21 @@ class FakeRepository extends StoreProfileRepository {
     const i=c?links.findIndex(x=>x.linkId===c.lastLinkId):-1;
     return {ok:true,storeId,position:i<0?0:i+1,total:links.length,cycleCount:c?.cycleCount??0};
   }
-  async advanceDeviceLinkCursor(deviceId, storeId) {
+  async advanceDeviceLinkCursor(deviceId, storeId, currentUrl = null) {
     const links=(this.links.get(storeId)??[]).filter(x=>x.enabled);
     if(!this.get(storeId)) return {ok:false,error:'STORE_NOT_FOUND'};
     if(!links.length) return {ok:false,error:'NO_ENABLED_LINKS'};
     const key=deviceId+'|'+storeId,c=this.linkCursors.get(key);
-    const i=c?links.findIndex(x=>x.linkId===c.lastLinkId):-1,n=i<0?0:(i+1)%links.length,wrapped=i>=0&&n===0;
+    const searchKey=(value)=>{
+      try { const url=new URL(value); const query=[...url.searchParams.entries()]
+        .filter(([k])=>!['pi','page','pageno','utm_source','utm_medium','utm_campaign'].includes(k.toLowerCase()))
+        .sort(([ak,av],[bk,bv])=>ak.localeCompare(bk)||av.localeCompare(bv)).map(([k,v])=>k+'='+v).join('&');
+        return url.origin.toLowerCase()+url.pathname+'?'+query;
+      } catch { return ''; }
+    };
+    const fromPage=typeof currentUrl==='string'?links.findIndex(x=>searchKey(x.url)===searchKey(currentUrl)&&searchKey(currentUrl)!==''):-1;
+    const saved=c?links.findIndex(x=>x.linkId===c.lastLinkId):-1;
+    const i=fromPage>=0?fromPage:saved,n=i<0?0:(i+1)%links.length,wrapped=i>=0&&n===0;
     const cycleCount=(c?.cycleCount??0)+(wrapped?1:0),link=links[n];
     this.linkCursors.set(key,{lastLinkId:link.linkId,cycleCount});
     return {ok:true,storeId,linkId:link.linkId,url:link.url,label:link.label,position:n+1,total:links.length,cycleCount,wrapped};
@@ -249,10 +258,10 @@ test('device link cursor persists and wraps after the last enabled saved link', 
     {linkId:'link-1',url:'https://www.trendyol.com/sr?q=one',label:'one',enabled:true},
     {linkId:'link-2',url:'https://www.trendyol.com/sr?q=two',label:'two',enabled:true}
   ]);
-  const advance=async()=>callDevice('/api/v1/device/link-cursor/advance',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({storeId:'trendyol'})});
-  assert.equal((await (await advance()).json()).cursor.position,1);
-  assert.equal((await (await advance()).json()).cursor.position,2);
-  const wrapped=(await (await advance()).json()).cursor;
+  const advance=async(currentUrl)=>callDevice('/api/v1/device/link-cursor/advance',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({storeId:'trendyol',currentUrl})});
+  // Match the currently open saved URL while ignoring Trendyol page-number noise, then move on.
+  assert.equal((await (await advance('https://www.trendyol.com/sr?q=one&pi=2')).json()).cursor.position,2);
+  const wrapped=(await (await advance('https://www.trendyol.com/sr?q=two&pi=1')).json()).cursor;
   assert.equal(wrapped.position,1);assert.equal(wrapped.cycleCount,1);assert.equal(wrapped.wrapped,true);
   assert.equal((await (await callDevice('/api/v1/device/link-cursor?storeId=trendyol')).json()).cursor.cycleCount,1);
 });
