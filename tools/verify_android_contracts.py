@@ -3,6 +3,7 @@
 from pathlib import Path
 
 source = Path("apps/android/app/src/main/java/com/trend2/app/MainActivity.kt").read_text(encoding="utf-8")
+local_store = Path("apps/android/app/src/main/java/com/trend2/app/LocalFirstStore.kt").read_text(encoding="utf-8")
 scanner = Path("apps/android/app/src/main/assets/scanner/trendyol-runner.js").read_text(encoding="utf-8")
 worker_source = Path("apps/worker/src/index.js").read_text(encoding="utf-8")
 updater = Path("apps/android/app/src/main/java/com/trend2/app/AppUpdater.kt").read_text(encoding="utf-8")
@@ -39,7 +40,9 @@ checks = {
     "worker_persists_diagnostic_events_when_all_products_are_rejected": "trendyol.visible_batch.no_products_saved" in worker_source and "parseDiagnostics" in worker_source and "rejected.slice(0, 25)" in worker_source,
     "android_hunter_ui_displays_extracted_and_failed_product_counts": '"cardNotFound"' in source and '"priceNotFound"' in source and '"uploadFailed"' in source,
     "android_root_font_scale_is_compacted": "fontScale = (baseDensity.fontScale * 0.92f)" in source,
-    "android_posts_structured_scan_diagnostics_to_worker": '.put("diagnostics",JSONObject()' in source and '.put("cardNotFound"' in source and '.put("uploadFailed"' in source,
+    "android_posts_structured_scan_diagnostics_to_worker": '.put("diagnostics",JSONObject()' in source and '.put("cardNotFound"' in source and '.put("uploadFailed"' in source and '.put("serverStored"' in source,
+    "android_archives_server_rejected_scan_products_locally": "markBatchRejected" in local_store and "rejected_scan_batches" in local_store and "rejectedBatches" in local_store and '"localRejected"' in source,
+    "android_scanner_separates_local_and_server_product_counts": 'put("stored", storedLocal)' in source and 'put("serverStored", serverStored)' in source and "state.serverStored" in scanner,
     "android_scanner_uses_one_batch_of_ten_and_waits_for_ack": "buffer.length >= 10" in scanner and "ackBatch:ackBatch" in scanner and "NATIVE_BATCH_ACK_TIMEOUT" in scanner,
     "scanner_pause_resume_is_cooperative_and_stop_unblocks": "function pause()" in scanner and "function resume()" in scanner and "state.resumeWaiter" in scanner and "pause:pause,resume:resume" in scanner,
     "android_scanner_bridge_is_size_and_backpressure_bounded": "payload.length > 32 * 1024" in source and "pendingScannerUploads.incrementAndGet() > 1" in source and "addJavascriptInterface(scannerBridge" in source,
