@@ -31,6 +31,20 @@ class FakeRepository extends StoreProfileRepository {
     this.linkCursors.set(key,{lastLinkId:link.linkId,cycleCount});
     return {ok:true,storeId,linkId:link.linkId,url:link.url,label:link.label,position:n+1,total:links.length,cycleCount,wrapped};
   }
+  async enqueueDeviceScanCommand(owner, action, storeId='trendyol') {
+    if(!['scan_start','scan_pause','scan_resume','scan_stop','link_next'].includes(action)) return {ok:false,error:'DEVICE_COMMAND_ACTION_INVALID'};
+    const store=this.get(storeId);
+    if(!store) return {ok:false,error:'STORE_NOT_FOUND'};
+    if(action!=='link_next' && storeId!=='trendyol') return {ok:false,error:'ANDROID_SCANNER_TRENDYOL_ONLY'};
+    if(action==='scan_start' && store.settings?.enabled!==true) return {ok:false,error:'STORE_MONITOR_DISABLED'};
+    if(action==='link_next' && !(this.links.get(storeId)??[]).some(x=>x.enabled)) return {ok:false,error:'NO_ENABLED_LINKS'};
+    const device=[...this.devices.values()].find(x=>x.ownerTelegramId===String(owner)&&x.status==='active');
+    if(!device) return {ok:false,error:'DEVICE_NOT_ONLINE'};
+    if([...this.deviceCommands.values()].some(x=>x.deviceId===device.deviceId&&['pending','claimed'].includes(x.status))) return {ok:false,error:'DEVICE_COMMAND_PENDING'};
+    const command={commandId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',deviceId:device.deviceId,storeId,action,status:'pending',expiresAt:new Date(Date.now()+90000).toISOString()};
+    this.deviceCommands.set(command.commandId,command);
+    return {ok:true,count:1,commands:[command]};
+  }
   async claimDeviceScanCommand(deviceId) {
     const c=[...this.deviceCommands.values()].find(x=>x.deviceId===deviceId&&x.status==='pending');
     if(!c)return null;c.status='claimed';return {command_id:c.commandId,store_id:c.storeId,action:c.action,expires_at:c.expiresAt};
@@ -201,6 +215,25 @@ function setup() {
   const callDevice = (path, options = {}) => handler(new Request(`https://worker.example${path}`, { ...options, headers: { 'x-test-auth': 'device', ...(options.headers ?? {}) } }), {});
   return { repository, handler, call, callDevice };
 }
+
+test('Telegram Mini App owner can queue manual scan control to paired Android device', async () => {
+  const {repository,call}=setup();
+  const deviceId='12345678-1234-1234-1234-123456789012';
+  repository.devices.set(deviceId,{deviceId,deviceName:'Test Android',ownerTelegramId:'100',status:'active'});
+  const profile=repository.get('trendyol'); profile.settings.enabled=true;
+  const start=await call('/api/v1/device-scan/commands',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'scan_start',storeId:'trendyol'})});
+  assert.equal(start.status,202); assert.equal((await start.json()).status,'QUEUED_TO_DEVICE');
+  const duplicate=await call('/api/v1/device-scan/commands',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'scan_pause',storeId:'trendyol'})});
+  assert.equal(duplicate.status,409);
+});
+
+test('Mini App command endpoint blocks unapproved retailer scanning and requires paired device', async () => {
+  const {repository,call}=setup();
+  const unsupported=await call('/api/v1/device-scan/commands',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'scan_start',storeId:'amazon_tr'})});
+  assert.equal(unsupported.status,400);
+  const noDevice=await call('/api/v1/device-scan/commands',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'scan_start',storeId:'trendyol'})});
+  assert.equal(noDevice.status,409);
+});
 
 test('device link cursor persists and wraps after the last enabled saved link', async () => {
   const {repository,callDevice}=setup();

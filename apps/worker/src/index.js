@@ -431,6 +431,28 @@ export function createHandler({ repository, authorize }) {
         if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'device_scan', eventType: 'device.scan.status.updated', details: { storeId: 'trendyol', state: body.state, scanned: Number(body.scanned ?? 0) } });
         return result.ok ? response(result) : response(result, 400);
       }
+      if (url.pathname === '/api/v1/device-scan/commands' && request.method === 'POST') {
+        if (actor.actorType !== 'owner') return response({ ok: false, error: 'OWNER_AUTH_REQUIRED' }, 403);
+        const body = await readJson(request, 4_096);
+        const action = String(body.action ?? '');
+        const storeId = String(body.storeId ?? 'trendyol');
+        if (!['scan_start','scan_pause','scan_resume','scan_stop','link_next'].includes(action)) {
+          return response({ ok: false, error: 'DEVICE_COMMAND_ACTION_INVALID' }, 400);
+        }
+        if (action !== 'link_next' && storeId !== 'trendyol') {
+          return response({ ok: false, error: 'ANDROID_SCANNER_TRENDYOL_ONLY' }, 400);
+        }
+        const queued = await repository.enqueueDeviceScanCommand(actor.userId, action, storeId);
+        if (!queued.ok) {
+          const status = queued.error === 'DEVICE_COMMAND_PENDING' ? 409 :
+            queued.error === 'DEVICE_NOT_ONLINE' ? 409 :
+            queued.error === 'STORE_NOT_FOUND' ? 404 : 400;
+          return response(queued, status);
+        }
+        await repository.recordEvent({ actorId: actor.userId, component: 'device_scan', eventType: 'device.scan.command.queued',
+          details: { action, storeId, deviceId: queued.commands?.[0]?.deviceId ?? null } });
+        return response({ ok: true, status: 'QUEUED_TO_DEVICE', action, storeId, command: queued.commands?.[0] ?? null }, 202);
+      }
       if (url.pathname === '/api/v1/scan/status' && request.method === 'GET') {
         if (actor.actorType !== 'owner') return response({ ok: false, error: 'OWNER_AUTH_REQUIRED' }, 403);
         return response({ ok: true, statuses: await repository.listDeviceScanStatuses(actor.userId) });

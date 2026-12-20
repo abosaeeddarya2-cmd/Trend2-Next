@@ -376,19 +376,43 @@ async function loadDashboard() {
     $('worker-health-details').textContent = 'تعذر قراءة مؤشرات الخادم: ' + error.message;
   }
 }
-async function requestScanStart() {
-  const storeId = $('scan-store').value;
-  const store = state.stores.find((item) => item.storeId === storeId && !item.archived);
-  if (!store) { $('scan-status').textContent = 'اختر متجرًا صالحًا أولًا.'; return; }
-  const button = $('start-scan'); button.disabled = true; button.textContent = 'جارٍ إرسال طلب التشغيل…';
-  $('scan-status').textContent = 'يتم التحقق من اعتماد المتجر وتوفر Runner في الخادم…';
+async function requestDeviceCommand(action) {
+  const selectedStoreId=$('scan-store').value;
+  const storeId=action==='link_next'?selectedStoreId:'trendyol';
+  const labels={scan_start:'بدء فحص Trendyol',scan_pause:'إيقاف الفحص مؤقتًا',scan_resume:'استئناف الفحص',scan_stop:'إيقاف الفحص',link_next:'فتح الرابط المحفوظ التالي'};
+  const buttons=['start-scan','scan-pause','scan-resume','scan-stop','scan-next'].map($);
+  buttons.forEach(button=>{if(button)button.disabled=true;});
+  $('scan-status').textContent='جارٍ إرسال الأمر إلى هاتف Android المقترن…';
   try {
-    const result = await api('/commands', { method: 'POST', body: JSON.stringify({ action: 'scan_start', storeId }) });
-    $('scan-status').textContent = result.status === 'QUEUED' ? 'أُرسل الطلب إلى Runner: ' + result.commandId : 'استجابة الخادم: ' + JSON.stringify(result);
-  } catch (error) {
-    const reason = error.payload?.error ?? error.message;
-    $('scan-status').textContent = reason === 'SCAN_RUNNER_NOT_IMPLEMENTED' || reason === 'SCAN_ENGINE_NOT_CONFIGURED' ? 'لم يبدأ الفحص: Runner/Scanner غير منشور. لن نعلن نجاحًا زائفًا.' : reason === 'STORE_NOT_SCAN_READY' ? 'لم يبدأ الفحص: المتجر غير معتمد. الإعداد محفوظ لكن بوابة الاعتماد تمنع التشغيل.' : 'رفض الخادم طلب بدء الفحص: ' + reason;
-  } finally { button.disabled = false; button.textContent = 'طلب بدء Hunter'; }
+    const result=await api('/device-scan/commands',{method:'POST',body:JSON.stringify({action,storeId})});
+    $('scan-status').textContent='تم إرسال «'+labels[action]+'» إلى '+(result.command?.deviceId||'الهاتف المقترن')+
+      '. يجب إبقاء التطبيق مفتوحًا. تنتهي صلاحية الأمر بعد 90 ثانية.';
+    await loadDevices();
+  } catch(error) {
+    const reason=error.payload?.error??error.message;
+    const messages={
+      DEVICE_NOT_ONLINE:'لا يوجد هاتف مقترن نشط الآن. افتح تطبيق Android واتركه ظاهرًا ثم أعد المحاولة.',
+      STORE_MONITOR_DISABLED:'فعّل مراقبة Trendyol في إعدادات المتجر أولًا.',
+      DEVICE_COMMAND_PENDING:'هناك أمر سابق لم يُنفّذ بعد؛ انتظر أو حدّث الحالة.',
+      NO_ENABLED_LINKS:'لا توجد روابط مفعّلة للمتجر المحدد.',
+      ANDROID_SCANNER_TRENDYOL_ONLY:'الفحص اليدوي متاح حاليًا لمتجر Trendyol فقط.'
+    };
+    $('scan-status').textContent=messages[reason]??('لم يتم تنفيذ الأمر: '+reason);
+  } finally { buttons.forEach(button=>{if(button)button.disabled=false;}); }
+}
+async function requestScanStart() { return requestDeviceCommand('scan_start'); }
+async function refreshScanStatus() {
+  const button=$('scan-refresh'); button.disabled=true;
+  try {
+    const result=await api('/scan/status');
+    const statuses=result.statuses??[];
+    $('scan-status').textContent=statuses.length?statuses.map(item=>
+      (item.device_name||'Android')+' · '+item.state+' · فُحص '+Number(item.scanned||0)+
+      ' · حُفظ '+Number(item.stored||0)+' · مؤكد '+Number(item.qualified||0)+
+      (item.last_error?' · '+item.last_error:'')
+    ).join('\n'):'لا توجد حالة فحص حديثة محفوظة للأجهزة المقترنة.';
+  } catch(error) { $('scan-status').textContent='تعذر قراءة حالة الفحص: '+error.message; }
+  finally { button.disabled=false; }
 }
 
 function renderEvents(targetId, events) {
@@ -633,6 +657,11 @@ async function importEncryptedBackup() {
 document.querySelectorAll('[data-tab]').forEach((button) => button.addEventListener('click', () => switchTab(button.dataset.tab)));
 $('bulk-links-store').addEventListener('change', loadBulkLinks);
 $('start-scan').addEventListener('click', requestScanStart);
+$('scan-pause').addEventListener('click', () => requestDeviceCommand('scan_pause'));
+$('scan-resume').addEventListener('click', () => requestDeviceCommand('scan_resume'));
+$('scan-stop').addEventListener('click', () => requestDeviceCommand('scan_stop'));
+$('scan-next').addEventListener('click', () => requestDeviceCommand('link_next'));
+$('scan-refresh').addEventListener('click', refreshScanStatus);
 $('bulk-link-submit').addEventListener('click', addBulkLinks);
 $('listings-store').addEventListener('change', loadListings);
 $('refresh-listings').addEventListener('click', loadListings);
