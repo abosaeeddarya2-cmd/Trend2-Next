@@ -83,7 +83,14 @@ function renderField(field, value, configurationModes) {
     renderForm();
   });
   if (field.key === 'enabled' && state.selected.readiness !== 'SCAN_READY') { const note = document.createElement('small'); note.textContent = 'يمكن حفظ التفعيل كإعداد؛ بدء الفحص يبقى محجوبًا حتى اعتماد المحرك والمصدر والمسارات.'; wrapper.append(note); }
-  if (field.key === 'imageAfterMatch') { const note = document.createElement('small'); note.textContent = 'عند التشغيل تُحمّل الصورة بعد المطابقة والحفظ فقط؛ عند الإيقاف لا تُحمّل صور.'; wrapper.append(note); }
+  if (field.key === 'imageAfterMatch') {
+    const note = document.createElement('small');
+    note.textContent = 'هذا يحدد سياسة الصور: عند التشغيل تُنشأ مهمة الصورة بعد المطابقة والحفظ فقط.';
+    wrapper.append(note);
+    const workerNote = document.createElement('small');
+    workerNote.textContent = 'عامل جلب الصور غير منشور في هذه النسخة؛ يُحفظ الإعداد لكن لا تُجلب صور حتى نشر العامل.';
+    wrapper.append(workerNote);
+  }
   return wrapper;
 }
 function renderForm() {
@@ -184,7 +191,7 @@ async function restoreStore(storeId) {
 async function createPairCode() {
   $('create-pair-code').disabled = true; $('pair-code').textContent = '…';
   try {
-    const health = state.health ?? await refreshHealth();
+    const health = await refreshHealth();
     if (!health?.databaseConfigured) throw new Error('قاعدة D1 غير مهيأة على Worker. افحص ربط DB وشغّل migrations.');
     if (!health?.telegramConfigured) throw new Error('إعدادات Telegram غير مكتملة: تحقق من TELEGRAM_BOT_TOKEN وOWNER_TELEGRAM_IDS في Cloudflare.');
     const result = await api('/devices/pair-codes', { method: 'POST', body: '{}' });
