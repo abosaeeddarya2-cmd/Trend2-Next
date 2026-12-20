@@ -517,26 +517,33 @@ private fun Trend2Browser() {
                             val local = withContext(Dispatchers.IO) { localFirstStore.enqueueScanBatch(rawPayload) }
                             val storedLocal = local.optInt("stored", 0)
                             acknowledgement = JSONObject().put("ok", true).put("stored", storedLocal)
-                                .put("queuedLocal", true).put("pendingBatches", local.optInt("pendingBatches"))
+                                .put("serverStored", 0).put("queuedLocal", true)
+                                .put("pendingBatches", local.optInt("pendingBatches"))
                             if (!serverBase.isBlank() && !deviceToken.isNullOrBlank()) {
                                 try {
                                     val result = withContext(Dispatchers.IO) {
                                         apiRequest(serverBase, "/api/v1/scans/trendyol/batches", "POST", deviceToken, batch)
                                     }
-                                    withContext(Dispatchers.IO) { localFirstStore.markBatchSynced(batchId) }
-                                    if (result.optBoolean("duplicateBatch", false)) {
-                                        acknowledgement.put("duplicate", true)
+                                    val serverStored = result.optInt("stored", 0)
+                                    val qualified = result.optInt("qualified", 0)
+                                    val enqueued = result.optInt("enqueued", 0)
+                                    val rejectedArray = result.optJSONArray("rejected")
+                                    val rejected = rejectedArray?.length() ?: 0
+                                    if (result.optBoolean("duplicateBatch", false) || rejected > 0) {
+                                        withContext(Dispatchers.IO) { localFirstStore.markBatchRejected(batchId, result) }
                                     } else {
-                                        val stored = result.optInt("stored", storedLocal)
-                                        val qualified = result.optInt("qualified", 0)
-                                        val enqueued = result.optInt("enqueued", 0)
-                                        val rejected = result.optJSONArray("rejected")?.length() ?: 0
-                                        scannerMessage = "حُفظت " + stored + " منتجات؛ المؤكد: " + qualified +
-                                            "؛ Telegram: " + enqueued + (if (rejected > 0) "؛ مرفوضة: " + rejected else "")
-                                        acknowledgement.put("stored", stored).put("qualified", qualified)
-                                            .put("enqueued", enqueued).put("rejected", rejected).put("queuedLocal", false)
-                                        recordBrowserEvent("تمت مزامنة دفعة Trendyol: " + stored + " منتج")
+                                        withContext(Dispatchers.IO) { localFirstStore.markBatchSynced(batchId) }
                                     }
+                                    scannerMessage = "حُفظ محليًا " + storedLocal + "؛ قبله الخادم " + serverStored +
+                                        "؛ خصم مؤكد " + qualified + "؛ Telegram " + enqueued +
+                                        (if (rejected > 0) "؛ رُفض " + rejected + " واحتُفظ بها محليًا للمراجعة" else "") +
+                                        (if (result.optBoolean("duplicateBatch", false)) "؛ دفعة سابقة تحتاج مراجعة السجل" else "")
+                                    acknowledgement.put("stored", storedLocal).put("serverStored", serverStored)
+                                        .put("qualified", qualified).put("enqueued", enqueued)
+                                        .put("rejected", rejected).put("queuedLocal", false)
+                                        .put("duplicate", result.optBoolean("duplicateBatch", false))
+                                    recordBrowserEvent("دفعة Trendyol: محلي " + storedLocal + "، خادم " + serverStored +
+                                        "، مرفوض " + rejected)
                                 } catch (syncError: Exception) {
                                     scannerMessage = "حُفظت الدفعة محليًا؛ تنتظر المزامنة: " + (syncError.message ?: "انقطاع الاتصال")
                                     recordBrowserEvent("حُفظت دفعة فحص محليًا بانتظار المزامنة")
