@@ -411,7 +411,7 @@ async function refreshScanStatus() {
     $('scan-status').textContent=statuses.length?statuses.map(item=>{
       const d=item.diagnostics??{};
       return (item.device_name||'Android')+' · '+item.state+' · روابط '+Number(item.scanned||0)+
-        ' · استخرج '+Number(d.extracted||0)+' · حُفظ '+Number(item.stored||0)+' · خصم مؤكد '+Number(item.qualified||0)+
+        ' · استخرج '+Number(d.extracted||0)+' · محلي '+Number(item.stored||0)+' · خادم '+Number(d.serverStored||0)+' · خصم مؤكد '+Number(item.qualified||0)+
         ' · بطاقة مفقودة '+Number(d.cardNotFound||0)+' · سعر مفقود '+Number(d.priceNotFound||0)+
         ' · غير محفوظ '+Number(d.uploadFailed||0)+(item.last_error?' · '+item.last_error:'');
     }).join('\n'):'لا توجد حالة فحص حديثة محفوظة للأجهزة المقترنة.';
