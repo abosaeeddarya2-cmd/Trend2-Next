@@ -182,12 +182,13 @@ test('scan leases prevent concurrent owners and fencing token rejects stale work
 });
 
 
-test('unapproved stores cannot be enabled through the shared settings validator', () => {
+test('unapproved stores can save activation preference without changing scan readiness', () => {
   const repo = profileRepo();
   const store = repo.get('amazon_tr');
   const result = repo.updateSettings('amazon_tr', { enabled: true }, store.settingsVersion);
-  assert.equal(result.ok, false);
-  assert.equal(result.error, 'INVALID_SETTINGS');
+  assert.equal(result.ok, true);
+  assert.equal(result.profile.settings.enabled, true);
+  assert.equal(result.profile.readiness, 'SOURCE_APPROVAL_REQUIRED');
 });
 
 test('new store cannot claim an origin already assigned to another active store', () => {
