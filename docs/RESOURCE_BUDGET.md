@@ -18,6 +18,7 @@ The Trendyol proof-of-concept scans only the search/category page that the user 
 | Product-link candidates inspected per scroll step | 500 | Client-side per-step cap |
 | Lazy-loaded card retries | 3 attempts | At least 500 ms between retries for a given product |
 | D1 rows written per accepted product | up to 2 | listing upsert + idempotent observation insert; unchanged price snapshots are recorded at most once per 6 hours, while price changes are recorded immediately |
+| D1 price-history reads | 1 query per 10-item batch | returns at most two confirmed baselines per matching listing: latest and highest in the configured history window |
 | Telegram queue consumer concurrency | 2 | Existing Queue configuration unchanged |
 | Telegram delivery batch size | 5 | Existing Queue configuration unchanged |
 | Image downloads / proxy | 0 | No image worker; no server image fetch |
