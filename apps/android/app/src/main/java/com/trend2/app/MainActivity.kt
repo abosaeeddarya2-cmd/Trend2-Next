@@ -1273,6 +1273,16 @@ private fun fetchServerEvents(base: String, token: String, limit: Int): List<JSO
     return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
 }
 
+private fun fetchRemoteDevicePreferences(base: String, token: String): JSONObject =
+    apiRequest(base, "/api/v1/device/preferences", "GET", token).getJSONObject("devicePreferences")
+
+private fun updateRemoteDevicePreferences(base: String, token: String, expectedRevision: Int, preferences: JSONObject): JSONObject {
+    val body = JSONObject()
+        .put("expectedRevision", expectedRevision)
+        .put("preferences", preferences)
+    return apiRequest(base, "/api/v1/device/preferences", "PUT", token, body)
+}
+
 private fun backupKey(password: String, salt: ByteArray): ByteArray {
     require(password.length >= 12) { "BACKUP_PASSWORD_TOO_SHORT" }
     require(salt.size == 16) { "BACKUP_SALT_INVALID" }
