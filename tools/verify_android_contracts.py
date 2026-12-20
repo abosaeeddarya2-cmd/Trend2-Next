@@ -62,7 +62,7 @@ checks = {
     "overlay_panel_has_fixed_persisted_width_and_height": ".width(effectivePanelWidth)" in source and ".height(if (expanded) effectivePanelHeight else 68.dp)" in source and 'putFloat("heightDp", panelHeightDp)' in source,
     "overlay_panel_content_remains_scrollable_inside_resized_bounds": "verticalScroll(rememberScrollState())" in source and 'putFloat("widthDp", panelWidth)' in source,
     "panel_has_bounded_drag_handle": '"⠿"' in source and "detectDragGestures" in source and 'putFloat("leftDp",panelLeftDp)' in source and 'putFloat("topDp",panelTopDp)' in source,
-    "panel_font_scale_is_reduced_in_overlay": "LocalDensity provides density.copy(fontScale = 0.86f)" in source,
+    "panel_font_scale_is_reduced_in_overlay": "LocalDensity provides Density(density.density, fontScale = 0.86f)" in source,
     "panel_resizes_from_all_four_corners": all(name in source for name in ("PanelResizeCorner.TOP_START", "PanelResizeCorner.TOP_END", "PanelResizeCorner.BOTTOM_START", "PanelResizeCorner.BOTTOM_END")),
     "android_foreground_polls_remote_telegram_commands": '"/api/v1/device/scan/commands"' in source and "Lifecycle.State.STARTED" in source and "delay(12_000)" in source,
     "android_remote_scanner_pause_resume": "dispatchRemoteDeviceCommand" in source and "window.Trend2TrendyolScanner.pause()" in source and "window.Trend2TrendyolScanner.resume()" in source,

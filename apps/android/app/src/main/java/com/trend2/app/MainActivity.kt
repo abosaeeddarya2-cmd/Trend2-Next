@@ -67,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
@@ -814,7 +815,7 @@ private fun Trend2Browser() {
                 elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    CompositionLocalProvider(LocalDensity provides density.copy(fontScale = 0.86f)) {
+                    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 0.86f)) {
                     Column(
                         Modifier.fillMaxSize()
                             .verticalScroll(rememberScrollState())
