@@ -386,6 +386,9 @@ private fun Trend2Browser() {
                     val cursor=result.getJSONObject("cursor")
                     val target=cursor.optString("url")
                     if(target.isBlank()) error("NEXT_SAVED_LINK_EMPTY")
+                    withContext(Dispatchers.IO) {
+                        localFirstStore.alignCursorToRemoteLink(storeId, cursor.optString("linkId"), cursor.optLong("cycleCount"))
+                    }
                     webView?.post { webView?.loadUrl(target) }
                     linkCursorMessage="فتح الرابط " + cursor.optInt("position") + " من " + cursor.optInt("total") + " · الدورة " + cursor.optInt("cycleCount")
                     acknowledgeRemoteCommand(commandId,"completed",linkCursorMessage)
@@ -680,8 +683,12 @@ private fun Trend2Browser() {
                         apiRequest(serverBase, "/api/v1/device/link-cursor?storeId=" + selectedStoreId, "GET", deviceToken)
                     }
                     val cursor = cursorResponse.optJSONObject("cursor") ?: JSONObject()
-                    linkCursorMessage = "المؤشر المحفوظ: " + cursor.optInt("position") + " من " +
-                        cursor.optInt("total") + " · الدورة " + cursor.optInt("cycleCount")
+                    withContext(Dispatchers.IO) {
+                        localFirstStore.alignCursorToRemoteLink(selectedStoreId, cursor.optString("lastLinkId"), cursor.optLong("cycleCount"))
+                    }
+                    val localCursor = withContext(Dispatchers.IO) { localFirstStore.cursorInfo(selectedStoreId) }
+                    linkCursorMessage = "المؤشر المحفوظ: " + localCursor.optInt("position") + " من " +
+                        localCursor.optInt("total") + " · الدورة " + localCursor.optInt("cycleCount")
                 }
                 "offers" -> remoteListings = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStoreId) }
                 "monitor" -> {
@@ -1064,8 +1071,21 @@ private fun Trend2Browser() {
                                         scope.launch {
                                             linkCursorBusy = true
                                             try {
-                                                val cursor = withContext(Dispatchers.IO) { localFirstStore.advanceLink(selectedStore.id) }
-                                                    ?: error("NO_ENABLED_LINKS")
+                                                val cursor = if (!serverBase.isBlank() && !deviceToken.isNullOrBlank()) {
+                                                    val response = withContext(Dispatchers.IO) {
+                                                        apiRequest(serverBase, "/api/v1/device/link-cursor/advance", "POST", deviceToken,
+                                                            JSONObject().put("storeId", selectedStore.id))
+                                                    }
+                                                    response.getJSONObject("cursor").also { remote ->
+                                                        withContext(Dispatchers.IO) {
+                                                            localFirstStore.alignCursorToRemoteLink(selectedStore.id,
+                                                                remote.optString("linkId"), remote.optLong("cycleCount"))
+                                                        }
+                                                    }
+                                                } else {
+                                                    withContext(Dispatchers.IO) { localFirstStore.advanceLink(selectedStore.id) }
+                                                        ?: error("NO_ENABLED_LINKS")
+                                                }
                                                 val target = cursor.optString("url")
                                                 require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
                                                 webView?.loadUrl(target)
