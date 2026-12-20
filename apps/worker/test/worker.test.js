@@ -23,6 +23,19 @@ class FakeRepository extends StoreProfileRepository {
   async dashboardSummary() { return { stores: 5, scanReadyStores: 0, links: 2, enabledLinks: 1, listings: 0, observations: 0, confirmedObservations: 0, outbox: {}, events: 0, scannerConfigured: false, scannerStatus: 'NOT_IMPLEMENTED', generatedAt: new Date().toISOString() }; }
   async listListings({ storeId = null } = {}) { return storeId ? [] : []; }
   async persistScannedObservations(rows) { this.scannedRows = [...(this.scannedRows ?? []), ...structuredClone(rows)]; return { ok: true, listings: rows.length, observationsInserted: rows.length }; }
+  async reserveVisibleScanBatch({ sessionId, batchId, deviceId, storeId, pageUrl, productCount, createdAt }) {
+    this.scanSessions ??= new Map(); this.scanBatchIds ??= new Set();
+    const batchKey = sessionId + '|' + batchId;
+    if (this.scanBatchIds.has(batchKey)) return { ok: true, duplicate: true };
+    const current = this.scanSessions.get(sessionId) ?? { deviceId, storeId, pageUrl, productCount: 0, batchCount: 0, startedAt: Date.parse(createdAt) };
+    if (current.deviceId !== deviceId || current.storeId !== storeId || current.pageUrl !== pageUrl ||
+        Date.parse(createdAt) - current.startedAt > 180000 || current.productCount + productCount > 100 || current.batchCount >= 10) {
+      return { ok: false, error: 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT' };
+    }
+    current.productCount += productCount; current.batchCount += 1;
+    this.scanSessions.set(sessionId, current); this.scanBatchIds.add(batchKey);
+    return { ok: true, duplicate: false, productCount: current.productCount, batchCount: current.batchCount };
+  }
   async listEvents({ actorId = null } = {}) { return this.events?.filter((event) => actorId == null || event.actorId === String(actorId)) ?? []; }
   async recordEvent(event) { this.events ??= []; this.events.push({ ...event, actorId: event.actorId == null ? null : String(event.actorId) }); return true; }
   async createPairCode(ownerTelegramId) { const code = 'ABCDEFGHJKLMNP'; this.pairCodes.set(code, String(ownerTelegramId)); return { code, expiresAt: new Date(Date.now() + 300000).toISOString() }; }
@@ -540,7 +553,7 @@ test('Android update manifest is public, HTTPS-only, package-bound and integrity
 
 test('visible-page Trendyol scan ingestion rejects owner-only calls and unsafe page URLs', async () => {
   const { call, callDevice } = setup();
-  const payload = { mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-12345678',
+  const payload = { mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-12345678', batchId: 'batch-12345678',
     pageUrl: 'https://www.trendyol.com/sr', items: [{ listingId: '123', productUrl: 'https://www.trendyol.com/item-p-123', title: 'Phone',
       currentPriceMinor: 10000, referencePriceMinor: 50000, advertisedDiscountPercent: 80, currency: 'TRY',
       sellerKey: 'unknown', variantKey: 'default', condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW', observedAt: new Date().toISOString() }] };
@@ -563,7 +576,7 @@ test('visible-page Trendyol batch is bounded, validated and persisted before del
   const published = [];
   const env = { DELIVERY_QUEUE: { async send(message) { published.push(message); } } };
   const body = {
-    mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-abcdef12',
+    mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-abcdef12', batchId: 'batch-abcdef12',
     pageUrl: 'https://www.trendyol.com/sr?tag=test',
     items: [{
       listingId: '123456', productUrl: 'https://www.trendyol.com/sample-item-p-123456',
@@ -624,7 +637,7 @@ test('visible-page Trendyol batch never qualifies coupon context or missing refe
 
 test('visible-page Trendyol batch rejects more than ten products and requires opt-in', async () => {
   const { repository, handler } = setup();
-  const base = { mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-abcdef12',
+  const base = { mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-abcdef12', batchId: 'batch-abcdef12',
     pageUrl: 'https://www.trendyol.com/sr', items: Array.from({length:11}, (_,i) => ({ listingId:String(300+i) })) };
   const tooMany = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
     method: 'POST', headers: { 'x-test-auth':'device', 'content-type':'application/json' }, body: JSON.stringify(base)
@@ -637,4 +650,52 @@ test('visible-page Trendyol batch rejects more than ten products and requires op
   }), {});
   assert.equal(disabled.status, 409);
   assert.equal((await disabled.json()).error, 'STORE_MONITOR_DISABLED');
+});
+
+
+test('D1-backed scan session contract caps total products at 100 and batches at ten', async () => {
+  const { repository, handler } = setup();
+  const originalGet = repository.get.bind(repository);
+  repository.get = (id) => {
+    const store = originalGet(id);
+    if (store && id === 'trendyol') store.settings.enabled = true;
+    return store;
+  };
+  const items = Array.from({ length: 10 }, () => ({ listingId: 'x' }));
+  for (let batch = 0; batch < 10; batch++) {
+    const response = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+      method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' },
+      body: JSON.stringify({ mode:'visible_page_manual', pageVisible:true, sessionId:'session-budget-123',
+        batchId:'batch-budget-' + String(batch).padStart(2,'0'), pageUrl:'https://www.trendyol.com/sr', items })
+    }), {});
+    assert.equal(response.status, 200);
+  }
+  const overflow = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' },
+    body: JSON.stringify({ mode:'visible_page_manual', pageVisible:true, sessionId:'session-budget-123',
+      batchId:'batch-budget-overflow', pageUrl:'https://www.trendyol.com/sr', items:[{listingId:'101'}] })
+  }), {});
+  assert.equal(overflow.status, 429);
+  assert.equal((await overflow.json()).error, 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT');
+});
+
+test('visible Trendyol scan batch retries with same batch ID do not consume budget twice', async () => {
+  const { repository, handler } = setup();
+  const originalGet = repository.get.bind(repository);
+  repository.get = (id) => {
+    const store = originalGet(id);
+    if (store && id === 'trendyol') store.settings.enabled = true;
+    return store;
+  };
+  const payload = { mode:'visible_page_manual', pageVisible:true, sessionId:'session-replay-123',
+    batchId:'batch-replay-123', pageUrl:'https://www.trendyol.com/sr', items:[{listingId:'invalid'}] };
+  const request = () => new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method:'POST', headers:{'x-test-auth':'device','content-type':'application/json'}, body:JSON.stringify(payload)
+  });
+  const first = await handler(request(), {});
+  const duplicate = await handler(request(), {});
+  assert.equal(first.status, 200);
+  assert.equal(duplicate.status, 200);
+  assert.equal((await duplicate.json()).duplicateBatch, true);
+  assert.equal(repository.scanSessions.get(payload.sessionId).productCount, 1);
 });
