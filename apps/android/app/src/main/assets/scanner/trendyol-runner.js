@@ -125,17 +125,17 @@
     var source = normalizeDigits(value).replace(/[٪％]/g,'%').replace(/[−–—]/g,'-').replace(/\s+/g,' ').trim();
     if (!source || NON_PRODUCT_CONTEXT.test(source)) return null;
     var patterns = [
-      /(?:^|[^\d.,])-\s*%\s*(\d{1,2})(?![\d.,])/g,
-      /(?:^|[^\d.,])-\s*(\d{1,2})(?![\d.,])\s*%/g,
-      /%\s*(\d{1,2})(?![\d.,])/g,
-      /(?:^|[^\d.,])(\d{1,2})(?![\d.,])\s*%/g
+      /(?:^|[^\d.,])-\s*%\s*(\d{1,3})(?![\d.,])/g,
+      /(?:^|[^\d.,])-\s*(\d{1,3})(?![\d.,])\s*%/g,
+      /%\s*(\d{1,3})(?![\d.,])/g,
+      /(?:^|[^\d.,])(\d{1,3})(?![\d.,])\s*%/g
     ];
     var values = new Set();
     patterns.forEach(function (pattern) {
       var match;
       while ((match = pattern.exec(source)) !== null) {
         var n = Number(match[1]);
-        if (n >= 1 && n <= 99) values.add(n);
+        if (n >= 1 && n <= 100) values.add(n);
       }
     });
     if (values.size === 0) return null;
@@ -670,7 +670,7 @@
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
       speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps,maxDurationMs:duration,
       startedAt:Date.now(),lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,
-      minimumDiscountPercent:Math.max(0,Math.min(99.9,Number.isFinite(Number(config.minimumDiscountPercent)) ? Number(config.minimumDiscountPercent) : 70)),
+      minimumDiscountPercent:Math.max(0,Math.min(100,Number.isFinite(Number(config.minimumDiscountPercent)) ? Number(config.minimumDiscountPercent) : 70)),
       applyDiscountThreshold:config.applyDiscountThreshold !== false,thresholdMatched:0,belowThreshold:0,discountUnknownFiltered:0,
       discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
