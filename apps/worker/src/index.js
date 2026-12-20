@@ -134,11 +134,19 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
   const body = await readJson(request, 32 * 1024);
   if (body.mode !== 'visible_page_manual' || body.pageVisible !== true) return response({ ok: false, error: 'VISIBLE_PAGE_MANUAL_MODE_REQUIRED' }, 400);
   if (typeof body.sessionId !== 'string' || !/^[A-Za-z0-9-]{8,80}$/.test(body.sessionId)) return response({ ok: false, error: 'SCAN_SESSION_ID_INVALID' }, 400);
-  if (!isTrendyolHost(body.pageUrl) || /-p-\d+/i.test(new URL(body.pageUrl).pathname)) return response({ ok: false, error: 'TRENDYOL_LISTING_PAGE_REQUIRED' }, 400);
+  if (typeof body.batchId !== 'string' || !/^[A-Za-z0-9-]{8,100}$/.test(body.batchId)) return response({ ok: false, error: 'SCAN_BATCH_ID_INVALID' }, 400);
+  if (!isTrendyolHost(body.pageUrl) || /-p-\\d+/i.test(new URL(body.pageUrl).pathname)) return response({ ok: false, error: 'TRENDYOL_LISTING_PAGE_REQUIRED' }, 400);
   if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 10) return response({ ok: false, error: 'SCAN_BATCH_SIZE_INVALID' }, 400);
   const store = await repository.get('trendyol');
   if (!store) return response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
   if (store.settings?.enabled !== true) return response({ ok: false, error: 'STORE_MONITOR_DISABLED' }, 409);
+  const parsedPageUrl = new URL(body.pageUrl);
+  const budget = await repository.reserveVisibleScanBatch({
+    sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, storeId: 'trendyol',
+    pageUrl: parsedPageUrl.origin + parsedPageUrl.pathname, productCount: body.items.length, createdAt: new Date().toISOString()
+  });
+  if (!budget.ok) return response({ ok: false, error: budget.error || 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT' }, 429);
+  if (budget.duplicate) return response({ ok: true, sessionId: body.sessionId, duplicateBatch: true, stored: 0, qualified: 0, enqueued: 0 });
   const now = Date.now(); const rows = []; const deals = []; const rejected = []; const seenInBatch = new Set();
   for (let index = 0; index < body.items.length; index++) {
     const item = body.items[index]; const productUrl = typeof item?.productUrl === 'string' ? item.productUrl : '';
@@ -166,7 +174,7 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
     if (seenInBatch.has(dedupe)) { rejected.push({ index, reason: 'DUPLICATE_LISTING_IN_BATCH' }); continue; }
     seenInBatch.add(dedupe);
     const evidence = { ...identity, storeId: 'trendyol', referencePriceMinor, advertisedDiscountPercent,
-      pageUrl: body.pageUrl, productUrl: parsedProductUrl.href.split('#')[0], observedAt: new Date(observedMs).toISOString() };
+      pageUrl: parsedPageUrl.origin + parsedPageUrl.pathname, productUrl: parsedProductUrl.href.split('#')[0], observedAt: new Date(observedMs).toISOString() };
     let qualification = { qualified: false, status: 'UNKNOWN', reason: 'PRICE_PAIR_MISSING' };
     if (referencePriceMinor != null) qualification = evaluateAdvertisedDiscount({
       currentPriceMinor: identity.currentPriceMinor, referencePriceMinor, advertisedDiscountPercent, currency: identity.currency,
