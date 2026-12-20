@@ -166,14 +166,17 @@ export function createHandler({ repository, authorize }) {
           if (!Number.isInteger(expectedVersion) || expectedVersion < 1) return response({ ok: false, error: 'EXPECTED_VERSION_REQUIRED' }, 428);
           if (!body.settings || typeof body.settings !== 'object' || Array.isArray(body.settings)) return response({ ok: false, error: 'SETTINGS_OBJECT_REQUIRED' }, 400);
           const result = await repository.updateSettings(storeId, body.settings, expectedVersion);
+          if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'settings', eventType: 'store.settings.updated', details: { storeId, version: result.profile.settingsVersion } });
           return result.ok ? response(result) : response(result, result.status ?? 400);
         }
         if (request.method === 'DELETE' && !subroute) {
           const ok = await repository.archive(storeId);
+          if (ok) await repository.recordEvent({ actorId: actor.userId, component: 'stores', eventType: 'store.archived', details: { storeId } });
           return ok ? response({ ok: true, status: 'ARCHIVED' }) : response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
         }
         if (request.method === 'POST' && subroute === 'restore') {
           const ok = await repository.restore(storeId);
+          if (ok) await repository.recordEvent({ actorId: actor.userId, component: 'stores', eventType: 'store.restored', details: { storeId } });
           return ok ? response({ ok: true, status: 'RESTORED_DISABLED' }) : response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
         }
       }
@@ -184,23 +187,38 @@ export function createHandler({ repository, authorize }) {
         if (request.method === 'POST') {
           const body = await readJson(request);
           const result = await repository.addLink({ storeId, url: body.url, label: body.label });
+          if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'links', eventType: 'link.added', details: { storeId, linkId: result.link.linkId } });
           return result.ok ? response(result, 201) : response(result, 400);
         }
+      }
+      if (url.pathname === '/api/v1/dashboard/summary' && request.method === 'GET') {
+        return response({ ok: true, summary: await repository.dashboardSummary() });
+      }
+      if (url.pathname === '/api/v1/listings' && request.method === 'GET') {
+        const storeId = url.searchParams.get('storeId');
+        if (storeId && !/^[a-z][a-z0-9_]{2,39}$/.test(storeId)) return response({ ok: false, error: 'INVALID_STORE_ID' }, 400);
+        return response({ ok: true, listings: await repository.listListings({ storeId, limit: url.searchParams.get('limit') }) });
+      }
+      if (url.pathname === '/api/v1/events' && request.method === 'GET') {
+        return response({ ok: true, events: await repository.listEvents({ actorId: actor.userId, limit: url.searchParams.get('limit') }) });
       }
       const deleteLinkRoute = url.pathname.match(/^\/api\/v1\/links\/([A-Za-z0-9_-]{6,80})$/);
       if (deleteLinkRoute && request.method === 'DELETE') {
         const deleted = await repository.deleteLink(deleteLinkRoute[1]);
+        if (deleted) await repository.recordEvent({ actorId: actor.userId, component: 'links', eventType: 'link.deleted', details: { linkId: deleteLinkRoute[1] } });
         return deleted ? response({ ok: true, status: 'DELETED' }) : response({ ok: false, error: 'LINK_NOT_FOUND' }, 404);
       }
       if (deleteLinkRoute && request.method === 'PATCH') {
         const body = await readJson(request);
         const updated = await repository.setLinkEnabled(deleteLinkRoute[1], body.enabled);
+        if (updated.ok) await repository.recordEvent({ actorId: actor.userId, component: 'links', eventType: body.enabled ? 'link.enabled' : 'link.disabled', details: { linkId: deleteLinkRoute[1] } });
         return updated.ok ? response({ ok: true, status: body.enabled ? 'ENABLED' : 'DISABLED' }) : response(updated, 404);
       }
       const reorderRoute = url.pathname.match(/^\/api\/v1\/stores\/([a-z][a-z0-9_]{2,39})\/links\/order$/);
       if (reorderRoute && request.method === 'PUT') {
         const body = await readJson(request);
         const result = await repository.reorderLinks(reorderRoute[1], body.linkIds);
+        if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'links', eventType: 'links.reordered', details: { storeId: reorderRoute[1], count: result.links.length } });
         return result.ok ? response(result) : response(result, 400);
       }
       if (url.pathname === '/api/v1/commands' && request.method === 'POST') {
