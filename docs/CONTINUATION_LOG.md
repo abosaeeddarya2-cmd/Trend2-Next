@@ -206,3 +206,12 @@
 - The general server-side Runner endpoint is still deliberately fail-closed. No Worker-side retailer fetch, headless browser, scheduled job or 24/7 runner was added. Other stores (including Amazon) remain disabled pending independent source approval and adapters.
 - GitHub Actions on commit `139faa606df7981bd9e4c0a04f117b6c18de245c` found a Worker route-regex syntax error before tests could import the module. Corrected in follow-up commit `291577fd0495c5372e0a06f5d7bb62bcba5d9f93`; a fresh CI run is required before build delivery. The failure is recorded rather than hidden.
 - Physical Android touch/lifecycle/WebView/Doze tests and Cloudflare Staging D1/Worker + real Telegram webhook E2E remain NOT RUN; they require a real handset and the owner's staging credentials/secrets. Do not mark these gates PASS from source tests.
+
+
+## 2026-12-20 — Telegram Mini App controls now target the paired Android device
+
+- Replaced the Mini App's old generic-cloud-Runner start button (which correctly received `SCAN_RUNNER_NOT_IMPLEMENTED`) with paired-device controls: start Trendyol scan, pause, resume, stop, open next saved link, and refresh scan status.
+- Added owner-authenticated `POST /api/v1/device-scan/commands`. It validates the action, limits scan controls to Trendyol, and calls the same D1-backed, single-outstanding-command device queue used by Telegram slash commands.
+- Added tests for Mini App command queuing, duplicate-command rejection, unsupported-store blocking and missing-device blocking. Updated Control Center static checks to require working button handlers and the new owner-authenticated route.
+- The old server Runner endpoint stays disabled; these buttons only request execution on a paired Android app that remains visible. Amazon and other unapproved engines remain disabled.
+- This Mini App parity change is now committed; the next CI run must verify Worker, contract checks, Android APK build and server/source packaging.
