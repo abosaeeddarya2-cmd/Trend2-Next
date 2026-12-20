@@ -5,6 +5,39 @@ function json(value) { return JSON.stringify(value); }
 function parse(value, fallback) { try { return JSON.parse(value); } catch { return fallback; } }
 const nowIso = () => new Date().toISOString();
 
+export const DEFAULT_DEVICE_PREFERENCES = Object.freeze({
+  panelExpanded: true,
+  panelWidthDp: 320,
+  keepScreenOn: false,
+  desktopMode: false,
+  websiteNightMode: false,
+  pageZoomPercent: 100,
+  cardScalePercent: 100,
+  resetPanelPositionAt: 0,
+});
+
+function validateDevicePreferences(patch, current = DEFAULT_DEVICE_PREFERENCES) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return { ok: false, error: 'DEVICE_PREFERENCES_OBJECT_REQUIRED' };
+  const allowed = new Set(Object.keys(DEFAULT_DEVICE_PREFERENCES));
+  if (Object.keys(patch).some((key) => !allowed.has(key))) return { ok: false, error: 'DEVICE_PREFERENCE_KEY_INVALID' };
+  const value = { ...DEFAULT_DEVICE_PREFERENCES, ...current, ...patch };
+  for (const key of ['panelExpanded','keepScreenOn','desktopMode','websiteNightMode']) {
+    if (typeof value[key] !== 'boolean') return { ok: false, error: 'DEVICE_PREFERENCE_BOOLEAN_INVALID', field: key };
+  }
+  const ranges = {
+    panelWidthDp: [260, 420], pageZoomPercent: [50, 200], cardScalePercent: [80, 140],
+  };
+  for (const [key, [min, max]] of Object.entries(ranges)) {
+    if (!Number.isFinite(value[key]) || !Number.isInteger(value[key]) || value[key] < min || value[key] > max) {
+      return { ok: false, error: 'DEVICE_PREFERENCE_RANGE_INVALID', field: key, min, max };
+    }
+  }
+  if (!Number.isSafeInteger(value.resetPanelPositionAt) || value.resetPanelPositionAt < 0) {
+    return { ok: false, error: 'DEVICE_PREFERENCE_RESET_INVALID' };
+  }
+  return { ok: true, value };
+}
+
 export class D1StoreRepository {
   constructor(db) { this.db = db; }
   async seedBuiltins() {
@@ -108,8 +141,72 @@ export class D1StoreRepository {
     return { ok: true, userId: String(row.owner_telegram_id), deviceId: row.device_id, actorType: 'device' };
   }
   async listDevices(ownerTelegramId) {
-    const result = await this.db.prepare(`SELECT device_id,device_name,status,expires_at,created_at,last_seen_at FROM devices WHERE owner_telegram_id=? ORDER BY created_at DESC`).bind(String(ownerTelegramId)).all();
-    return result.results ?? [];
+    const result = await this.db.prepare(`SELECT d.device_id,d.device_name,d.status,d.expires_at,d.created_at,d.last_seen_at,
+      p.revision AS preferences_revision,p.preferences_json,p.updated_at AS preferences_updated_at
+      FROM devices d LEFT JOIN device_preferences p ON p.device_id=d.device_id
+      WHERE d.owner_telegram_id=? ORDER BY d.created_at DESC`).bind(String(ownerTelegramId)).all();
+    return (result.results ?? []).map((row) => ({
+      device_id: row.device_id, device_name: row.device_name, status: row.status,
+      expires_at: row.expires_at, created_at: row.created_at, last_seen_at: row.last_seen_at,
+      preferences_revision: Number(row.preferences_revision ?? 0),
+      preferences: { ...DEFAULT_DEVICE_PREFERENCES, ...parse(row.preferences_json, {}) },
+      preferences_updated_at: row.preferences_updated_at ?? null,
+    }));
+  }
+
+  async getDevicePreferences(deviceId) {
+    const row = await this.db.prepare(`SELECT d.device_id,d.owner_telegram_id,d.status,d.expires_at,
+      p.revision,p.preferences_json,p.updated_at
+      FROM devices d LEFT JOIN device_preferences p ON p.device_id=d.device_id
+      WHERE d.device_id=? AND d.status='active' AND d.expires_at>?`).bind(deviceId, nowIso()).first();
+    if (!row) return null;
+    return {
+      deviceId: row.device_id,
+      revision: Number(row.revision ?? 0),
+      preferences: { ...DEFAULT_DEVICE_PREFERENCES, ...parse(row.preferences_json, {}) },
+      updatedAt: row.updated_at ?? null,
+    };
+  }
+
+  async updateDevicePreferences(deviceId, patch, expectedRevision) {
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) return { ok: false, status: 428, error: 'DEVICE_PREFERENCES_REVISION_REQUIRED' };
+    const current = await this.getDevicePreferences(deviceId);
+    if (!current) return { ok: false, status: 404, error: 'DEVICE_NOT_FOUND' };
+    if (current.revision !== expectedRevision) return { ok: false, status: 409, error: 'DEVICE_PREFERENCES_CONFLICT', currentRevision: current.revision };
+    const validated = validateDevicePreferences(patch, current.preferences);
+    if (!validated.ok) return { ...validated, status: 400 };
+    const updatedAt = nowIso();
+    let result;
+    if (current.revision === 0) {
+      result = await this.db.prepare(`INSERT INTO device_preferences(device_id,revision,preferences_json,updated_at)
+        SELECT ?,1,?,? FROM devices WHERE device_id=? AND status='active' AND expires_at>?`).bind(
+          deviceId, json(validated.value), updatedAt, deviceId, updatedAt
+        ).run();
+    } else {
+      result = await this.db.prepare(`UPDATE device_preferences SET revision=revision+1,preferences_json=?,updated_at=?
+        WHERE device_id=? AND revision=? AND EXISTS(
+          SELECT 1 FROM devices WHERE device_id=? AND status='active' AND expires_at>?
+        )`).bind(
+          json(validated.value), updatedAt, deviceId, expectedRevision, deviceId, updatedAt
+        ).run();
+    }
+    if ((result.meta?.changes ?? 0) !== 1) {
+      const latest = await this.getDevicePreferences(deviceId);
+      return { ok: false, status: 409, error: 'DEVICE_PREFERENCES_CONFLICT', currentRevision: latest?.revision ?? null };
+    }
+    return { ok: true, devicePreferences: await this.getDevicePreferences(deviceId) };
+  }
+
+  async getDevicePreferencesForOwner(ownerTelegramId, deviceId) {
+    const owner = await this.db.prepare('SELECT owner_telegram_id FROM devices WHERE device_id=?').bind(deviceId).first();
+    if (!owner || String(owner.owner_telegram_id) !== String(ownerTelegramId)) return null;
+    return this.getDevicePreferences(deviceId);
+  }
+
+  async updateDevicePreferencesForOwner(ownerTelegramId, deviceId, patch, expectedRevision) {
+    const owner = await this.db.prepare('SELECT owner_telegram_id FROM devices WHERE device_id=?').bind(deviceId).first();
+    if (!owner || String(owner.owner_telegram_id) !== String(ownerTelegramId)) return { ok: false, status: 404, error: 'DEVICE_NOT_FOUND' };
+    return this.updateDevicePreferences(deviceId, patch, expectedRevision);
   }
   async revokeDevice(ownerTelegramId, deviceId) {
     const result = await this.db.prepare(`UPDATE devices SET status='revoked' WHERE owner_telegram_id=? AND device_id=? AND status='active'`).bind(String(ownerTelegramId), deviceId).run();
