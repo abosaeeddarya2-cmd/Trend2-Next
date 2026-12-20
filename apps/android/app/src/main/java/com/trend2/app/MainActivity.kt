@@ -453,9 +453,10 @@ private fun Trend2Browser() {
         if(action=="link_next") {
             scope.launch {
                 try {
+                    val currentPageUrl = withContext(Dispatchers.Main.immediate) { webView?.url ?: currentUrl }
                     val result=withContext(Dispatchers.IO) {
                         apiRequest(serverBase,"/api/v1/device/link-cursor/advance","POST",deviceToken,
-                            JSONObject().put("storeId",storeId).put("currentUrl",webView?.url ?: currentUrl))
+                            JSONObject().put("storeId",storeId).put("currentUrl",currentPageUrl))
                     }
                     val cursor=result.getJSONObject("cursor")
                     val target=cursor.optString("url")
@@ -463,8 +464,10 @@ private fun Trend2Browser() {
                     withContext(Dispatchers.IO) {
                         localFirstStore.alignCursorToRemoteLink(storeId, cursor.optString("linkId"), cursor.optLong("cycleCount"))
                     }
-                    webView?.post { webView?.loadUrl(target) }
-                    linkCursorMessage="فتح الرابط " + cursor.optInt("position") + " من " + cursor.optInt("total") + " · الدورة " + cursor.optInt("cycleCount")
+                    withContext(Dispatchers.Main.immediate) {
+                        webView?.loadUrl(target)
+                        linkCursorMessage="فتح الرابط " + cursor.optInt("position") + " من " + cursor.optInt("total") + " · الدورة " + cursor.optInt("cycleCount")
+                    }
                     acknowledgeRemoteCommand(commandId,"completed",linkCursorMessage)
                 } catch(error:Exception) { acknowledgeRemoteCommand(commandId,"failed",error.message ?: "LINK_NEXT_FAILED") }
             }
@@ -661,7 +664,8 @@ private fun Trend2Browser() {
                                     if (cycleMode == "once" || cycleMode == "continuous") {
                                         scope.launch {
                                             try {
-                                                val cursor = advanceSavedSearchLink("trendyol", webView?.url ?: currentUrl)
+                                                val currentPageUrl = withContext(Dispatchers.Main.immediate) { webView?.url ?: currentUrl }
+                                                val cursor = advanceSavedSearchLink("trendyol", currentPageUrl)
                                                 val wrapped = cursor.optBoolean("wrapped", false)
                                                 if (cycleMode == "once" && wrapped) {
                                                     scannerMessage += "؛ اكتملت دورة روابط البحث مرة واحدة."
@@ -679,7 +683,7 @@ private fun Trend2Browser() {
                                                             cursor.optInt("position") + " من " + cursor.optInt("total")
                                                     }
                                                     autoScanAfterNavigation = true
-                                                    webView?.post { webView?.loadUrl(target) }
+                                                    withContext(Dispatchers.Main.immediate) { webView?.loadUrl(target) }
                                                 }
                                             } catch (nextError: Exception) {
                                                 autoScanAfterNavigation = false
@@ -1251,9 +1255,10 @@ private fun Trend2Browser() {
                                             linkCursorBusy = true
                                             try {
                                                 val cursor = if (!serverBase.isBlank() && !deviceToken.isNullOrBlank()) {
+                                                    val currentPageUrl = withContext(Dispatchers.Main.immediate) { webView?.url ?: currentUrl }
                                                     val response = withContext(Dispatchers.IO) {
                                                         apiRequest(serverBase, "/api/v1/device/link-cursor/advance", "POST", deviceToken,
-                                                            JSONObject().put("storeId", selectedStore.id).put("currentUrl", webView?.url ?: currentUrl))
+                                                            JSONObject().put("storeId", selectedStore.id).put("currentUrl", currentPageUrl))
                                                     }
                                                     response.getJSONObject("cursor").also { remote ->
                                                         withContext(Dispatchers.IO) {
@@ -1262,12 +1267,13 @@ private fun Trend2Browser() {
                                                         }
                                                     }
                                                 } else {
-                                                    withContext(Dispatchers.IO) { localFirstStore.advanceLink(selectedStore.id, webView?.url ?: currentUrl) }
+                                                    val currentPageUrl = withContext(Dispatchers.Main.immediate) { webView?.url ?: currentUrl }
+                                                    withContext(Dispatchers.IO) { localFirstStore.advanceLink(selectedStore.id, currentPageUrl) }
                                                         ?: error("NO_ENABLED_LINKS")
                                                 }
                                                 val target = cursor.optString("url")
                                                 require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
-                                                webView?.loadUrl(target)
+                                                withContext(Dispatchers.Main.immediate) { webView?.loadUrl(target) }
                                                 linkCursorMessage = "فتح الرابط " + cursor.optInt("position") + " من " +
                                                     cursor.optInt("total") + " · الدورة " + cursor.optLong("cycleCount")
                                             } catch (error: Exception) {
