@@ -35,7 +35,48 @@ class FakeRepository extends StoreProfileRepository {
   }
   async claimTelegramUpdate(updateId, chatId) { if (this.telegramUpdates.has(updateId)) return false; this.telegramUpdates.set(updateId, { status: 'processing', chatId }); return true; }
   async finishTelegramUpdate(updateId, update) { const item = this.telegramUpdates.get(updateId); if (item) Object.assign(item, update); }
-  async listDevices(owner) { return [...this.devices.values()].filter((d) => d.ownerTelegramId === String(owner)); }
+  async listDevices(owner) {
+    return [...this.devices.values()].filter((d) => d.ownerTelegramId === String(owner)).map((d) => ({
+      device_id: d.deviceId, device_name: d.deviceName, status: d.status ?? 'active',
+      preferences_revision: d.preferencesRevision ?? 0,
+      preferences: { panelExpanded: true, panelWidthDp: 320, keepScreenOn: false, desktopMode: false,
+        websiteNightMode: false, pageZoomPercent: 100, cardScalePercent: 100, resetPanelPositionAt: 0,
+        ...(d.preferences ?? {}) }
+    }));
+  }
+  async getDevicePreferences(id) {
+    const d = this.devices.get(id);
+    if (!d || (d.status && d.status !== 'active')) return null;
+    return { deviceId: id, revision: d.preferencesRevision ?? 0,
+      preferences: { panelExpanded: true, panelWidthDp: 320, keepScreenOn: false, desktopMode: false,
+        websiteNightMode: false, pageZoomPercent: 100, cardScalePercent: 100, resetPanelPositionAt: 0,
+        ...(d.preferences ?? {}) }, updatedAt: d.preferencesUpdatedAt ?? null };
+  }
+  async updateDevicePreferences(id, patch, expectedRevision) {
+    const d = this.devices.get(id);
+    if (!d || (d.status && d.status !== 'active')) return { ok: false, status: 404, error: 'DEVICE_NOT_FOUND' };
+    const current = await this.getDevicePreferences(id);
+    if (current.revision !== expectedRevision) return { ok: false, status: 409, error: 'DEVICE_PREFERENCES_CONFLICT', currentRevision: current.revision };
+    const prefs = { ...current.preferences, ...patch };
+    if (!Number.isInteger(prefs.panelWidthDp) || prefs.panelWidthDp < 260 || prefs.panelWidthDp > 420 ||
+        !Number.isInteger(prefs.pageZoomPercent) || prefs.pageZoomPercent < 50 || prefs.pageZoomPercent > 200 ||
+        !Number.isInteger(prefs.cardScalePercent) || prefs.cardScalePercent < 80 || prefs.cardScalePercent > 140 ||
+        ['panelExpanded','keepScreenOn','desktopMode','websiteNightMode'].some((key) => typeof prefs[key] !== 'boolean') ||
+        !Number.isSafeInteger(prefs.resetPanelPositionAt) || prefs.resetPanelPositionAt < 0) {
+      return { ok: false, status: 400, error: 'DEVICE_PREFERENCE_RANGE_INVALID' };
+    }
+    d.preferences = prefs; d.preferencesRevision = current.revision + 1; d.preferencesUpdatedAt = new Date().toISOString();
+    return { ok: true, devicePreferences: await this.getDevicePreferences(id) };
+  }
+  async getDevicePreferencesForOwner(owner, id) {
+    const d = this.devices.get(id);
+    return !d || d.ownerTelegramId !== String(owner) ? null : this.getDevicePreferences(id);
+  }
+  async updateDevicePreferencesForOwner(owner, id, patch, revision) {
+    const d = this.devices.get(id);
+    if (!d || d.ownerTelegramId !== String(owner)) return { ok: false, status: 404, error: 'DEVICE_NOT_FOUND' };
+    return this.updateDevicePreferences(id, patch, revision);
+  }
   async revokeDevice(owner, id) { const d = this.devices.get(id); if (!d || d.ownerTelegramId !== String(owner)) return false; this.devices.delete(id); return true; }
   async getLinks(storeId) { return structuredClone(this.links.get(storeId) ?? []); }
   async addLink({ storeId, url, label }) {
@@ -72,9 +113,15 @@ class FakeRepository extends StoreProfileRepository {
 
 function setup() {
   const repository = new FakeRepository();
-  const handler = createHandler({ repository, authorize: async (request) => request.headers.get('x-test-auth') === 'ok' ? { ok: true, userId: '100' } : { ok: false, reason: 'TEST_AUTH_REQUIRED' } });
+  const handler = createHandler({ repository, authorize: async (request) => {
+    const auth = request.headers.get('x-test-auth');
+    if (auth === 'ok') return { ok: true, userId: '100', actorType: 'owner' };
+    if (auth === 'device') return { ok: true, userId: '100', actorType: 'device', deviceId: '12345678-1234-1234-1234-123456789012' };
+    return { ok: false, reason: 'TEST_AUTH_REQUIRED' };
+  } });
   const call = (path, options = {}) => handler(new Request(`https://worker.example${path}`, { ...options, headers: { 'x-test-auth': 'ok', ...(options.headers ?? {}) } }), {});
-  return { repository, handler, call };
+  const callDevice = (path, options = {}) => handler(new Request(`https://worker.example${path}`, { ...options, headers: { 'x-test-auth': 'device', ...(options.headers ?? {}) } }), {});
+  return { repository, handler, call, callDevice };
 }
 
 test('health endpoint is public and accurately reports scanner not configured', async () => {
@@ -134,6 +181,55 @@ test('backup export is authenticated and backup restore is validated and never e
   assert.equal(restored.status, 200);
   assert.equal((await restored.json()).scanningEnabled, false);
   assert.equal(repository.events.at(-1).eventType, 'backup.restored');
+});
+
+test('paired-device UI preferences are owner-scoped, versioned and range-validated', async () => {
+  const { repository, call, callDevice, handler } = setup();
+  const deviceId = '12345678-1234-1234-1234-123456789012';
+  repository.devices.set(deviceId, { deviceId, ownerTelegramId: '100', deviceName: 'Android', status: 'active' });
+
+  const initial = await call('/api/v1/devices/' + deviceId + '/preferences');
+  assert.equal(initial.status, 200);
+  const first = (await initial.json()).devicePreferences;
+  assert.equal(first.revision, 0);
+  assert.equal(first.preferences.panelWidthDp, 320);
+
+  const saved = await call('/api/v1/devices/' + deviceId + '/preferences', {
+    method: 'PUT',
+    body: JSON.stringify({ expectedRevision: 0, preferences: { desktopMode: true, panelWidthDp: 360, pageZoomPercent: 125 } })
+  });
+  assert.equal(saved.status, 200);
+  const savedBody = await saved.json();
+  assert.equal(savedBody.devicePreferences.revision, 1);
+  assert.equal(savedBody.devicePreferences.preferences.desktopMode, true);
+
+  const deviceRead = await callDevice('/api/v1/device/preferences');
+  assert.equal(deviceRead.status, 200);
+  assert.equal((await deviceRead.json()).devicePreferences.preferences.panelWidthDp, 360);
+
+  const deviceWrite = await callDevice('/api/v1/device/preferences', {
+    method: 'PUT',
+    body: JSON.stringify({ expectedRevision: 1, preferences: { panelExpanded: false, resetPanelPositionAt: 123456789 } })
+  });
+  assert.equal(deviceWrite.status, 200);
+  assert.equal((await deviceWrite.json()).devicePreferences.revision, 2);
+
+  const stale = await call('/api/v1/devices/' + deviceId + '/preferences', {
+    method: 'PUT', body: JSON.stringify({ expectedRevision: 1, preferences: { desktopMode: false } })
+  });
+  assert.equal(stale.status, 409);
+
+  const invalid = await call('/api/v1/devices/' + deviceId + '/preferences', {
+    method: 'PUT', body: JSON.stringify({ expectedRevision: 2, preferences: { panelWidthDp: 999 } })
+  });
+  assert.equal(invalid.status, 400);
+
+  const wrongOwner = await call('/api/v1/devices/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/preferences');
+  assert.equal(wrongOwner.status, 404);
+  const ownerOnDeviceRoute = await call('/api/v1/device/preferences');
+  assert.equal(ownerOnDeviceRoute.status, 403);
+  const unauthenticated = await handler(new Request('https://worker.example/api/v1/device/preferences'), {});
+  assert.equal(unauthenticated.status, 401);
 });
 
 test('settings API requires expected version and rejects stale writes', async () => {
