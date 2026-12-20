@@ -31,7 +31,7 @@ checks = {
     "android_scan_button_starts_visible_trendyol_runner": "window.Trend2TrendyolScanner.start" in source and '"/api/v1/scans/trendyol/batches"' in source and "/api/v1/scans/trendyol/batches" in worker_source,
     "android_scanner_asset_is_loaded_into_trendyol_webview": 'context.assets.open("scanner/trendyol-runner.js")' in source and "view?.evaluateJavascript(scannerScript, null)" in source,
     "android_scanner_requires_visible_trendyol_page_and_stops_on_challenges": "document.visibilityState !== 'visible'" in scanner and "challengeDetected()" in scanner and "PAGE_HIDDEN" in scanner,
-    "android_scanner_enforces_100_10_120_budget": "Math.min(100,maxProducts)" in scanner and "Math.min(10,maxSteps)" in scanner and "Math.min(120000,duration)" in scanner,
+    "android_scanner_has_no_total_product_cap_but_keeps_page_time_guards": "state.steps >= state.maxScrollSteps" in scanner and "Math.min(10,maxSteps)" in scanner and "Math.min(120000,duration)" in scanner and "state.maxProducts" not in scanner and 'put("maxProducts", 100)' not in source,
     "android_scanner_deduplicates_product_anchors_and_finds_fallback_cards": "var uniqueAnchors = new Map()" in scanner and "function findProductCard(anchor, expectedId)" in scanner and "uniqueProductIds(node)" in scanner,
     "android_scanner_retries_lazy_loaded_cards_with_bounded_backoff": "state.nextAttemptAt" in scanner and "attemptNo < 5" in scanner and "state.discoveredAt" in scanner,
     "android_scanner_uses_currency_bearing_fallback_price_nodes": "function fallbackPriceCandidates(card)" in scanner and "PRICE_NOT_FOUND" in scanner,
@@ -40,6 +40,8 @@ checks = {
     "android_scanner_uses_explicit_trendyol_card_and_price_selectors": all(value in scanner for value in ("p-card-chldrn-cntnr", "p-card-wrppr", "prdct-desc-cntnr-name", ".prc-dsc", ".prc-org")) and "ids.indexOf(expectedId) < 0" in scanner,
     "android_scanner_uses_outer_product_wrapper_for_sibling_discount_badges": "if (productWrapper) return node" in scanner and "p-card-wrppr" in scanner and "p-card-chldrn-cntnr" in scanner,
     "android_scanner_reads_discount_badge_text_attributes_and_generated_content": "function badgeNodeText(node)" in scanner and "data-discount-percentage" in scanner and "window.getComputedStyle(node,pseudo)" in scanner and "parseBadge(text)" in scanner,
+    "android_dashboard_has_saved_link_cycle_on_control_and_collapsed_panel": "startSavedLinkCycle()" in source and "Icons.Default.PlayArrow" in source and "if (!expanded)" in source and "بدء دورة الروابط المحفوظة" in source,
+    "android_dashboard_scale_is_persisted_synced_and_applied": 'putFloat("uiScalePercent", panelUiScalePercent)' in source and 'put("panelUiScalePercent", panelUiScalePercent.toInt()' in source and "panelUiScalePercent" in source and "density.density * panelUiScale" in source,
     "android_scanner_filters_inclusively_by_selected_minimum_discount": "minimumDiscountPercent:Math.max(0,Math.min(100" in scanner and "n <= 100" in scanner and "filterPercent < state.minimumDiscountPercent" in scanner and "thresholdMatched:state.thresholdMatched" in scanner and "belowThreshold:state.belowThreshold" in scanner,
     "android_scanner_discount_threshold_has_runtime_fixtures_for_70_through_100": "accepts every Trendyol discount from the configured minimum through 100 percent" in Path("packages/core/test/trendyol-runner-runtime.test.js").read_text(encoding="utf-8") and "const at100=await scan(100)" in Path("packages/core/test/trendyol-runner-runtime.test.js").read_text(encoding="utf-8"),
 
