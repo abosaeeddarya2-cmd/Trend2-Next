@@ -62,3 +62,8 @@ Before introducing multi-link scheduling, image fetching, a server runner or hig
 ## Scanner hardening notes
 
 Repeated image/title links inside one product tile are collapsed to one product ID before card extraction, preventing three anchors for the same item from consuming all retries immediately. Card selection walks a bounded set of ancestors and rejects containers that hold multiple distinct product IDs. Fallback prices must come from currency-bearing or semantic price elements; ambiguous non-product contexts remain excluded. A scan batch stays in the in-memory buffer until the native Android bridge acknowledges local-first persistence. An unacknowledged batch halts navigation and is reported as not saved. The runner exposes bounded counters and examples for card-not-found, price-not-found, discount-unknown and upload failures.
+
+
+## Multi-link cycle budget
+
+Automatic link progression is foreground-only and occurs only after PAGE_END_CONFIRMED with no unacknowledged products. Once mode advances through saved links until the cursor wraps, then stops. Continuous mode advances through saved links and waits scanIntervalMinutes (bounded to 5–10,080 minutes) only after a full wrap. Product-budget, scroll-budget, challenge, page-hidden, user-stop and upload-failure exits do not trigger link advancement.
