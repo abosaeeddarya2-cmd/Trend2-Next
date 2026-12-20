@@ -5,6 +5,7 @@ import javax.crypto.AEADBadTagException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupCryptoTest {
@@ -29,6 +30,16 @@ class BackupCryptoTest {
         assertThrows(AEADBadTagException::class.java) {
             BackupCrypto.decrypt(encrypted, "correct horse battery".toCharArray())
         }
+    }
+
+    @Test fun encryptionAndDecryptionClearMutablePasswordBuffers() {
+        val encryptPassword = "correct horse battery".toCharArray()
+        val encrypted = BackupCrypto.encrypt("backup".toByteArray(), encryptPassword)
+        assertTrue(encryptPassword.all { it == '\u0000' })
+
+        val decryptPassword = "correct horse battery".toCharArray()
+        assertArrayEquals("backup".toByteArray(), BackupCrypto.decrypt(encrypted, decryptPassword))
+        assertTrue(decryptPassword.all { it == '\u0000' })
     }
 
     @Test fun rejectsShortPasswordsAndMalformedFields() {
