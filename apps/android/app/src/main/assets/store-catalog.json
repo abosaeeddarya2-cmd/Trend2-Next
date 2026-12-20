@@ -209,10 +209,10 @@
           },
           {
             "key": "imageAfterMatch",
-            "label": "صورة بعد المطابقة فقط",
-            "type": "readonly_boolean",
+            "label": "صور المنتجات بعد المطابقة فقط (إيقافه يعطل تحميل الصور)",
+            "type": "boolean",
             "default": true,
-            "locked": true
+            "locked": false
           },
           {
             "key": "discountEvidence",
@@ -455,10 +455,10 @@
           },
           {
             "key": "imageAfterMatch",
-            "label": "صورة بعد المطابقة فقط",
-            "type": "readonly_boolean",
+            "label": "صور المنتجات بعد المطابقة فقط (إيقافه يعطل تحميل الصور)",
+            "type": "boolean",
             "default": true,
-            "locked": true
+            "locked": false
           }
         ],
         "supportedModes": [],
@@ -676,10 +676,10 @@
           },
           {
             "key": "imageAfterMatch",
-            "label": "صورة بعد المطابقة فقط",
-            "type": "readonly_boolean",
+            "label": "صور المنتجات بعد المطابقة فقط (إيقافه يعطل تحميل الصور)",
+            "type": "boolean",
             "default": true,
-            "locked": true
+            "locked": false
           }
         ],
         "supportedModes": [],
@@ -897,10 +897,10 @@
           },
           {
             "key": "imageAfterMatch",
-            "label": "صورة بعد المطابقة فقط",
-            "type": "readonly_boolean",
+            "label": "صور المنتجات بعد المطابقة فقط (إيقافه يعطل تحميل الصور)",
+            "type": "boolean",
             "default": true,
-            "locked": true
+            "locked": false
           }
         ],
         "supportedModes": [],
@@ -1118,10 +1118,10 @@
           },
           {
             "key": "imageAfterMatch",
-            "label": "صورة بعد المطابقة فقط",
-            "type": "readonly_boolean",
+            "label": "صور المنتجات بعد المطابقة فقط (إيقافه يعطل تحميل الصور)",
+            "type": "boolean",
             "default": true,
-            "locked": true
+            "locked": false
           }
         ],
         "supportedModes": [],
