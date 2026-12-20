@@ -145,6 +145,9 @@ private fun Trend2Browser() {
         val preferences = remote.optJSONObject("preferences") ?: JSONObject()
         devicePreferencesRevision = remote.optInt("revision", 0)
         expanded = preferences.optBoolean("panelExpanded", expanded)
+        selectedPanelTab = preferences.optString("activePanelTab", selectedPanelTab).takeIf {
+            it in setOf("control","links","offers","monitor","more","backup","stores")
+        } ?: selectedPanelTab
         panelWidth = preferences.optDouble("panelWidthDp", panelWidth.toDouble()).toFloat().coerceIn(260f, 420f)
         keepScreenOn = preferences.optBoolean("keepScreenOn", keepScreenOn)
         desktopMode = preferences.optBoolean("desktopMode", desktopMode)
@@ -162,6 +165,7 @@ private fun Trend2Browser() {
     }
     fun currentDevicePreferencesPayload(): JSONObject = JSONObject()
         .put("panelExpanded", expanded)
+        .put("activePanelTab", selectedPanelTab)
         .put("panelWidthDp", panelWidth.toInt().coerceIn(260, 420))
         .put("keepScreenOn", keepScreenOn)
         .put("desktopMode", desktopMode)
