@@ -831,9 +831,8 @@ private fun Trend2Browser() {
                         settings.javaScriptCanOpenWindowsAutomatically = false
                         settings.setSupportMultipleWindows(false)
                         settings.safeBrowsingEnabled = true
-                        if (android.os.Build.VERSION.SDK_INT >= 29) {
-                            settings.forceDark = if (websiteNightMode) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
-                        }
+                        // Trend2's scoped CSS owns night mode; disable WebView image inversion.
+                        if (android.os.Build.VERSION.SDK_INT >= 29) settings.forceDark = WebSettings.FORCE_DARK_OFF
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = false
                         settings.userAgentString = if (desktopMode) desktopUserAgent(ctx) else WebSettings.getDefaultUserAgent(ctx)
