@@ -11,45 +11,145 @@
 </head>
 <body>
   <header class="topbar">
-    <div><div class="eyebrow">MULTI-STORE MONITOR</div><h1>Trend2 <span>Next</span></h1></div>
+    <div><div class="eyebrow">TREND2 NEXT · UNIFIED CONTROL CENTER</div><h1>Trend2 <span>Next</span></h1></div>
     <div id="connection" class="status-pill"><i></i> جاري الاتصال</div>
   </header>
   <main>
     <section class="hero card">
-      <div><div class="eyebrow">لوحة التحكم الموحدة</div><h2>كل المتاجر، إعدادات مستقلة</h2><p>اختر المتجر وعدّل إعداداته. التغييرات تحفظ بإصدار مؤكد وتظهر في تطبيق Android وTelegram من المخطط نفسه.</p></div>
-      <div class="hero-stats"><div><strong id="store-count">—</strong><span>متاجر معرفة</span></div><div><strong id="ready-count">—</strong><span>محركات جاهزة</span></div></div>
+      <div><div class="eyebrow">لوحة التحكم الموحدة</div><h2>سبعة أقسام · إعدادات مستقلة لكل متجر</h2><p>تتشارك واجهة Android وTelegram ملفات الإعدادات والروابط وحالة الخادم. حالة كل وظيفة موضحة بصدق؛ لا يتم تفعيل ماسح غير منشور.</p></div>
+      <div class="hero-stats"><div><strong id="store-count">—</strong><span>متاجر معرفة</span></div><div><strong id="ready-count">—</strong><span>محركات معتمدة</span></div></div>
     </section>
 
-    <section class="section-head"><div><h2>المتاجر</h2><p>افتح بطاقة المتجر لتعديل إعداداته المستقلة.</p></div><button id="add-store" class="primary">＋ إضافة متجر</button></section>
-    <div id="store-grid" class="store-grid"><div class="loading card">تحميل قائمة المتاجر…</div></div>
+    <nav class="control-tabs" aria-label="أقسام لوحة التحكم">
+      <button class="tab active" data-tab="control">التحكم</button>
+      <button class="tab" data-tab="links">الروابط</button>
+      <button class="tab" data-tab="offers">العروض</button>
+      <button class="tab" data-tab="monitor">المراقبة</button>
+      <button class="tab" data-tab="more">المزيد</button>
+      <button class="tab" data-tab="backup">النسخ</button>
+      <button class="tab" data-tab="stores">المتاجر</button>
+    </nav>
 
-    <section id="settings-panel" class="card settings-panel hidden">
-      <div class="panel-head"><div><div class="eyebrow">إعدادات خاصة بالمتجر</div><h2 id="settings-title">—</h2><p id="settings-description"></p></div><button id="close-settings" class="icon-btn" aria-label="إغلاق">✕</button></div>
-      <div id="readiness-banner" class="readiness"></div>
-      <div class="settings-actions"><button id="enable-store" class="primary">تفعيل المتجر</button><button id="reset-settings" class="secondary">إعادة الافتراضيات</button></div>
-      <div id="settings-form" class="settings-form"></div>
-      <div class="links-box">
-        <div class="links-title"><div><strong>روابط هذا المتجر</strong><p>تُحفظ منفصلة عن روابط بقية المتاجر.</p></div><span id="link-count" class="tag">0 / 100</span></div>
-        <form id="link-form" class="link-form"><input id="link-url" type="url" placeholder="https://…" required><input id="link-label" type="text" maxlength="100" placeholder="اسم الرابط"><button class="secondary" type="submit">إضافة رابط</button></form>
-        <div id="links-list" class="links-list"><span class="muted">اختر متجرًا لعرض روابطه.</span></div>
+    <section class="tab-panel active" data-panel="control">
+      <div class="section-head"><div><h2>التحكم في Hunter</h2><p>أوامر التشغيل لا تُرسل إلا إلى محرك فعلي جاهز.</p></div><span id="scanner-state" class="status warn">محرك الفحص غير مهيأ</span></div>
+      <section class="card control-card">
+        <div class="stop-banner"><span>■</span><div><strong>الفحص الآلي متوقف بأمان</strong><small>لا يوجد Runner أو Scanner Queue منشور في هذه النسخة.</small></div></div>
+        <div class="control-summary">
+          <div><strong id="control-products">—</strong><span>منتجات محفوظة</span></div>
+          <div><strong id="control-links">—</strong><span>روابط معرفة</span></div>
+          <div><strong id="control-outbox">—</strong><span>رسائل بانتظار الإرسال</span></div>
+        </div>
+        <button id="start-scan" class="primary block" disabled>بدء الفحص — غير متاح حتى نشر المحرك</button>
+        <p class="muted">لن يظهر تأكيد بدء وهمي. بعد نشر محرك معتمد وربطه بطابور دائم ستُفعّل أوامر التشغيل والإيقاف.</p>
+      </section>
+      <section class="card compact-card">
+        <div class="panel-head"><div><h3>إعدادات العرض على Android</h3><p>تُضبط هذه الخيارات من تطبيق Android على الجهاز نفسه لأنها تعتمد على نظام التشغيل وWebView.</p></div></div>
+        <div class="feature-row"><div><b>إبقاء الشاشة مضاءة</b><small>متاح من لوحة Android أثناء ظهور التطبيق.</small></div><span class="tag">Android</span></div>
+        <div class="feature-row"><div><b>وضع الهاتف / الكمبيوتر</b><small>تغيير User-Agent وعرض الموقع متاح محليًا في Android.</small></div><span class="tag">Android</span></div>
+        <div class="feature-row"><div><b>تكبير صفحة المتجر</b><small>يُضبط من تحكمات المتصفح في Android.</small></div><span class="tag">Android</span></div>
+      </section>
+    </section>
+
+    <section class="tab-panel" data-panel="links">
+      <div class="section-head"><div><h2>مدير روابط البحث</h2><p>روابط كل منصة محفوظة في ملف مستقل، ولا يمكن إسناد رابط متجر إلى منصة أخرى.</p></div></div>
+      <section class="card section-card">
+        <label class="field-label" for="bulk-links-store">المتجر المستهدف</label>
+        <select id="bulk-links-store"></select>
+        <label class="field-label" for="bulk-links">روابط البحث — رابط واحد في كل سطر</label>
+        <textarea id="bulk-links" rows="6" placeholder="https://www.trendyol.com/sr?q=...
+https://www.trendyol.com/sr?q=..."></textarea>
+        <label class="field-label" for="bulk-link-labels">أسماء الروابط — اختياري، بنفس ترتيب الروابط</label>
+        <textarea id="bulk-link-labels" rows="3" placeholder="اسم الرابط الأول
+اسم الرابط الثاني"></textarea>
+        <button id="bulk-link-submit" class="primary block">تحليل الروابط وحفظها في المتجر المحدد</button>
+        <div id="bulk-link-status" class="muted" aria-live="polite">يمكن إضافة حتى 50 رابطًا في العملية الواحدة.</div>
+      </section>
+      <section class="card section-card">
+        <div class="links-title"><div><strong>الروابط المحفوظة للمتجر</strong><p>تفعيل وإيقاف وحذف وإعادة ترتيب الروابط.</p></div><span id="bulk-link-count" class="tag">—</span></div>
+        <div id="bulk-links-list" class="links-list"><span class="muted">اختر متجرًا لقراءة الروابط.</span></div>
+      </section>
+    </section>
+
+    <section class="tab-panel" data-panel="offers">
+      <div class="section-head"><div><h2>العروض وصور المنتجات</h2><p>قائمة بيانات موثقة من قاعدة الخادم، وليست نتائج تجريبية.</p></div><button id="refresh-listings" class="secondary">تحديث</button></div>
+      <section class="card section-card">
+        <div class="feature-row"><div><b>سياسة الصور</b><small>تحميل الصور بعد تأهل المنتج وحفظه فقط. لا يوجد وضع يسمح بتحميل صور كل البطاقات أو تعطيل حارس الصور.</small></div><span class="tag">ثابت وآمن</span></div>
+        <div id="image-readiness" class="readiness">عامل الصور لم يُنشر بعد؛ لن تُعرض صور أو بطاقات وهمية.</div>
+        <div id="listings-list" class="listing-list"><div class="loading">جارٍ تحميل بيانات العروض…</div></div>
+      </section>
+    </section>
+
+    <section class="tab-panel" data-panel="monitor">
+      <div class="section-head"><div><h2>لوحة المراقبة</h2><p>أرقام مباشرة من D1 وسجل أحداث الخادم.</p></div><button id="refresh-monitor" class="secondary">تحديث المراقبة</button></div>
+      <div class="metric-grid">
+        <div class="metric card"><span>بطاقات محفوظة</span><strong id="metric-listings">—</strong></div>
+        <div class="metric card"><span>ملاحظات الأسعار</span><strong id="metric-observations">—</strong></div>
+        <div class="metric card"><span>أسعار مؤكدة</span><strong id="metric-confirmed">—</strong></div>
+        <div class="metric card"><span>روابط مفعلة</span><strong id="metric-links">—</strong></div>
+        <div class="metric card"><span>رسائل معلقة</span><strong id="metric-pending">—</strong></div>
+        <div class="metric card"><span>رسائل غير مؤكدة</span><strong id="metric-uncertain">—</strong></div>
       </div>
-      <div class="save-row"><span id="save-state" class="muted">لم تُعدّل الإعدادات</span><button id="save-settings" class="primary">حفظ الإعدادات</button></div>
-      <div class="danger-zone"><div><strong>إزالة إعدادات المتجر</strong><p>تعطيل وأرشفة ملف الإعدادات. لا يحذف السجل التاريخي أو تنبيهات المنتجات.</p></div><button id="archive-store" class="danger">أرشفة</button></div>
+      <section class="card section-card"><h3>آخر أحداث الخادم</h3><div id="monitor-events" class="event-list"><span class="muted">لا توجد أحداث بعد.</span></div></section>
     </section>
 
-    <section class="section-head"><div><h2>قواعد إدارة المتاجر</h2><p>إضافة الإعدادات لا تعني السماح بالفحص الآلي.</p></div></section>
-    <section class="card device-panel">
-      <div><div class="eyebrow">ANDROID DEVICE LINK</div><h2>ربط تطبيق Android</h2><p>أنشئ رمز اقتران مؤقتًا من Telegram، ثم أدخله في تطبيق Trend2 Next. الرمز صالح لخمس دقائق ويُستخدم مرة واحدة.</p></div>
-      <div class="device-actions"><button id="create-pair-code" class="primary">إنشاء رمز اقتران</button><code id="pair-code">—</code><span id="pair-expiry" class="muted"></span></div>
-      <div id="devices-list" class="devices-list"></div>
+    <section class="tab-panel" data-panel="more">
+      <div class="section-head"><div><h2>المزيد · الاتصال والتشخيص</h2><p>حالة الخادم والأجهزة وسجل الأخطاء.</p></div></div>
+      <section class="card section-card">
+        <div class="panel-head"><div><div class="eyebrow">WORKER HEALTH</div><h3>حالة الخدمة</h3></div><span id="worker-health" class="status warn">جارٍ الفحص</span></div>
+        <div id="worker-health-details" class="muted">يتم قراءة حالة قاعدة البيانات والماسح.</div>
+        <div class="settings-actions"><button id="refresh-health" class="secondary">تحديث الحالة</button><button id="copy-report" class="primary">نسخ تقرير الحالة</button></div>
+      </section>
+      <section class="card device-panel">
+        <div><div class="eyebrow">ANDROID DEVICE LINK</div><h3>ربط تطبيق Android</h3><p>أنشئ رمز اقتران لمرة واحدة، ثم أدخله في تطبيق Trend2 Next. الرمز صالح لخمس دقائق.</p></div>
+        <div class="device-actions"><button id="create-pair-code" class="primary">إنشاء رمز اقتران</button><code id="pair-code">—</code><span id="pair-expiry" class="muted"></span></div>
+        <div id="devices-list" class="devices-list"></div>
+      </section>
+      <section class="card section-card">
+        <div class="links-title"><div><h3>سجل الأخطاء والأحداث</h3><p>يظهر ما سجله الخادم فقط؛ أحداث المتصفح المحلي تبقى في Android.</p></div><button id="refresh-events" class="secondary">تحديث</button></div>
+        <div id="all-events" class="event-list"><span class="muted">لا توجد أحداث مسجلة.</span></div>
+      </section>
     </section>
-    <section class="rules card">
-      <div><b>إضافة أو تعديل متجر</b><p>تتم من الخادم وتظهر تلقائيًا في الواجهتين دون بناء APK جديد.</p></div>
-      <div><b>محرك جديد</b><p>يحتاج Adapter مستقلًا ومصدر بيانات معتمدًا واختبارات قبل تفعيل الفحص.</p></div>
-      <div><b>إزالة متجر</b><p>الأرشفة توقفه وتحافظ على سجله؛ إعادة التفعيل لا تشغّل الفحص تلقائيًا.</p></div>
+
+    <section class="tab-panel" data-panel="backup">
+      <div class="section-head"><div><h2>النسخ الاحتياطي والاستعادة</h2><p>نسخة مشفرة بكلمة مرور. لا تحتوي رموز الأجهزة أو Telegram أو مفاتيح الخادم.</p></div></div>
+      <section class="card section-card">
+        <div class="readiness">النسخة تشمل ملفات المتاجر وإعداداتها وروابط البحث وبيانات المنتجات وملاحظات الأسعار. لا تشمل طابور الرسائل أو جلسات الأجهزة؛ حتى لا تتكرر تنبيهات قديمة بعد الاستعادة.</div>
+        <label class="field-label" for="backup-password">كلمة مرور النسخة — 12 حرفًا على الأقل</label>
+        <input id="backup-password" type="password" minlength="12" autocomplete="new-password" placeholder="كلمة مرور قوية">
+        <button id="backup-export" class="primary block">إنشاء وتنزيل نسخة مشفرة</button>
+        <div class="divider-line"></div>
+        <label class="field-label" for="backup-file">ملف Trend2 المشفر</label>
+        <input id="backup-file" type="file" accept=".trend2backup,application/json">
+        <button id="backup-import" class="secondary block">فك التشفير والتحقق ثم الاستعادة</button>
+        <p id="backup-status" class="muted" aria-live="polite">الاستعادة تدمج البيانات ولا تحذف البيانات الحالية. ستبقى المتاجر مستثناة من الفحص موقوفة.</p>
+      </section>
     </section>
-    <footer>Trend2 Next · إعدادات موحدة · المنطقة الزمنية Europe/Istanbul</footer>
+
+    <section class="tab-panel" data-panel="stores">
+      <div class="section-head"><div><h2>مركز إعدادات المتاجر</h2><p>اختر المتجر لتعديل ملفه المستقل. الإعدادات تحفظ بإصدار لمنع تعارض التعديلات.</p></div><button id="add-store" class="primary">＋ إضافة متجر</button></div>
+      <div id="store-grid" class="store-grid"><div class="loading card">تحميل قائمة المتاجر…</div></div>
+      <section id="settings-panel" class="card settings-panel hidden">
+        <div class="panel-head"><div><div class="eyebrow">إعدادات خاصة بالمتجر</div><h2 id="settings-title">—</h2><p id="settings-description"></p></div><button id="close-settings" class="icon-btn" aria-label="إغلاق">✕</button></div>
+        <div id="readiness-banner" class="readiness"></div>
+        <div class="settings-actions"><button id="enable-store" class="primary">تفعيل المتجر</button><button id="reset-settings" class="secondary">إعادة الافتراضيات</button></div>
+        <div id="settings-form" class="settings-form"></div>
+        <div class="links-box">
+          <div class="links-title"><div><strong>روابط هذا المتجر</strong><p>تُحفظ منفصلة عن روابط بقية المتاجر.</p></div><span id="link-count" class="tag">0 / 100</span></div>
+          <form id="link-form" class="link-form"><input id="link-url" type="url" placeholder="https://…" required><input id="link-label" type="text" maxlength="100" placeholder="اسم الرابط"><button class="secondary" type="submit">إضافة رابط</button></form>
+          <div id="links-list" class="links-list"><span class="muted">اختر متجرًا لعرض روابطه.</span></div>
+        </div>
+        <div class="save-row"><span id="save-state" class="muted">لم تُعدّل الإعدادات</span><button id="save-settings" class="primary">حفظ الإعدادات</button></div>
+        <div class="danger-zone"><div><strong>إزالة إعدادات المتجر</strong><p>تعطيل وأرشفة ملف الإعدادات. لا يحذف السجل التاريخي أو تنبيهات المنتجات.</p></div><button id="archive-store" class="danger">أرشفة</button></div>
+      </section>
+      <section class="rules card">
+        <div><b>إضافة أو تعديل متجر</b><p>تتم من الخادم وتظهر في واجهتي Android وTelegram دون بناء APK جديد.</p></div>
+        <div><b>محرك جديد</b><p>يحتاج Adapter مستقلًا ومصدر بيانات معتمدًا واختبارات قبل تفعيل الفحص.</p></div>
+        <div><b>إزالة متجر</b><p>الأرشفة توقفه وتحافظ على سجله؛ الاستعادة لا تشغّل الفحص تلقائيًا.</p></div>
+      </section>
+    </section>
+    <footer>Trend2 Next · واجهة التحكم الموحدة · Europe/Istanbul</footer>
   </main>
+
   <dialog id="add-dialog" class="modal">
     <form id="add-form" method="dialog">
       <div class="panel-head"><div><div class="eyebrow">متجر جديد</div><h2>إضافة تعريف متجر</h2></div><button type="button" id="cancel-add" class="icon-btn">✕</button></div>
