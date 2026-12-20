@@ -362,6 +362,26 @@ export class D1StoreRepository {
     return existing && existing.state === 'completed' && existing.payload_hash === payloadHash && existing.device_id === deviceId
       ? { ok: true, duplicate: true } : { ok: false, error: 'SCAN_BATCH_COMPLETION_CONFLICT' };
   }
+  async getPriceHistoryForListings(listingKeys, sinceIso) {
+    if (!Array.isArray(listingKeys) || listingKeys.length < 1 || listingKeys.length > 10) return [];
+    const placeholders = listingKeys.map(() => '?').join(',');
+    const result = await this.db.prepare(`
+      WITH ranked AS (
+        SELECT l.listing_key,l.store_id,l.listing_id,l.seller_key,l.variant_key,l.condition_key,l.currency,l.price_basis,
+          p.price_minor,p.observed_at,p.confirmed,p.observation_id,
+          ROW_NUMBER() OVER (PARTITION BY l.listing_key ORDER BY p.observed_at DESC,p.observation_id DESC) AS latest_rank,
+          ROW_NUMBER() OVER (PARTITION BY l.listing_key ORDER BY p.price_minor DESC,p.observed_at DESC,p.observation_id DESC) AS highest_rank
+        FROM price_observations p JOIN listings l ON l.listing_key=p.listing_key
+        WHERE p.listing_key IN (${placeholders}) AND p.confirmed=1 AND p.observed_at>=?
+      )
+      SELECT * FROM ranked WHERE latest_rank=1 OR highest_rank=1
+    `).bind(...listingKeys, sinceIso).all();
+    return (result.results ?? []).map((row) => ({
+      listingKey: row.listing_key, storeId: row.store_id, listingId: row.listing_id, sellerKey: row.seller_key,
+      variantKey: row.variant_key, condition: row.condition_key, currency: row.currency, priceBasis: row.price_basis,
+      priceMinor: Number(row.price_minor), observedAt: Date.parse(row.observed_at), confirmed: Boolean(row.confirmed),
+    }));
+  }
   async persistScannedObservations(rows) {
     if (!Array.isArray(rows) || rows.length < 1 || rows.length > 10) return { ok: false, error: 'SCAN_BATCH_SIZE_INVALID' };
     const statements = [];
