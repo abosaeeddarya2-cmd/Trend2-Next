@@ -96,3 +96,10 @@
 - Added two Android static regression assertions for failed-line retention and original line-index mapping. See `docs/CONTROL_CENTER_LINK_PARTIAL_SAVE_FIX_2026-12-20.md`.
 - Verification on the exact working source: `npm run verify` — 50/50 Node tests PASS; SQLite migration PASS; Android static contracts 70/70 PASS; Control Center contracts 74/74 PASS; JavaScript syntax, operations configuration and Android store catalog parity PASS.
 - This is a source/contract fix; Android physical-device UI verification is still required. Scanner Runner, retailer scanning adapters, image worker and production Cloudflare deployment remain separate incomplete release gates.
+
+
+## CI build request for partial-link recovery — 20 Dec 2026
+
+- The bulk-link retry fix, regression assertions and incident note are committed to `main`.
+- A fresh push-triggered CI run is required for the final source head; the previous run belongs to the pre-fix commit and does not validate this change.
+- APK build and artifact status are intentionally left pending until the new run completes.
