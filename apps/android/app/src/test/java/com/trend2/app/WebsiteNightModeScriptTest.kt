@@ -5,20 +5,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebsiteNightModeScriptTest {
-    @Test fun enabledThemeUsesTrend2RootClassAndPreservesProductImages() {
+    @Test fun enabledScriptUsesTheTrend2RootClassAndKeepsStyleWritesIdempotent() {
         val script = WebsiteNightModeScript.build(true)
         assertTrue(script.contains("trend2-next-browser-dark"))
-        assertTrue(script.contains("[class*='prdct']"))
-        assertTrue(script.contains("[class*='srch']"))
-        assertTrue(script.contains("filter:none!important"))
+        assertTrue(script.contains("html.${className}"))
+        assertTrue(script.contains("style.textContent!==$cssLiteral"))
         assertTrue(script.contains("root.classList.add(className)"))
-        assertFalse(script.contains("filter:invert"))
+        assertFalse(script.contains("FORCE_DARK_ON"))
     }
 
-    @Test fun disabledThemeRemovesClassAndInjectedStyle() {
+    @Test fun disabledScriptRemovesOnlyItsOwnThemeClassAndStyleNode() {
         val script = WebsiteNightModeScript.build(false)
         assertTrue(script.contains("root.classList.remove(className)"))
         assertTrue(script.contains("style.parentNode.removeChild(style)"))
-        assertTrue(script.contains("root.style.colorScheme=''"))
     }
 }
