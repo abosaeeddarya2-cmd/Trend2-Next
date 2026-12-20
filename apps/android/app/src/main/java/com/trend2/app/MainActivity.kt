@@ -2311,8 +2311,13 @@ private fun syncPendingScanBatches(context: Context, base: String, token: String
         val id = row.optString("batchId")
         val payload = row.optJSONObject("payload") ?: return@forEach
         try {
-            apiRequest(base, "/api/v1/scans/trendyol/batches", "POST", token, payload)
-            if (local.markBatchSynced(id)) synced++
+            val result = apiRequest(base, "/api/v1/scans/trendyol/batches", "POST", token, payload)
+            val rejected = result.optJSONArray("rejected")?.length() ?: 0
+            if (result.optBoolean("duplicateBatch", false) || rejected > 0) {
+                local.markBatchRejected(id, result)
+            } else if (local.markBatchSynced(id)) {
+                synced++
+            }
         } catch (_: Exception) {
             // Keep the batch on device for a later retry.
         }
