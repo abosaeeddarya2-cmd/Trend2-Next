@@ -66,6 +66,9 @@ checks = {
     "telegram_preferences_can_be_applied_to_android_controls": "applyRemoteDevicePreferences" in source and "putString(\"activeTab\", selectedPanelTab)" in source,
     "android_exposes_explicit_two_way_preference_sync": "تحديث إعدادات Telegram" in source and "مزامنة إلى Telegram" in source,
     "remote_preferences_are_revisioned": "expectedRevision" in source and "devicePreferencesRevision" in source and "DEVICE_PREFERENCES_CONFLICT" in source,
+    "remote_preferences_can_select_the_opened_dashboard_tab": 'activePanelTab' in source and '"activePanelTab", selectedPanelTab' in source,
+    "android_applies_only_supported_remote_tabs": '"control","links","offers","monitor","more","backup","stores"' in source,
+
     "remote_panel_position_reset_is_applied_once": "resetPanelPositionAt" in source and "lastRemotePanelResetAt" in source,
 
 }
