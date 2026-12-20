@@ -245,10 +245,19 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
       if (qualification.qualified) deals.push({ listingKey: row.listingKey, observationId: row.observationId, evidence: row.evidence, qualification, alertType: 'PRICE_DROP' });
     }
   }
+  const parseDiagnostics = body.parseDiagnostics && typeof body.parseDiagnostics === 'object' ? {
+    cardNotFound: Math.max(0, Math.min(1000, Number(body.parseDiagnostics.cardNotFound) || 0)),
+    priceNotFound: Math.max(0, Math.min(1000, Number(body.parseDiagnostics.priceNotFound) || 0)),
+    otherRejected: Math.max(0, Math.min(1000, Number(body.parseDiagnostics.otherRejected) || 0)),
+    discountUnknown: Math.max(0, Math.min(1000, Number(body.parseDiagnostics.discountUnknown) || 0)),
+  } : null;
   if (!rows.length) {
     const completed = await repository.markVisibleScanBatchCompleted({ sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, payloadHash });
     if (!completed.ok) return response({ ok: false, error: completed.error }, 500);
-    return response({ ok: true, received: body.items.length, stored: 0, qualified: 0, enqueued: 0, rejected });
+    await repository.recordEvent({ actorId: actor.userId, component: 'scanner', eventType: 'trendyol.visible_batch.no_products_saved',
+      details: { sessionId: body.sessionId, received: body.items.length, extractedCount: Number(body.extractedCount) || 0,
+        stored: 0, qualified: 0, rejected: rejected.slice(0, 25), parseDiagnostics } });
+    return response({ ok: true, received: body.items.length, stored: 0, qualified: 0, enqueued: 0, rejected, parseDiagnostics });
   }
   const persisted = await repository.persistScannedObservations(rows);
   if (!persisted.ok) return response({ ok: false, error: persisted.error || 'SCAN_PERSIST_FAILED' }, 500);
@@ -277,9 +286,9 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
     }
   } else suppressed = deals.length;
   await repository.recordEvent({ actorId: actor.userId, component: 'scanner', eventType: 'trendyol.visible_batch.persisted',
-    details: { sessionId: body.sessionId, received: body.items.length, stored: rows.length,
-      observationsInserted: persisted.observationsInserted, qualified: deals.length, enqueued, queuePending,
-      quietHoursSuppressed: suppressed, rejected: rejected.length } });
+    details: { sessionId: body.sessionId, received: body.items.length, extractedCount: Number(body.extractedCount) || 0,
+      stored: rows.length, observationsInserted: persisted.observationsInserted, qualified: deals.length, enqueued, queuePending,
+      quietHoursSuppressed: suppressed, rejected: rejected.slice(0, 25), rejectedCount: rejected.length, parseDiagnostics } });
   const completed = await repository.markVisibleScanBatchCompleted({ sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, payloadHash });
   if (!completed.ok) return response({ ok: false, error: completed.error }, 500);
   return response({ ok: true, sessionId: body.sessionId, received: body.items.length, stored: rows.length,
