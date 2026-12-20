@@ -368,8 +368,10 @@ async function loadDashboard() {
     n('metric-links', summary.enabledLinks);
     n('metric-pending', (summary.outbox?.pending ?? 0) + (summary.outbox?.retry ?? 0) + (summary.outbox?.claimed ?? 0));
     n('metric-uncertain', summary.outbox?.uncertain ?? 0);
-    $('scanner-state').textContent = summary.scannerConfigured ? 'المحرك مهيأ' : 'محرك الفحص غير مهيأ';
-    $('scanner-state').className = 'status ' + (summary.scannerConfigured ? 'ready' : 'warn');
+    const androidScannerReady = summary.androidVisiblePageScanner === true;
+    $('scanner-state').textContent = androidScannerReady ? 'فحص Android المرئي متاح' :
+      (summary.scannerConfigured ? 'محرك الخادم مهيأ' : 'فحص Android غير متاح');
+    $('scanner-state').className = 'status ' + ((androidScannerReady || summary.scannerConfigured) ? 'ready' : 'warn');
     renderEvents('monitor-events', results[1].events ?? []);
   } catch (error) {
     $('monitor-events').textContent = 'تعذر قراءة المراقبة: ' + error.message;
@@ -406,15 +408,16 @@ async function refreshScanStatus() {
   try {
     const result=await api('/scan/status');
     const statuses=result.statuses??[];
-    $('scan-status').textContent=statuses.length?statuses.map(item=>
-      (item.device_name||'Android')+' · '+item.state+' · فُحص '+Number(item.scanned||0)+
-      ' · حُفظ '+Number(item.stored||0)+' · مؤكد '+Number(item.qualified||0)+
-      (item.last_error?' · '+item.last_error:'')
-    ).join('\n'):'لا توجد حالة فحص حديثة محفوظة للأجهزة المقترنة.';
+    $('scan-status').textContent=statuses.length?statuses.map(item=>{
+      const d=item.diagnostics??{};
+      return (item.device_name||'Android')+' · '+item.state+' · روابط '+Number(item.scanned||0)+
+        ' · استخرج '+Number(d.extracted||0)+' · حُفظ '+Number(item.stored||0)+' · خصم مؤكد '+Number(item.qualified||0)+
+        ' · بطاقة مفقودة '+Number(d.cardNotFound||0)+' · سعر مفقود '+Number(d.priceNotFound||0)+
+        ' · غير محفوظ '+Number(d.uploadFailed||0)+(item.last_error?' · '+item.last_error:'');
+    }).join('\n'):'لا توجد حالة فحص حديثة محفوظة للأجهزة المقترنة.';
   } catch(error) { $('scan-status').textContent='تعذر قراءة حالة الفحص: '+error.message; }
   finally { button.disabled=false; }
 }
-
 function renderEvents(targetId, events) {
   const target = $(targetId);
   if (!target) return;
@@ -442,7 +445,7 @@ async function loadListings() {
     const result = await api('/listings' + query);
     target.replaceChildren();
     if (!result.listings.length) {
-      target.textContent = 'لا توجد منتجات محفوظة بعد. لم يتم نشر محرك الفحص في هذه النسخة، لذلك لا توجد نتائج حقيقية لعرضها.';
+      target.textContent = 'لا توجد منتجات محفوظة حتى الآن. افتح صفحة بحث Trendyol داخل تطبيق Android Next وابدأ الفحص المرئي؛ ستظهر المنتجات المستخرجة هنا بعد مزامنتها.';
       return;
     }
     for (const item of result.listings) {
@@ -473,7 +476,8 @@ async function refreshHealth() {
       'D1: ' + (data.databaseConfigured ? 'جاهزة' : 'غير مرتبطة'),
       'Telegram Bot/Owner: ' + (data.telegramConfigured ? 'مهيأ' : 'غير مهيأ'),
       'Mini App URL: ' + (data.miniAppConfigured ? 'مهيأ' : 'غير مهيأ'),
-      'Hunter Runner: ' + (data.scannerConfigured ? 'مهيأ' : 'غير منشور (' + (data.scannerStatus ?? 'UNKNOWN') + ')'),
+      'ماسح Android المرئي: ' + (data.capabilities?.androidVisiblePageScanner ? 'متاح عند فتح صفحة Trendyol' : 'غير متاح'),
+      'فحص الخادم المجدول: ' + (data.capabilities?.scannerRunner ? 'مهيأ' : 'غير منشور'),
       'Image Worker: ' + (data.capabilities?.imageWorker ? 'مهيأ' : 'غير منشور')
     ];
     $('worker-health-details').textContent = capabilities.join(' · ') + ' · ' + (data.timestamp ?? '');
