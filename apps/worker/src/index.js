@@ -33,6 +33,7 @@ function normalizeMinimumDiscountPercent(raw) {
 function sanitizeTrendyolProductTitle(raw, productUrl) {
   const removeBadges = (value) => String(value ?? '')
     .replace(/(?:bugün\s+kargoda|bugun\s+kargoda|yarın\s+kargoda|yarin\s+kargoda|hızlı\s+teslimat|hizli\s+teslimat|aynı\s+gün\s+kargo|ayni\s+gun\s+kargo|ücretsiz\s+kargo|ucretsiz\s+kargo|kargo\s+bedava|sepette\s+indirim|çok\s+satan|cok\s+satan|yeni\s+ürün|yeni\s+urun)/ig, ' ')
+    .replace(/(?:₺\s*\d[\d.,]*|\d[\d.,]*\s*(?:TL|₺))/ig, ' ')
     .replace(/[|·•]+/g, ' ').replace(/\s+/g, ' ').trim()
     .replace(/^[\s\-–—]+|[\s\-–—]+$/g, '').trim();
   const supplied = removeBadges(raw);

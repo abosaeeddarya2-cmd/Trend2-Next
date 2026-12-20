@@ -799,7 +799,10 @@ test('visible manual Trendyol scan ignores scheduled enablement, normalizes lega
   const originalGet = repository.get.bind(repository);
   repository.get = (id) => {
     const store = originalGet(id);
-    if (store && id === 'trendyol') store.settings.minimumDiscountPercent = 700;
+    if (store && id === 'trendyol') {
+      store.settings.minimumDiscountPercent = 700;
+      store.settings.notificationsEnabled = true;
+    }
     return store;
   };
   const body = {
@@ -807,7 +810,7 @@ test('visible manual Trendyol scan ignores scheduled enablement, normalizes lega
     pageUrl:'https://www.trendyol.com/sr',
     items:[{
       listingId:'700123', productUrl:'https://www.trendyol.com/ornek-urun-p-700123',
-      title:'Bugün Kargoda', currentPriceMinor:20000, referencePriceMinor:100000,
+      title:'Bugün Kargoda 1299,90 TL 6499,50 TL', currentPriceMinor:20000, referencePriceMinor:100000,
       advertisedDiscountPercent:80, currency:'TRY', sellerKey:'unknown', variantKey:'default',
       condition:'NEW', priceBasis:'STANDARD_BUY_NOW', priceContextText:'200 TL',
       observedAt:new Date().toISOString()

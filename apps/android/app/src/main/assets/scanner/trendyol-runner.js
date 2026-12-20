@@ -357,13 +357,14 @@
       var value = String(raw || '').replace(/\s+/g,' ').trim();
       if (!value || value.length > 320) return '';
       value = value.replace(/(?:bugün\s+kargoda|bugun\s+kargoda|yarın\s+kargoda|yarin\s+kargoda|hızlı\s+teslimat|hizli\s+teslimat|aynı\s+gün\s+kargo|ayni\s+gun\s+kargo|ücretsiz\s+kargo|ucretsiz\s+kargo|kargo\s+bedava|sepette\s+indirim|çok\s+satan|cok\s+satan|yeni\s+ürün|yeni\s+urun)/ig,' ')
+        .replace(/(?:₺\s*\d[\d.,]*|\d[\d.,]*\s*(?:TL|₺))/ig,' ')
         .replace(/[|·•]+/g,' ').replace(/\s+/g,' ').trim();
       value = value.replace(/^[\s\-–—]+|[\s\-–—]+$/g,'').trim();
       if (!value || value.length < 3 || value.length > 240) return '';
       if (/^(?:-%?\s*\d{1,3}|\d{1,3}\s*%|\d+[.,]?\d*\s*(?:TL|₺))$/i.test(value)) return '';
       return value;
     }
-    var titleCandidates = [];    var titleCandidates = [];
+    var titleCandidates = [];
     try {
       ['h3','.prdct-desc-cntnr-name','[class*="prdct-desc-cntnr-name"]','[data-testid*="product-title"]',
        '[class*="product-name"]','[class*="productName"]'].forEach(function (selector) {
