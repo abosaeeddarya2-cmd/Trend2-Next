@@ -186,15 +186,97 @@ async function createPairCode() {
 }
 async function loadDevices() {
   try {
-    const result = await api('/devices'); const list = $('devices-list'); list.replaceChildren();
+    const result = await api('/devices');
+    const list = $('devices-list');
+    list.replaceChildren();
     for (const device of result.devices) {
       const row = document.createElement('div'); row.className = 'device-row';
-      const label = document.createElement('span'); label.textContent = `${device.device_name ?? 'Android'} · ${device.device_id} · ${device.status} · آخر اتصال ${device.last_seen_at ?? 'لم يتصل'}`;
-      const revoke = document.createElement('button'); revoke.className = 'danger'; revoke.textContent = 'إلغاء';
+      const summary = document.createElement('div'); summary.className = 'device-summary';
+      const label = document.createElement('span');
+      label.textContent = (device.device_name ?? 'Android') + ' · ' + device.device_id + ' · ' + device.status + ' · آخر اتصال ' + (device.last_seen_at ?? 'لم يتصل');
+      const revoke = document.createElement('button'); revoke.className = 'danger'; revoke.textContent = 'إلغاء الجلسة';
       revoke.disabled = device.status !== 'active';
-      revoke.addEventListener('click', async () => { if (!confirm('إلغاء جلسة هذا الجهاز؟')) return; try { await api(`/devices/${device.device_id}`, { method: 'DELETE' }); await loadDevices(); toast('تم إلغاء جلسة الجهاز.'); } catch (error) { toast(error.message); } });
-      row.append(label, revoke); list.append(row);
+      revoke.addEventListener('click', async () => {
+        if (!confirm('إلغاء جلسة هذا الجهاز؟')) return;
+        try { await api('/devices/' + device.device_id, { method: 'DELETE' }); await loadDevices(); toast('تم إلغاء جلسة الجهاز.'); }
+        catch (error) { toast(error.message); }
+      });
+      summary.append(label, revoke);
+      row.append(summary);
+
+      if (device.status === 'active') {
+        const defaults = {
+          panelExpanded: true, panelWidthDp: 320, keepScreenOn: false, desktopMode: false,
+          websiteNightMode: false, pageZoomPercent: 100, cardScalePercent: 100, resetPanelPositionAt: 0
+        };
+        const prefs = { ...defaults, ...(device.preferences ?? {}) };
+        const details = document.createElement('details'); details.className = 'device-pref';
+        const heading = document.createElement('summary'); heading.textContent = 'إعدادات لوحة هذا الجهاز';
+        const grid = document.createElement('div'); grid.className = 'device-pref-grid';
+        const controls = {};
+        const checkbox = (key, title, note) => {
+          const labelNode = document.createElement('label'); labelNode.className = 'device-pref-check';
+          const input = document.createElement('input'); input.type = 'checkbox'; input.checked = prefs[key] === true;
+          const textNode = document.createElement('span'); textNode.textContent = title;
+          const noteNode = document.createElement('small'); noteNode.textContent = note;
+          labelNode.append(input, textNode, noteNode); grid.append(labelNode); controls[key] = input;
+        };
+        const range = (key, title, min, max, step, suffix) => {
+          const labelNode = document.createElement('label'); labelNode.className = 'device-pref-range';
+          const line = document.createElement('span'); line.textContent = title;
+          const value = document.createElement('b'); value.textContent = prefs[key] + suffix;
+          const input = document.createElement('input'); input.type = 'range'; input.min = String(min); input.max = String(max); input.step = String(step); input.value = String(prefs[key]);
+          input.addEventListener('input', () => { value.textContent = input.value + suffix; });
+          labelNode.append(line, value, input); grid.append(labelNode); controls[key] = input;
+        };
+        checkbox('panelExpanded', 'إظهار اللوحة مفتوحة', 'يمكن طيّها من الجهاز أيضًا.');
+        checkbox('keepScreenOn', 'إبقاء الشاشة مضاءة', 'مفعّل فقط أثناء ظهور تطبيق Android.');
+        checkbox('desktopMode', 'وضع سطح المكتب', 'يُطبق عند تحديث التفضيلات على الجهاز.');
+        checkbox('websiteNightMode', 'الوضع الليلي للموقع', 'حسب دعم نسخة WebView في الجهاز.');
+        range('panelWidthDp', 'عرض اللوحة', 260, 420, 10, ' dp');
+        range('pageZoomPercent', 'تكبير صفحة المتجر', 50, 200, 5, '%');
+        range('cardScalePercent', 'حجم بطاقات المنتجات', 80, 140, 5, '%');
+
+        const buttons = document.createElement('div'); buttons.className = 'device-pref-actions';
+        const reset = document.createElement('button'); reset.className = 'secondary'; reset.textContent = 'إعادة موضع اللوحة';
+        const save = document.createElement('button'); save.className = 'primary'; save.textContent = 'حفظ تفضيلات الجهاز';
+        reset.addEventListener('click', () => {
+          prefs.resetPanelPositionAt = Math.max(Date.now(), Number(prefs.resetPanelPositionAt ?? 0) + 1);
+          reset.textContent = 'سيُعاد الموضع عند المزامنة';
+        });
+        save.addEventListener('click', async () => {
+          save.disabled = true; save.textContent = 'جارٍ الحفظ…';
+          try {
+            const next = {
+              panelExpanded: controls.panelExpanded.checked,
+              keepScreenOn: controls.keepScreenOn.checked,
+              desktopMode: controls.desktopMode.checked,
+              websiteNightMode: controls.websiteNightMode.checked,
+              panelWidthDp: Number(controls.panelWidthDp.value),
+              pageZoomPercent: Number(controls.pageZoomPercent.value),
+              cardScalePercent: Number(controls.cardScalePercent.value),
+              resetPanelPositionAt: Number(prefs.resetPanelPositionAt ?? 0)
+            };
+            await api('/devices/' + device.device_id + '/preferences', {
+              method: 'PUT',
+              body: JSON.stringify({ expectedRevision: Number(device.preferences_revision ?? 0), preferences: next })
+            });
+            toast('حُفظت التفضيلات. سيطبقها Android عند المزامنة.');
+            await loadDevices();
+          } catch (error) {
+            toast(error.payload?.error === 'DEVICE_PREFERENCES_CONFLICT' ? 'تغيرت الإعدادات من جهة أخرى؛ حدّث الأجهزة ثم أعد الحفظ.' : 'تعذر حفظ التفضيلات: ' + error.message);
+            save.disabled = false; save.textContent = 'حفظ تفضيلات الجهاز';
+          }
+        });
+        buttons.append(reset, save);
+        const hint = document.createElement('p'); hint.className = 'muted';
+        hint.textContent = 'تُحفظ على هذا الجهاز فقط. افتح قسم التحكم في Android واضغط «تحديث إعدادات Telegram» لتطبيقها. لا يوجد تشغيل Hunter بالخلفية في هذا الإصدار.';
+        details.append(heading, grid, buttons, hint);
+        row.append(details);
+      }
+      list.append(row);
     }
+    if (!result.devices.length) list.textContent = 'لا توجد أجهزة مقترنة. أنشئ رمز اقتران ثم اربط Android.';
   } catch { $('devices-list').textContent = 'لا يمكن قراءة الأجهزة المرتبطة الآن.'; }
 }
 
