@@ -290,12 +290,24 @@
       for (var i = 0; i < anchors.length && i < 500 && state.running; i++) {
         var candidateUrl = allowedProductUrl(anchors[i].href || anchors[i].getAttribute('href'));
         var id = candidateUrl ? productIdFromUrl(candidateUrl.pathname) : '';
-        if (!id || state.seen.has(id)) continue;
-        state.seen.add(id);
-        state.scanned++;
+        if (!id || state.completed.has(id) || state.ignored.has(id)) continue;
+        if (!state.discovered.has(id)) {
+          if (state.discovered.size >= state.maxProducts) { state.reason = 'PRODUCT_BUDGET_REACHED'; break; }
+          state.discovered.add(id);
+          state.scanned++;
+        }
+        var lastTry = state.lastAttemptAt.get(id) || 0;
+        if (lastTry && Date.now() - lastTry < 500) continue;
+        state.lastAttemptAt.set(id, Date.now());
+        state.attempts.set(id, (state.attempts.get(id) || 0) + 1);
         processedThisStep++;
         var cardItem = extractCard(anchors[i]);
-        if (cardItem) buffer.push(cardItem);
+        if (cardItem) {
+          state.completed.add(id);
+          buffer.push(cardItem);
+        } else if (state.attempts.get(id) >= 3) {
+          state.ignored.add(id);
+        }
         if (buffer.length >= 10) {
           var batch = buffer.splice(0,10);
           var outcome = await sendBatch(batch,state);
@@ -357,7 +369,7 @@
     run = {
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
       speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps,maxDurationMs:duration,
-      startedAt:Date.now(),seen:new Set(),scanned:0,stored:0,qualified:0,enqueued:0,steps:0,reason:''
+      startedAt:Date.now(),discovered:new Set(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),scanned:0,stored:0,qualified:0,enqueued:0,steps:0,reason:''
     };
     document.addEventListener('visibilitychange',onVisibilityChange);
     event('started',{sessionId:run.sessionId,speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps});
