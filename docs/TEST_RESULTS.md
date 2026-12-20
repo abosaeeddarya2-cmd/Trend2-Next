@@ -88,3 +88,15 @@ This is a debug-signed build only. It has not been field-tested on a physical An
 | Live Telegram pairing/webhook E2E | NOT RUN |
 
 APK SHA-256: `31754fbc6c4ea514f21137976b76eeb7d614e24359fe94d2ca3cc1271f1799e2`.
+
+
+## 2026-12-20 — Scanner extraction and diagnostics hardening (CI pending)
+
+- Fixed duplicate-anchor retries: one product ID is attempted once per DOM pass even when the card contains separate image/title/brand links.
+- Added ancestor-card selection that requires a single product ID and scores price/title/image/card evidence; added currency-bearing leaf-node price fallback for changed CSS class names.
+- Late-loading cards receive up to five bounded backoff retries; failures retain a reason and a bounded sample list.
+- Batch buffers are removed only after native acknowledgement; upload failures remain counted as unsaved and stop further navigation.
+- Worker now records explicit rejection details even when zero products pass validation. Device scan status migration 0006 stores extraction diagnostics for Telegram.
+- Added regression tests/contracts for all-rejected batches, structured per-device diagnostics, icon resources, compact UI and Android package identity.
+- Android/Telegram CSS and Android launcher icon resources were added. Package ID remains com.trend2.app, separate from the legacy com.trendyolhunter.app.
+- CI for the final branch head, APK packaging and live handset scan remain pending. Do not interpret source commits as a verified build or live fix.
