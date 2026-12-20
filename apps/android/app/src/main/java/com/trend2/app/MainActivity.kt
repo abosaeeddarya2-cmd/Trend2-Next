@@ -963,6 +963,31 @@ private fun Trend2Browser() {
                                     val host = try { URI(url).host?.lowercase() } catch (_: Exception) { null }
                                     if ((host == "www.trendyol.com" || host == "trendyol.com") && scannerScript.isNotBlank()) {
                                         view?.evaluateJavascript(scannerScript, null)
+                                        if (autoScanAfterNavigation) {
+                                            autoScanAfterNavigation = false
+                                            val profile = stores.firstOrNull { it.id == "trendyol" }
+                                            val settings = runCatching { JSONObject(profile?.settingsJson ?: "{}") }.getOrDefault(JSONObject())
+                                            val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
+                                                .put("maxProducts", 100).put("maxScrollSteps", 10).put("maxDurationMs", 120000)
+                                            val safeOptions = JSONObject.quote(options.toString())
+                                            view?.evaluateJavascript(scannerScript) {
+                                                view?.postDelayed({
+                                                    view?.evaluateJavascript(
+                                                        "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
+                                                    ) { raw ->
+                                                        val started = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
+                                                        if (!started.optBoolean("ok", false)) {
+                                                            scannerBusy = false
+                                                            scannerMessage = "تعذر استئناف الفحص على الرابط التالي: " + started.optString("error", "SCANNER_NOT_READY")
+                                                            recordBrowserEvent(scannerMessage)
+                                                        }
+                                                    }
+                                                }, 1100L)
+                                            }
+                                        }
+                                    } else if (autoScanAfterNavigation) {
+                                        autoScanAfterNavigation = false
+                                        scannerMessage = "تعذر متابعة الدورة لأن الرابط التالي ليس صفحة بحث Trendyol."
                                     }
                                     recordBrowserEvent("اكتمل التحميل ${safeHostLabel(url)}")
                                 }
