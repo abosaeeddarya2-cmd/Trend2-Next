@@ -623,6 +623,11 @@ private fun Trend2Browser() {
                                 if (request?.isForMainFrame == true) {
                                     loading = false
                                     navigationError = "تعذر تحميل الصفحة: ${error?.description ?: "خطأ اتصال"}"
+                                    if (scannerBusy) {
+                                        view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('MAIN_FRAME_LOAD_ERROR')", null)
+                                        scannerBusy = false
+                                        scannerMessage = "توقف الماسح بسبب خطأ في تحميل الصفحة."
+                                    }
                                     recordBrowserEvent(navigationError)
                                 }
                             }
@@ -745,7 +750,8 @@ private fun Trend2Browser() {
                                             scannerMessage = "تم إرسال أمر الإيقاف."
                                         }, enabled = scannerBusy, modifier = Modifier.fillMaxWidth()) { Text("إيقاف Hunter") }
                                         Text(scannerMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
-                                        Text("المتجر الحالي: " + selectedStore.name + " · " + readinessArabic(selectedStore.readiness), color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        Text("المتجر الحالي: " + selectedStore.name + " · فحص مرئي يدوي فقط · 100 منتج كحد للجلسة", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        Text("حالة اعتماد التشغيل المجدول: " + readinessArabic(selectedStore.readiness), color = Muted, style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
