@@ -790,7 +790,7 @@ test('visible-page Trendyol ingestion accepts and alerts a verified 100 percent 
   assert.equal(result.qualified, 1);
   assert.equal(result.enqueued, 1);
   assert.equal(result.rejected.length, 0);
-  assert.match(published[0].payload.text, /خصم مؤكد 100%/);
+  assert.match(repository.outbox.values().next().value.payload.text, /خصم مؤكد 100%/);
 });
 
 test('visible-page Trendyol batch never qualifies coupon context or missing reference price', async () => {
