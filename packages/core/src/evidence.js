@@ -1,4 +1,4 @@
-const DISALLOWED_CONTEXT = /coupon|voucher|shipping|delivery|installment|monthly|per\s*(unit|kg|piece)|multi.?buy|2\s*for|3\s*for/i;
+const DISALLOWED_CONTEXT = /coupon|voucher|shipping|delivery|installment|monthly|per\s*(unit|item|kg|gr|g|lt|l|ml|metre|m2|piece|adet|ad|parça)|(?:\/\s*)(unit|item|kg|gr|g|lt|l|ml|metre|m2|piece|adet|ad|parça)|multi.?buy|2\s*for|3\s*for|kupon|kargo|taksit|bedava/i;
 export function validatePriceEvidence(raw) {
   const errors = [];
   if (!raw || typeof raw !== 'object') return { ok: false, status: 'UNKNOWN', errors: ['EVIDENCE_REQUIRED'] };
