@@ -318,6 +318,39 @@ export class D1StoreRepository {
       .bind(status, messageId == null ? null : String(messageId), error, nowIso(), Number(updateId)).run();
   }
 
+  async reserveVisibleScanBatch({ sessionId, batchId, deviceId, storeId, pageUrl, productCount, createdAt }) {
+    if (!/^[A-Za-z0-9-]{8,80}$/.test(String(sessionId)) || !/^[A-Za-z0-9-]{8,100}$/.test(String(batchId)) ||
+        !deviceId || !storeId || !pageUrl || !Number.isInteger(productCount) || productCount < 1 || productCount > 10) {
+      return { ok: false, error: 'SCAN_SESSION_INPUT_INVALID' };
+    }
+    try {
+      const results = await this.db.batch([
+        this.db.prepare("DELETE FROM scan_sessions WHERE started_at < datetime('now','-7 days')"),
+        this.db.prepare('INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?) ON CONFLICT(session_id) DO NOTHING')
+          .bind(sessionId, deviceId, storeId, pageUrl, createdAt, createdAt),
+        this.db.prepare('INSERT OR IGNORE INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)')
+          .bind(sessionId, batchId, deviceId, storeId, pageUrl, productCount, createdAt),
+      ]);
+      const inserted = Number(results[2]?.meta?.changes ?? 0);
+      if (inserted === 0) {
+        const existing = await this.db.prepare('SELECT device_id,store_id,page_url,product_count FROM scan_session_batches WHERE session_id=? AND batch_id=?')
+          .bind(sessionId,batchId).first();
+        if (existing && existing.device_id === deviceId && existing.store_id === storeId && existing.page_url === pageUrl && Number(existing.product_count) === productCount) {
+          return { ok: true, duplicate: true };
+        }
+        return { ok: false, error: 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT' };
+      }
+      const session = await this.db.prepare('SELECT product_count,batch_count FROM scan_sessions WHERE session_id=? AND device_id=?')
+        .bind(sessionId,deviceId).first();
+      if (!session) return { ok: false, error: 'SCAN_SESSION_NOT_FOUND' };
+      return { ok: true, duplicate: false, productCount: Number(session.product_count), batchCount: Number(session.batch_count) };
+    } catch (error) {
+      if (String(error?.message ?? error).includes('SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT')) {
+        return { ok: false, error: 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT' };
+      }
+      throw error;
+    }
+  }
   async persistScannedObservations(rows) {
     if (!Array.isArray(rows) || rows.length < 1 || rows.length > 10) return { ok: false, error: 'SCAN_BATCH_SIZE_INVALID' };
     const statements = [];
