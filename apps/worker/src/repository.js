@@ -511,13 +511,27 @@ export class D1StoreRepository {
     return { ok: true, storeId, position: index < 0 ? 0 : index + 1, total: links.length,
       cycleCount: Number(cursor?.cycle_count ?? 0), lastLinkId: cursor?.last_link_id ?? null, updatedAt: cursor?.updated_at ?? null };
   }
-  async advanceDeviceLinkCursor(deviceId, storeId) {
+  async advanceDeviceLinkCursor(deviceId, storeId, currentUrl = null) {
     if (!await this.get(storeId)) return { ok: false, error: 'STORE_NOT_FOUND' };
     const list = await this.db.prepare('SELECT link_id,url,label FROM search_links WHERE store_id=? AND enabled=1 ORDER BY sort_order ASC,created_at ASC').bind(storeId).all();
     const links = list.results ?? [];
     if (!links.length) return { ok: false, error: 'NO_ENABLED_LINKS' };
     const cursor = await this.db.prepare('SELECT last_link_id,cycle_count FROM device_link_cursors WHERE device_id=? AND store_id=?').bind(deviceId,storeId).first();
-    const current = cursor?.last_link_id ? links.findIndex((item) => item.link_id === cursor.last_link_id) : -1;
+    const searchKey = (value) => {
+      try {
+        const url = new URL(value);
+        const query = [...url.searchParams.entries()]
+          .filter(([key]) => !['pi','page','pageno','utm_source','utm_medium','utm_campaign'].includes(key.toLowerCase()))
+          .sort(([ak,av],[bk,bv]) => ak.localeCompare(bk) || av.localeCompare(bv))
+          .map(([key,value]) => key + '=' + value).join('&');
+        return url.origin.toLowerCase() + url.pathname + '?' + query;
+      } catch { return ''; }
+    };
+    const pageCurrent = typeof currentUrl === 'string' && currentUrl.length <= 2048
+      ? links.findIndex((item) => searchKey(item.url) === searchKey(currentUrl) && searchKey(currentUrl) !== '')
+      : -1;
+    const savedCurrent = cursor?.last_link_id ? links.findIndex((item) => item.link_id === cursor.last_link_id) : -1;
+    const current = pageCurrent >= 0 ? pageCurrent : savedCurrent;
     const next = current < 0 ? 0 : (current + 1) % links.length;
     const wrapped = current >= 0 && next === 0;
     const cycleCount = Number(cursor?.cycle_count ?? 0) + (wrapped ? 1 : 0), link = links[next], now = nowIso();
