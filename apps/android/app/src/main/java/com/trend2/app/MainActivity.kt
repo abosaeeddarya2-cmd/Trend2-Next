@@ -189,7 +189,7 @@ private fun Trend2Browser() {
             val viewportWidth = maxWidth
             val viewportHeight = maxHeight
             val effectivePanelWidth = minOf(panelWidth.dp, (viewportWidth - 24.dp).coerceAtLeast(260.dp))
-            val panelMaxHeight = (viewportHeight - 120.dp).coerceAtLeast(260.dp)
+            val panelMaxHeight = (viewportHeight - 200.dp).coerceAtLeast(260.dp)
             key(webViewGeneration) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -282,7 +282,7 @@ private fun Trend2Browser() {
                                     detectDragGestures { change, drag ->
                                         change.consume()
                                         val maxX = with(density) { (viewportWidth - effectivePanelWidth - 24.dp).toPx() }.coerceAtLeast(0f)
-                                        val maxY = with(density) { (viewportHeight - 180.dp).toPx() }.coerceAtLeast(0f)
+                                        val maxY = with(density) { (viewportHeight - panelMaxHeight - 120.dp).toPx() }.coerceAtLeast(0f)
                                         panelOffset = Offset(
                                             (panelOffset.x + drag.x).coerceIn(0f, maxX),
                                             (panelOffset.y + drag.y).coerceIn(0f, maxY)
@@ -435,7 +435,7 @@ private fun Trend2Browser() {
                     OutlinedTextField(
                         value = address,
                         onValueChange = { address = it },
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp),
                         placeholder = { Text("عنوان HTTPS", fontSize = 12.sp, maxLines = 1) },
@@ -586,7 +586,7 @@ private fun safeHostLabel(url: String): String = try {
 private fun loadBrowserLogs(context: Context): List<String> = try {
     val raw = context.getSharedPreferences("trend2_browser_state", 0).getString("browser_events", "[]") ?: "[]"
     val array = org.json.JSONArray(raw)
-    (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+    (0 until array.length()).mapNotNull { array.optString(it).takeIf { value -> value.isNotBlank() } }
 } catch (_: Exception) { emptyList() }
 
 private fun saveBrowserLog(context: Context, current: List<String>, message: String?): List<String> {
@@ -612,13 +612,13 @@ private fun StoreListSheet(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text("قائمة المتاجر", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("كل متجر له ملف إعدادات مستقل. اختر متجرًا لعرض إعداداته.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text("هذه قائمة المتاجر المعرّفة في التطبيق. قوائم المنتجات المحفوظة لم تُنفّذ بعد.", color = Muted, style = MaterialTheme.typography.bodySmall)
         stores.forEach { store ->
             OutlinedButton(onClick = { onSelect(store.id) }, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
                     Text(store.name, color = Color.White, maxLines = 1)
                     Text(
-                        "\${readinessArabic(store.readiness)}\${if (store.id == selectedStoreId) " · محدد" else ""}",
+                        "${readinessArabic(store.readiness)}${if (store.id == selectedStoreId) " · محدد" else ""}",
                         color = Muted,
                         style = MaterialTheme.typography.labelSmall
                     )
