@@ -1247,6 +1247,11 @@ private fun Trend2Browser() {
                                     Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                         Text("■ Hunter — حالة التشغيل", color = Color.White, fontWeight = FontWeight.Bold)
                                         Text("يفحص الصفحة المفتوحة داخل WebView على الهاتف فقط. الخادم لا يفتح المتجر ولا يشغّل متصفحًا؛ بل يتحقق من البيانات ويحفظها ويرسل التنبيهات.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                        Button(
+                                            onClick = { startSavedLinkCycle() },
+                                            enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight && selectedStore.id == "trendyol",
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) { Text(if (linkCursorBusy) "جارٍ فتح الرابط المحفوظ…" else "بدء دورة الروابط المحفوظة") }
                                         Button(onClick = {
                                             val host = try { URI(webView?.url ?: "").host?.lowercase() } catch (_: Exception) { null }
                                             val settings = runCatching { JSONObject(selectedStore.settingsJson) }.getOrDefault(JSONObject())
@@ -1383,31 +1388,8 @@ private fun Trend2Browser() {
                                     Text("اختيار المتجر: " + selectedStore.name)
                                 }
                                 Button(
-                                    onClick = {
-                                        scope.launch {
-                                            linkCursorBusy = true
-                                            try {
-                                                require(selectedStore.id == "trendyol") { "SCANNER_STORE_NOT_SUPPORTED" }
-                                                val cursor = advanceSavedSearchLink(selectedStore.id, "")
-                                                val target = cursor.optString("url")
-                                                require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
-                                                autoScanAfterNavigation = true
-                                                autoScanStartInFlight = false
-                                                scannerMessage = "جارٍ فتح الرابط المحفوظ " + cursor.optInt("position") +
-                                                    " من " + cursor.optInt("total") + " لبدء الفحص تلقائيًا…"
-                                                linkCursorMessage = scannerMessage
-                                                withContext(Dispatchers.Main.immediate) {
-                                                    require(webView != null) { "WEBVIEW_NOT_READY" }
-                                                    webView?.loadUrl(target)
-                                                    armAutoScanWatchdog()
-                                                }
-                                            } catch (error: Exception) {
-                                                autoScanAfterNavigation = false
-                                                linkCursorMessage = "تعذر بدء دورة الروابط: " + (error.message ?: "خطأ")
-                                            } finally { linkCursorBusy = false }
-                                        }
-                                    },
-                                    enabled = !linkCursorBusy && !scannerBusy && selectedStore.id == "trendyol",
+                                    onClick = { startSavedLinkCycle() },
+                                    enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight && selectedStore.id == "trendyol",
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text(if (linkCursorBusy) "جارٍ فتح الرابط المحفوظ…" else "بدء دورة الروابط المحفوظة") }
                                 Text("يفتح رابط البحث المحفوظ ثم يبدأ فحصه تلقائيًا، وينتقل إلى الرابط التالي عند اكتمال الصفحة. هذا الإصدار يفحص Trendyol فقط؛ المتاجر الأخرى للتصفح وحفظ الروابط حاليًا.",
@@ -1677,6 +1659,18 @@ private fun Trend2Browser() {
                                 serverEvents.take(30).forEach { event -> Text(event.optString("createdAt") + " · " + event.optString("eventType") + " · " + event.optString("severity"), color = Muted, style = MaterialTheme.typography.labelSmall) }
                             }
                             "more" -> {
+                                Text("مظهر لوحة التحكم", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("حجم الخط والأزرار والقوائم", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Slider(value = panelUiScalePercent, onValueChange = { panelUiScalePercent = it }, valueRange = 65f..100f, steps = 6)
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text("أصغر 65%", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    Text(panelUiScalePercent.toInt().toString() + "%", color = Orange, style = MaterialTheme.typography.labelSmall)
+                                    Text("100%", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                }
+                                OutlinedButton(onClick = { panelUiScalePercent = 85f }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("استعادة حجم لوحة التحكم الافتراضي")
+                                }
+                                Text("يُحفظ الحجم تلقائيًا على هذا الجهاز ويُزامن مع إعدادات الجهاز عند توفر الخادم.", color = Muted, style = MaterialTheme.typography.labelSmall)
                                 Text("الاتصال والتشخيص", color = Color.White, fontWeight = FontWeight.Bold)
                                 OutlinedButton(onClick = { showPairing = true }, modifier = Modifier.fillMaxWidth()) { Text(if (deviceToken.isNullOrBlank()) "ربط الخادم" else "حالة ربط الخادم") }
                                 Text(syncMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
