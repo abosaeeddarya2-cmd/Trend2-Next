@@ -139,6 +139,33 @@ export function createHandler({ repository, authorize }) {
       if (url.pathname === '/api/v1/devices' && request.method === 'GET') {
         return response({ ok: true, devices: await repository.listDevices(actor.userId) });
       }
+      const devicePreferencesOwnerRoute = url.pathname.match(/^\/api\/v1\/devices\/([0-9a-f-]{36})\/preferences$/i);
+      if (devicePreferencesOwnerRoute) {
+        const deviceId = devicePreferencesOwnerRoute[1];
+        if (request.method === 'GET') {
+          const preferences = await repository.getDevicePreferencesForOwner(actor.userId, deviceId);
+          return preferences ? response({ ok: true, devicePreferences: preferences }) : response({ ok: false, error: 'DEVICE_NOT_FOUND' }, 404);
+        }
+        if (request.method === 'PUT') {
+          const body = await readJson(request);
+          const result = await repository.updateDevicePreferencesForOwner(actor.userId, deviceId, body.preferences, Number(body.expectedRevision));
+          if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'device', eventType: 'device.preferences.updated', details: { deviceId, revision: result.devicePreferences.revision } });
+          return result.ok ? response(result) : response(result, result.status ?? 400);
+        }
+      }
+      if (url.pathname === '/api/v1/device/preferences') {
+        if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
+        if (request.method === 'GET') {
+          const devicePreferences = await repository.getDevicePreferences(actor.deviceId);
+          return devicePreferences ? response({ ok: true, devicePreferences }) : response({ ok: false, error: 'DEVICE_NOT_FOUND' }, 404);
+        }
+        if (request.method === 'PUT') {
+          const body = await readJson(request);
+          const result = await repository.updateDevicePreferences(actor.deviceId, body.preferences, Number(body.expectedRevision));
+          if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'device', eventType: 'device.preferences.updated', details: { deviceId: actor.deviceId, revision: result.devicePreferences.revision } });
+          return result.ok ? response(result) : response(result, result.status ?? 400);
+        }
+      }
       const revokeDeviceRoute = url.pathname.match(/^\/api\/v1\/devices\/([0-9a-f-]{36})$/i);
       if (revokeDeviceRoute && request.method === 'DELETE') {
         const revoked = await repository.revokeDevice(actor.userId, revokeDeviceRoute[1]);
