@@ -140,6 +140,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Trend2Browser() {
     val context = LocalContext.current
+    val localFirstStore = remember(context) { LocalFirstStore(context) }
     var webView by remember { mutableStateOf<WebView?>(null) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     val browserPrefs = remember(context) { context.getSharedPreferences("trend2_browser_state", 0) }
@@ -172,7 +173,7 @@ private fun Trend2Browser() {
     var bulkLinkLabels by remember { mutableStateOf("") }
     var linksMessage by remember { mutableStateOf("اختر المتجر ثم أضف روابط البحث، رابطًا في كل سطر.") }
     var linksBusy by remember { mutableStateOf(false) }
-    var remoteLinks by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var remoteLinks by remember(context) { mutableStateOf(localFirstStore.listLinks("trendyol")) }
     var remoteListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var dashboardSummary by remember { mutableStateOf<JSONObject?>(null) }
     var serverEvents by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -186,6 +187,7 @@ private fun Trend2Browser() {
     var linkCursorMessage by remember { mutableStateOf("مؤشر الروابط المحفوظة: لم يبدأ بعد.") }
     var linkCursorBusy by remember { mutableStateOf(false) }
     var pendingBackupEnvelope by remember { mutableStateOf("") }
+    var backupLocalSnapshot by remember { mutableStateOf(false) }
     var showStoresSheet by remember { mutableStateOf(false) }
     var showImagesSheet by remember { mutableStateOf(false) }
     var showLogsSheet by remember { mutableStateOf(false) }
@@ -409,28 +411,40 @@ private fun Trend2Browser() {
                             batchId = batch.optString("batchId", "")
                             val currentHost = try { URI(webView?.url ?: "").host?.lowercase() } catch (_: Exception) { null }
                             if (!scannerBusy || selectedStoreId != "trendyol" ||
-                                currentHost !in setOf("www.trendyol.com", "trendyol.com") ||
-                                serverBase.isBlank() || deviceToken.isNullOrBlank()) {
-                                error("SCANNER_CONTEXT_CHANGED_OR_DEVICE_UNPAIRED")
+                                currentHost !in setOf("www.trendyol.com", "trendyol.com")) {
+                                error("SCANNER_CONTEXT_CHANGED_OR_UNSUPPORTED_STORE")
                             }
-                            val result = withContext(Dispatchers.IO) {
-                                apiRequest(serverBase, "/api/v1/scans/trendyol/batches", "POST", deviceToken, batch)
-                            }
-                            if (result.optBoolean("duplicateBatch", false)) {
-                                acknowledgement = JSONObject().put("ok", true).put("duplicate", true)
+                            // Commit to the local outbox first. A scan batch is only acknowledged
+                            // after this durable local write succeeds, even when the server is offline.
+                            val local = withContext(Dispatchers.IO) { localFirstStore.enqueueScanBatch(rawPayload) }
+                            val storedLocal = local.optInt("stored", 0)
+                            acknowledgement = JSONObject().put("ok", true).put("stored", storedLocal)
+                                .put("queuedLocal", true).put("pendingBatches", local.optInt("pendingBatches"))
+                            if (!serverBase.isBlank() && !deviceToken.isNullOrBlank()) {
+                                try {
+                                    val result = withContext(Dispatchers.IO) {
+                                        apiRequest(serverBase, "/api/v1/scans/trendyol/batches", "POST", deviceToken, batch)
+                                    }
+                                    withContext(Dispatchers.IO) { localFirstStore.markBatchSynced(batchId) }
+                                    if (result.optBoolean("duplicateBatch", false)) {
+                                        acknowledgement.put("duplicate", true)
+                                    } else {
+                                        val stored = result.optInt("stored", storedLocal)
+                                        val qualified = result.optInt("qualified", 0)
+                                        val enqueued = result.optInt("enqueued", 0)
+                                        val rejected = result.optJSONArray("rejected")?.length() ?: 0
+                                        scannerMessage = "حُفظت " + stored + " منتجات؛ المؤكد: " + qualified +
+                                            "؛ Telegram: " + enqueued + (if (rejected > 0) "؛ مرفوضة: " + rejected else "")
+                                        acknowledgement.put("stored", stored).put("qualified", qualified)
+                                            .put("enqueued", enqueued).put("rejected", rejected).put("queuedLocal", false)
+                                        recordBrowserEvent("تمت مزامنة دفعة Trendyol: " + stored + " منتج")
+                                    }
+                                } catch (syncError: Exception) {
+                                    scannerMessage = "حُفظت الدفعة محليًا؛ تنتظر المزامنة: " + (syncError.message ?: "انقطاع الاتصال")
+                                    recordBrowserEvent("حُفظت دفعة فحص محليًا بانتظار المزامنة")
+                                }
                             } else {
-                                val stored = result.optInt("stored", 0)
-                                val qualified = result.optInt("qualified", 0)
-                                val enqueued = result.optInt("enqueued", 0)
-                                val pending = result.optInt("queuePending", 0)
-                                val rejected = result.optJSONArray("rejected")?.length() ?: 0
-                                scannerMessage = "حُفظت " + stored + " منتجات؛ الخصم المؤكد: " + qualified +
-                                    "؛ طابور Telegram: " + enqueued +
-                                    (if (pending > 0) "؛ ينتظر الطابور: " + pending else "") +
-                                    (if (rejected > 0) "؛ رُفضت بيانات غير موثوقة: " + rejected else "")
-                                acknowledgement = JSONObject().put("ok", true).put("stored", stored)
-                                    .put("qualified", qualified).put("enqueued", enqueued).put("rejected", rejected)
-                                recordBrowserEvent("حفظ دفعة Trendyol: " + stored + " منتج")
+                                scannerMessage = "حُفظت الدفعة محليًا دون خادم؛ ستتم مزامنتها بعد الإقران."
                             }
                         } catch (error: Exception) {
                             val reason = error.message ?: "خطأ اتصال"
@@ -528,10 +542,11 @@ private fun Trend2Browser() {
     }
     LaunchedEffect(pageZoomPercent, cardScalePercent, websiteNightMode, webView) {
         val view = webView ?: return@LaunchedEffect
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
-            view.settings.forceDark = if (websiteNightMode) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
-        }
+        // Use an app-owned CSS theme on every WebView version; relying only on API 29
+        // algorithmic darkening leaves older Android WebViews unchanged.
+        if (android.os.Build.VERSION.SDK_INT >= 29) view.settings.forceDark = WebSettings.FORCE_DARK_OFF
         view.evaluateJavascript(pageDisplayScript(pageZoomPercent, cardScalePercent), null)
+        view.evaluateJavascript(websiteNightModeScript(websiteNightMode), null)
     }
 
     LaunchedEffect(desktopMode, webView) {
@@ -603,16 +618,26 @@ private fun Trend2Browser() {
     }
 
     LaunchedEffect(selectedPanelTab, selectedStoreId, serverBase, deviceToken) {
+        if (selectedPanelTab == "links") {
+            // Always render the local saved-link list first, whether paired or offline.
+            remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
+            val localCursor = withContext(Dispatchers.IO) { localFirstStore.cursorInfo(selectedStoreId) }
+            linkCursorMessage = "المؤشر المحلي: " + localCursor.optInt("position") + " من " +
+                localCursor.optInt("total") + " · الدورة " + localCursor.optLong("cycleCount")
+        }
         if (serverBase.isBlank() || deviceToken.isNullOrBlank()) return@LaunchedEffect
         try {
             when (selectedPanelTab) {
                 "links" -> {
-                    remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStoreId) }
-                    val cursorResponse=withContext(Dispatchers.IO) {
-                        apiRequest(serverBase,"/api/v1/device/link-cursor?storeId=" + selectedStoreId,"GET",deviceToken)
+                    val remote = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStoreId) }
+                    withContext(Dispatchers.IO) { localFirstStore.mergeRemoteLinks(selectedStoreId, remote) }
+                    remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
+                    val cursorResponse = withContext(Dispatchers.IO) {
+                        apiRequest(serverBase, "/api/v1/device/link-cursor?storeId=" + selectedStoreId, "GET", deviceToken)
                     }
-                    val cursor=cursorResponse.optJSONObject("cursor") ?: JSONObject()
-                    linkCursorMessage="المؤشر المحفوظ: " + cursor.optInt("position") + " من " + cursor.optInt("total") + " · الدورة " + cursor.optInt("cycleCount")
+                    val cursor = cursorResponse.optJSONObject("cursor") ?: JSONObject()
+                    linkCursorMessage = "المؤشر المحفوظ: " + cursor.optInt("position") + " من " +
+                        cursor.optInt("total") + " · الدورة " + cursor.optInt("cycleCount")
                 }
                 "offers" -> remoteListings = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStoreId) }
                 "monitor" -> {
@@ -624,7 +649,7 @@ private fun Trend2Browser() {
             }
         } catch (error: Exception) {
             val message = "تعذر تحميل بيانات القسم: ${error.message ?: "خطأ اتصال"}"
-            if (selectedPanelTab == "links") linksMessage = message
+            if (selectedPanelTab == "links") linksMessage = "تظهر الروابط المحلية؛ تعذرت المزامنة: " + message
             else if (selectedPanelTab == "more") syncMessage = message
             else updateMessage = message
         }
