@@ -679,9 +679,6 @@ private fun Trend2Browser() {
                                         }
                                     }
                                 }
-                                return@launch
-                                postDeviceScanStatus(terminalState,event,
-                                    event.optString("reason").takeIf { it !in setOf("COMPLETED","PAGE_END_CONFIRMED","PRODUCT_BUDGET_REACHED","SCROLL_BUDGET_REACHED","TIME_BUDGET_REACHED","USER_STOP","REMOTE_STOP") })
                             }
                         }
                     } catch (_: Exception) { }
