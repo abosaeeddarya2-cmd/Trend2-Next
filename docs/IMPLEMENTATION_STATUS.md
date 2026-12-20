@@ -18,7 +18,7 @@ This status distinguishes source implementation, automated tests, build outputs 
 | D1 migration | PASS (SQLite compatibility test) / NOT REMOTE | Local SQLite validation only; no remote Cloudflare D1 has been created or migrated. |
 | Worker API | PASS (unit tests) / NOT DEPLOYED | Store, settings, links, device and command-gating handlers tested; no Cloudflare account deployment. |
 | Arabic Cloudflare server package | PASS (packaged) / NOT DEPLOYED | Server ZIP, deploy scripts, webhook helper and Arabic deployment guide packaged; owner must configure account/D1/secrets. |
-| Android native browser + overlay source | PASS (Gradle debug compile) / NOT DEVICE-TESTED | GitHub Actions built the debug APK; physical WebView/overlay/touch/lifecycle behavior still needs a phone test. |
+| Android native browser + responsive overlay | PASS (source/contracts) / NOT DEVICE-TESTED | Panel width migration, bounded vertical scrolling, responsive action rows, compact bottom bar, persistent keep-screen-on/desktop-mode switches, store list, local browser log and image-gallery placeholder are implemented; real touch/layout/WebView behavior still needs a phone test. |
 | Android debug APK | PASS (built and artifact uploaded) | Package ID `com.trend2.app`, APK signature check and SHA-256 passed in GitHub Actions. Debug signing only. |
 | Android device pairing and settings sync | PARTIAL / NOT DEVICE-TESTED | HTTPS API, Keystore-backed token and conflict logic implemented; real device round-trip not run. |
 | Android in-app upgrade flow | PASS (source/static contracts) / NOT DEVICE-TESTED | HTTPS manifest, same package, monotonic version, SHA-256, package/version validation and Package Installer handoff; signed-release upgrade not tested. |
