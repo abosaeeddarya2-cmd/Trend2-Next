@@ -55,12 +55,19 @@ jobs:
           gradle-version: "8.9"
       - name: Build debug APK
         run: gradle -p apps/android :app:assembleDebug --no-daemon --stacktrace
-      - name: Verify APK package metadata
+      - name: Verify APK package metadata and signature
         shell: bash
         run: |
           APK="apps/android/app/build/outputs/apk/debug/app-debug.apk"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -s "$APK"
-          aapt dump badging "$APK" | grep -F "package: name='com.trend2.app'"
+          test -n "$SDK_ROOT"
+          AAPT="$SDK_ROOT/build-tools/35.0.0/aapt"
+          APKSIGNER="$SDK_ROOT/build-tools/35.0.0/apksigner"
+          test -x "$AAPT"
+          test -x "$APKSIGNER"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='com.trend2.app'"
+          "$APKSIGNER" verify --verbose "$APK"
       - name: Generate APK checksum
         run: sha256sum apps/android/app/build/outputs/apk/debug/app-debug.apk > apps/android/app/build/outputs/apk/debug/app-debug.apk.sha256
       - name: Upload debug APK
