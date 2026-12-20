@@ -948,3 +948,37 @@ test('visible Trendyol price-history alert is not emitted without comparable con
   assert.equal(result.enqueued,0);
   assert.equal(repository.outbox.size,0);
 });
+
+
+test('visible-page Trendyol batch records why no product was saved', async () => {
+  const { repository, handler } = setup();
+  const originalGet = repository.get.bind(repository);
+  repository.get = (id) => {
+    const store = originalGet(id);
+    if (store && id === 'trendyol') store.settings.enabled = true;
+    return store;
+  };
+  const body = {
+    mode: 'visible_page_manual', pageVisible: true, sessionId: 'session-diagnostic1', batchId: 'batch-diagnostic1',
+    pageUrl: 'https://www.trendyol.com/sr', extractedCount: 1,
+    parseDiagnostics: { cardNotFound: 2, priceNotFound: 3, otherRejected: 1, discountUnknown: 4 },
+    items: [{
+      listingId: '991', productUrl: 'https://www.trendyol.com/example-p-991', title: 'Invalid price product',
+      currentPriceMinor: 0, referencePriceMinor: null, advertisedDiscountPercent: null,
+      currency: 'TRY', sellerKey: 'unknown', variantKey: 'default', condition: 'NEW',
+      priceBasis: 'STANDARD_BUY_NOW', priceContextText: '', observedAt: new Date().toISOString()
+    }]
+  };
+  const response = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' }, body: JSON.stringify(body)
+  }), {});
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.stored, 0);
+  assert.equal(result.rejected.length, 1);
+  assert.equal(result.parseDiagnostics.priceNotFound, 3);
+  const event = repository.events.find((row) => row.eventType === 'trendyol.visible_batch.no_products_saved');
+  assert.ok(event);
+  assert.equal(event.details.rejected[0].reason, 'CURRENT_PRICE_INVALID');
+  assert.equal(event.details.parseDiagnostics.cardNotFound, 2);
+});
