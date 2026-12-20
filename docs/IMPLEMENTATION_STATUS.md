@@ -21,7 +21,7 @@ This status separates source implementation, automated checks, build artifacts, 
 | Android pairing, store settings and remote device preferences | IMPLEMENTED IN SOURCE / NOT DEVICE-TESTED | Keystore token, versioned store settings, per-device D1 preferences and two-way sync buttons; real phone/Telegram round-trip still required. |
 | Keep-screen-on | IMPLEMENTED / NOT DEVICE-TESTED | Applies only while the Android activity is visible; does not bypass Doze or provide 24/7 execution. |
 | Desktop viewport and page zoom | IMPLEMENTED / NOT DEVICE-TESTED | WebView user-agent/viewport and text zoom controls; retailer compatibility needs phone testing. |
-| Android debug APK | FINAL CI BUILD PENDING | APK will be taken only from the final CI run for this source revision; earlier APKs are obsolete for these changes. |
+| Android debug APK | PASS (CI debug build, package identity, signature, SHA-256 and artifact upload) | GitHub Actions run `50573314025`, commit `b901eafd691371b971d4059888ffd1556fa98f2c`; debug-signed test APK. Not a production-signed release. |
 | Persistent signed Android release | NOT PUBLISHED | Owner must create a permanent keystore and configure release secrets. |
 | Trendyol scanner adapter | NOT IMPLEMENTED / NOT READY | Profile remains FIXTURES_REQUIRED; automatic scan is disabled. |
 | Amazon TR / Hepsiburada / Teknosa / MediaMarkt scanners | NOT IMPLEMENTED / NOT READY | Source approval and dedicated adapters/fixtures/live checks are absent. |
@@ -56,6 +56,16 @@ Run npm run verify from the repository root. The verification pipeline now inclu
 - Operations configuration and deployment-script checks.
 
 The final counts and APK build outcome must be taken from the GitHub Actions run for the final source commit, not from earlier artifacts.
+
+Latest verified CI run for commit `b901eafd691371b971d4059888ffd1556fa98f2c`:
+- Node + Worker tests: 48/48 PASS.
+- Android static contracts: 58/58 PASS.
+- Cross-client control-center contracts: 64/64 PASS.
+- SQLite migration validation: PASS.
+- Operations checks: PASS.
+- Android Gradle debug APK build, package/signature validation, SHA-256 and upload: PASS.
+- Source and Worker server packages: PASS.
+
 
 ## Deployment and release boundaries
 
