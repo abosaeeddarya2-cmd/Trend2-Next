@@ -48,4 +48,19 @@ A modular multi-store price monitoring product consisting of an Android native b
 
 Implemented and tested in this baseline: domain settings validation, independent store profiles, custom browse-only profile creation in memory/API, route host checks, discount and history calculations, evidence validation, image-job gating, outbox state model, sequential once/continuous coordinator model, Worker API scaffold, Telegram Mini App store/settings/link management, device pair-code API source, Android Compose shell source.
 
-Not yet proven: D1 migration on Cloudflare, full Telegram signature/live owner auth in a deployed Worker, Android Gradle build, device pairing on a real phone, native settings schema parity for arbitrary future adapter-defined fields, scanner implementation/live store access, durable queue wiring, image worker, Telegram delivery, backup/restore, physical-device/Doze/resource tests, APK/AAB creation.
+Not yet proven: remote Cloudflare D1 deployment, live Telegram owner authorization/webhook/delivery, physical Android layout/touch/lifecycle and pairing, arbitrary future schema parity, retailer scanner adapters/live source access, durable scan queue and 24/7 runner, production image worker, encrypted backup/restore against a deployed D1 instance, device/Doze/resource endurance, and signed production APK release.
+
+
+## Control-center compatibility requirements
+
+The native Android overlay and Telegram Mini App must keep the same seven top-level sections and shared server data contracts:
+
+1. Control — execution state and device display controls. Scanner start remains disabled unless an approved runner and queue are deployed.
+2. Links — per-store HTTPS links, bulk add, labels, enable/disable, delete and explicit ordering.
+3. Offers — actual saved listings and confirmed latest-price evidence; empty state must not invent products or image thumbnails.
+4. Monitoring — live D1 counts, outbox states and event history.
+5. More — Worker health, device pairing/revocation, update flow and diagnostics.
+6. Backup — password-encrypted, authenticated export/import. Restore is merge-only, validates store ownership/origins/settings and never enables a scanner. Device tokens, Telegram credentials, pair codes and pending delivery queues are excluded.
+7. Stores — independent per-store schemas, settings, links, archive and restore.
+
+Browser and Android backup envelopes use PBKDF2-SHA256 with 310,000 iterations and AES-256-GCM, with the same field names and versioned envelope. Any schema change must update both clients and the cross-client control-center regression test.
