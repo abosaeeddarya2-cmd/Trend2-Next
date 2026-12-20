@@ -452,7 +452,8 @@ private fun Trend2Browser() {
             scope.launch {
                 try {
                     val result=withContext(Dispatchers.IO) {
-                        apiRequest(serverBase,"/api/v1/device/link-cursor/advance","POST",deviceToken,JSONObject().put("storeId",storeId))
+                        apiRequest(serverBase,"/api/v1/device/link-cursor/advance","POST",deviceToken,
+                            JSONObject().put("storeId",storeId).put("currentUrl",webView?.url ?: currentUrl))
                     }
                     val cursor=result.getJSONObject("cursor")
                     val target=cursor.optString("url")
@@ -467,6 +468,7 @@ private fun Trend2Browser() {
             }
             return
         }
+        if (action == "scan_stop") autoScanAfterNavigation = false
         if(action !in setOf("scan_start","scan_pause","scan_resume","scan_stop") || storeId!="trendyol") {
             acknowledgeRemoteCommand(commandId,"rejected","UNSUPPORTED_DEVICE_COMMAND"); return
         }
