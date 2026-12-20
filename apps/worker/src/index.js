@@ -416,9 +416,12 @@ export function createHandler({ repository, authorize }) {
       }
       if (url.pathname === '/api/v1/device/link-cursor' || url.pathname === '/api/v1/device/link-cursor/advance') {
         if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
-        const storeId = url.pathname.endsWith('/advance') ? (await readJson(request)).storeId : url.searchParams.get('storeId');
-        const cursor = url.pathname.endsWith('/advance')
-          ? await repository.advanceDeviceLinkCursor(actor.deviceId, storeId)
+        const advance = url.pathname.endsWith('/advance');
+        const body = advance ? await readJson(request) : null;
+        const storeId = advance ? body.storeId : url.searchParams.get('storeId');
+        const currentUrl = typeof body?.currentUrl === 'string' ? body.currentUrl.slice(0,2048) : null;
+        const cursor = advance
+          ? await repository.advanceDeviceLinkCursor(actor.deviceId, storeId, currentUrl)
           : await repository.getDeviceLinkCursor(actor.deviceId, storeId);
         return cursor.ok ? response({ ok: true, cursor }) : response(cursor, cursor.error === 'STORE_NOT_FOUND' ? 404 : 400);
       }
