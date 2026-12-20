@@ -325,7 +325,7 @@ export class D1StoreRepository {
     }
     try {
       const results = await this.db.batch([
-        this.db.prepare("DELETE FROM scan_sessions WHERE started_at < datetime('now','-7 days')"),
+        this.db.prepare("DELETE FROM scan_sessions WHERE julianday(started_at) < julianday('now','-7 days')"),
         this.db.prepare('INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?) ON CONFLICT(session_id) DO NOTHING')
           .bind(sessionId, deviceId, storeId, pageUrl, createdAt, createdAt),
         this.db.prepare('INSERT OR IGNORE INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)')
@@ -358,8 +358,12 @@ export class D1StoreRepository {
       statements.push(this.db.prepare('INSERT INTO listings(listing_key,store_id,listing_id,seller_key,variant_key,condition_key,currency,price_basis,title,canonical_url,image_url,first_seen_at,last_seen_at,parser_version,evidence_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(listing_key) DO UPDATE SET title=excluded.title,canonical_url=excluded.canonical_url,image_url=COALESCE(excluded.image_url,listings.image_url),last_seen_at=MAX(listings.last_seen_at,excluded.last_seen_at),parser_version=excluded.parser_version,evidence_hash=excluded.evidence_hash')
         .bind(row.listingKey,row.storeId,row.listingId,row.sellerKey,row.variantKey,row.condition,row.currency,row.priceBasis,
           row.title,row.productUrl,row.imageUrl,row.observedAt,row.observedAt,row.parserVersion,row.evidenceHash));
-      statements.push(this.db.prepare('INSERT OR IGNORE INTO price_observations(observation_id,listing_key,observed_at,price_minor,currency,price_basis,confirmed,evidence_json,parser_version) VALUES(?,?,?,?,?,?,?,?,?)')
-        .bind(row.observationId,row.listingKey,row.observedAt,row.currentPriceMinor,row.currency,row.priceBasis,row.confirmed ? 1 : 0,json(row.evidence),row.parserVersion));
+      // Keep unchanged price snapshots sparse: record a repeated price at most once per six hours.
+      // A changed price is still recorded immediately, preserving useful history while limiting D1 writes.
+      statements.push(this.db.prepare('INSERT OR IGNORE INTO price_observations(observation_id,listing_key,observed_at,price_minor,currency,price_basis,confirmed,evidence_json,parser_version) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM price_observations WHERE listing_key=? AND price_minor=? AND currency=? AND price_basis=? AND julianday(observed_at)>=julianday(?)-0.25)')
+        .bind(row.observationId,row.listingKey,row.observedAt,row.currentPriceMinor,row.currency,row.priceBasis,
+          row.confirmed ? 1 : 0,json(row.evidence),row.parserVersion,
+          row.listingKey,row.currentPriceMinor,row.currency,row.priceBasis,row.observedAt));
     }
     const results = await this.db.batch(statements);
     let inserted = 0;
