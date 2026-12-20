@@ -115,12 +115,14 @@ private fun Trend2Browser() {
     var bulkLinkUrls by remember { mutableStateOf("") }
     var bulkLinkLabels by remember { mutableStateOf("") }
     var linksMessage by remember { mutableStateOf("اختر المتجر ثم أضف روابط البحث، رابطًا في كل سطر.") }
+    var linksBusy by remember { mutableStateOf(false) }
     var remoteLinks by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var remoteListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var dashboardSummary by remember { mutableStateOf<JSONObject?>(null) }
     var serverEvents by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var backupPassword by remember { mutableStateOf("") }
     var backupStatus by remember { mutableStateOf("النسخ مشفر بكلمة مرور ويُحفظ على الجهاز.") }
+    var backupBusy by remember { mutableStateOf(false) }
     var scannerMessage by remember { mutableStateOf("لا يوجد Runner منشور؛ لن نعرض حالة بدء وهمية.") }
     var scannerBusy by remember { mutableStateOf(false) }
     var pendingBackupEnvelope by remember { mutableStateOf("") }
@@ -181,13 +183,16 @@ private fun Trend2Browser() {
         ActivityResultContracts.CreateDocument("application/vnd.trend2.backup")
     ) { uri ->
         val envelope = pendingBackupEnvelope
-        if (uri != null && envelope.isNotBlank()) scope.launch {
+        if (uri == null) {
+            if (envelope.isNotBlank()) backupStatus = "تم إلغاء اختيار مكان حفظ النسخة؛ لم يتم إنشاء ملف."
+        } else if (envelope.isNotBlank()) scope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { it.write(envelope.toByteArray(Charsets.UTF_8)) }
                         ?: error("BACKUP_DESTINATION_UNAVAILABLE")
                 }
-                backupStatus = "تم حفظ النسخة المشفرة. احتفظ بكلمة المرور لاستعادتها."
+                pendingBackupEnvelope = ""
+                backupStatus = "تم حفظ النسخة المشفرة بنجاح. احتفظ بكلمة المرور لاستعادتها."
                 recordBrowserEvent("تم إنشاء نسخة إعدادات مشفرة")
             } catch (error: Exception) { backupStatus = "فشل حفظ النسخة: ${error.message}" }
         }
@@ -573,23 +578,56 @@ private fun Trend2Browser() {
                                     scope.launch {
                                         val urls = bulkLinkUrls.lines().map { it.trim() }.filter { it.isNotBlank() }
                                         val labels = bulkLinkLabels.lines().map { it.trim() }
+                                        val targetStore = selectedStore
+                                        val targetStoreId = targetStore.id
+                                        val apiBase = serverBase
+                                        val token = deviceToken
                                         if (urls.isEmpty()) { linksMessage = "أدخل رابطًا واحدًا على الأقل."; return@launch }
                                         if (urls.size > 50) { linksMessage = "الحد الأقصى 50 رابطًا في العملية الواحدة."; return@launch }
-                                        if (serverBase.isBlank() || deviceToken.isNullOrBlank()) { linksMessage = "اربط الجهاز بالخادم أولًا."; return@launch }
-                                        linksMessage = "جارٍ التحقق والحفظ…"
-                                        var saved = 0; val errors = mutableListOf<String>()
-                                        for ((index, url) in urls.withIndex()) {
+                                        if (apiBase.isBlank() || token.isNullOrBlank()) { linksMessage = "اربط الجهاز بالخادم أولًا من قسم المزيد."; return@launch }
+                                        val allowedHosts = targetStore.origins.mapNotNull { origin ->
+                                            try { URI(origin).host?.lowercase() } catch (_: Exception) { null }
+                                        }.toSet()
+                                        linksBusy = true
+                                        linksMessage = "جارٍ تحليل الروابط والتحقق من نطاق " + targetStore.name + " ثم الحفظ…"
+                                        var saved = 0
+                                        val errors = mutableListOf<String>()
+                                        try {
+                                            for ((index, rawUrl) in urls.withIndex()) {
+                                                try {
+                                                    val uri = URI(rawUrl)
+                                                    require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null &&
+                                                        (uri.port == -1 || uri.port == 443)) { "رابط HTTPS غير صالح أو غير آمن" }
+                                                    require(uri.host.lowercase() in allowedHosts) { "النطاق لا يطابق المتجر المحدد" }
+                                                    val normalizedUrl = uri.toASCIIString().substringBefore("#")
+                                                    val body = JSONObject().put("url", normalizedUrl).put("label", labels.getOrNull(index) ?: "")
+                                                    withContext(Dispatchers.IO) {
+                                                        apiRequest(apiBase, "/api/v1/stores/$targetStoreId/links", "POST", token, body)
+                                                    }
+                                                    saved++
+                                                } catch (error: Exception) {
+                                                    errors += "السطر " + (index + 1) + ": " + (error.message ?: "فشل التحقق")
+                                                }
+                                            }
+                                            linksMessage = "حُفظ $saved من " + urls.size + " رابطًا." +
+                                                if (errors.isEmpty()) "" else " تعذّر " + errors.size + ": " + errors.take(5).joinToString("؛ ")
+                                            if (saved > 0) bulkLinkUrls = ""
                                             try {
-                                                val body = JSONObject().put("url", url).put("label", labels.getOrNull(index) ?: "")
-                                                withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/stores/" + selectedStore.id + "/links", "POST", deviceToken, body) }
-                                                saved++
-                                            } catch (error: Exception) { errors += "سطر " + (index + 1) + ": " + error.message }
+                                                remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(apiBase, token, targetStoreId) }
+                                                if (saved > 0) linksMessage += " وتم تحديث القائمة من الخادم."
+                                            } catch (refreshError: Exception) {
+                                                linksMessage += " لكن تعذّر تحديث القائمة بعد الحفظ: " + (refreshError.message ?: "خطأ اتصال")
+                                            }
+                                        } finally {
+                                            linksBusy = false
                                         }
-                                        linksMessage = "حُفظ " + saved + " من " + urls.size + " رابطًا." + if (errors.isEmpty()) "" else " " + errors.take(3).joinToString("؛ ")
-                                        remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStore.id) }
-                                        if (saved > 0) bulkLinkUrls = ""
                                     }
-                                }, enabled = !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) { Text("تحليل الروابط وحفظها") }
+                                }, enabled = !linksBusy && !deviceToken.isNullOrBlank() && serverBase.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (linksBusy) "جارٍ تحليل الروابط والحفظ…" else "تحليل الروابط وحفظها")
+                                }
+                                if (deviceToken.isNullOrBlank() || serverBase.isBlank()) {
+                                    Text("أضف الروابط بعد إقران الجهاز بالخادم من قسم «المزيد».", color = Orange, style = MaterialTheme.typography.labelSmall)
+                                }
                                 Text(linksMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 Text("روابط محفوظة: " + remoteLinks.size, color = Color.White, fontWeight = FontWeight.Bold)
                                 if (remoteLinks.isEmpty()) Text("لا توجد روابط محملة لهذا المتجر.", color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -746,17 +784,25 @@ private fun Trend2Browser() {
                                 OutlinedTextField(value = backupPassword, onValueChange = { backupPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("كلمة مرور النسخة — 12 حرفًا على الأقل") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                                 Button(onClick = {
                                     scope.launch {
+                                        if (backupBusy) return@launch
                                         if (backupPassword.length < 12) { backupStatus = "استخدم كلمة مرور من 12 حرفًا على الأقل."; return@launch }
-                                        if (serverBase.isBlank() || deviceToken.isNullOrBlank()) { backupStatus = "اربط الجهاز بالخادم أولًا."; return@launch }
+                                        if (serverBase.isBlank() || deviceToken.isNullOrBlank()) { backupStatus = "اربط الجهاز بالخادم أولًا من قسم المزيد."; return@launch }
+                                        backupBusy = true
                                         try {
                                             backupStatus = "جارٍ استخراج بيانات الخادم وتشفيرها…"
                                             val export = withContext(Dispatchers.IO) { apiRequest(serverBase, "/api/v1/backup/export", "GET", deviceToken) }
+                                            require(export.has("backup")) { "BACKUP_DATA_MISSING" }
                                             pendingBackupEnvelope = withContext(Dispatchers.IO) { encryptBackupEnvelope(export.getJSONObject("backup").toString(), backupPassword) }
                                             exportBackupLauncher.launch("Trend2-Next-Backup.trend2backup")
-                                        } catch (error: Exception) { backupStatus = "فشل إنشاء النسخة: " + error.message }
+                                            backupStatus = "تم تجهيز النسخة المشفرة. اختر مكان حفظ الملف."
+                                        } catch (error: Exception) {
+                                            backupStatus = "فشل إنشاء النسخة: " + (error.message ?: "خطأ غير معروف")
+                                        } finally { backupBusy = false }
                                     }
-                                }, enabled = !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) { Text("حفظ نسخة احتياطية مشفرة") }
-                                OutlinedButton(onClick = { importBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "application/vnd.trend2.backup")) }, enabled = !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) { Text("استعادة نسخة احتياطية") }
+                                }, enabled = !backupBusy && !deviceToken.isNullOrBlank() && serverBase.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (backupBusy) "جارٍ إنشاء النسخة…" else "حفظ نسخة احتياطية مشفرة")
+                                }
+                                OutlinedButton(onClick = { importBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "application/vnd.trend2.backup")) }, enabled = !backupBusy && !deviceToken.isNullOrBlank() && serverBase.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("استعادة نسخة احتياطية") }
                                 Text(backupStatus, color = Muted, style = MaterialTheme.typography.labelSmall)
                             }
                             "stores" -> {
@@ -896,12 +942,15 @@ private fun Trend2Browser() {
                     scope.launch {
                         syncMessage = "جارٍ إقران الجهاز…"
                         try {
-                            val token = withContext(Dispatchers.IO) { enrollDevice(base, code) }
+                            val normalizedBase = validateApiBase(base)
+                            withContext(Dispatchers.IO) { checkWorkerHealth(normalizedBase) }
+                            val token = withContext(Dispatchers.IO) { enrollDevice(normalizedBase, code) }
+                            val remote = withContext(Dispatchers.IO) { fetchRemoteStores(normalizedBase, token) }
+                            val synced = withContext(Dispatchers.IO) { syncPendingStoreProfiles(context, normalizedBase, token, remote) }
+                            // Persist only after the new device session can read its store catalog.
                             DeviceTokenVault(context).save(token)
-                            context.getSharedPreferences("trend2_server", 0).edit().putString("base", base.trimEnd('/')).apply()
-                            serverBase = base.trimEnd('/'); deviceToken = token
-                            val remote = withContext(Dispatchers.IO) { fetchRemoteStores(serverBase, token) }
-                            val synced = withContext(Dispatchers.IO) { syncPendingStoreProfiles(context, serverBase, token, remote) }
+                            context.getSharedPreferences("trend2_server", 0).edit().putString("base", normalizedBase).apply()
+                            serverBase = normalizedBase; deviceToken = token
                             stores = synced.profiles
                             syncConflictIds = synced.conflicts
                             syncMessage = when {
@@ -1411,6 +1460,14 @@ private fun decryptBackupEnvelope(envelopeText: String, password: String): Strin
         "BACKUP_DATA_INVALID"
     }
     return text
+}
+
+private fun checkWorkerHealth(base: String): JSONObject {
+    val health = apiRequest(base, "/health", "GET")
+    require(health.optBoolean("databaseConfigured", false)) {
+        "قاعدة D1 غير مرتبطة بالخادم (DATABASE_BINDING_MISSING). اربط DB وشغّل جميع migrations ثم أعد المحاولة."
+    }
+    return health
 }
 
 private fun enrollDevice(base: String, code: String): String {
