@@ -733,7 +733,11 @@ private fun Trend2Browser() {
                                                             cursor.optInt("position") + " من " + cursor.optInt("total")
                                                     }
                                                     autoScanAfterNavigation = true
-                                                    withContext(Dispatchers.Main.immediate) { webView?.loadUrl(target) }
+                                                    autoScanStartInFlight = false
+                                                    withContext(Dispatchers.Main.immediate) {
+                                                        webView?.loadUrl(target)
+                                                        armAutoScanWatchdog()
+                                                    }
                                                 }
                                             } catch (nextError: Exception) {
                                                 autoScanAfterNavigation = false
@@ -1239,9 +1243,9 @@ private fun Trend2Browser() {
                                         }, enabled = scannerBusy, modifier = Modifier.fillMaxWidth()) { Text("إيقاف Hunter") }
                                         Text(scannerMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                         Text("المتجر الحالي: " + selectedStore.name + " · فحص مرئي يدوي فقط · 100 منتج كحد للجلسة", color = Muted, style = MaterialTheme.typography.labelSmall)
-                                        Text("حالة اعتماد التشغيل المجدول: " + readinessArabic(selectedStore.readiness), color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        Text("جاهزية التشغيل المجدول فقط: " + readinessArabic(selectedStore.readiness), color = Muted, style = MaterialTheme.typography.labelSmall)
                                         if (selectedStore.readiness == "FIXTURES_REQUIRED") {
-                                            Text("هذا الاعتماد يخص التشغيل المجدول فقط؛ الفحص اليدوي يظل متاحًا أثناء بقاء Trendyol والتطبيق ظاهرين على الشاشة.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                            Text("هذه الحالة لا تمنع الفحص اليدوي. ابدأ الفحص ما دامت صفحة Trendyol والتطبيق ظاهرين على الشاشة.", color = Muted, style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
                                 }
@@ -1342,12 +1346,14 @@ private fun Trend2Browser() {
                                                 val target = cursor.optString("url")
                                                 require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
                                                 autoScanAfterNavigation = true
+                                                autoScanStartInFlight = false
                                                 scannerMessage = "جارٍ فتح الرابط المحفوظ " + cursor.optInt("position") +
                                                     " من " + cursor.optInt("total") + " لبدء الفحص تلقائيًا…"
                                                 linkCursorMessage = scannerMessage
                                                 withContext(Dispatchers.Main.immediate) {
                                                     require(webView != null) { "WEBVIEW_NOT_READY" }
                                                     webView?.loadUrl(target)
+                                                    armAutoScanWatchdog()
                                                 }
                                             } catch (error: Exception) {
                                                 autoScanAfterNavigation = false
