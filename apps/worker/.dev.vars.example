@@ -1,0 +1,7 @@
+# Local Wrangler development only. Never commit real values.
+TELEGRAM_BOT_TOKEN=replace_me
+TELEGRAM_WEBHOOK_SECRET=replace_with_at_least_32_random_url_safe_characters
+OWNER_TELEGRAM_IDS=replace_with_numeric_telegram_user_id
+MINI_APP_URL=https://your-worker.example.workers.dev
+# Optional Telegram delivery fallback. Prefer explicit per-alert chatId in production.
+TELEGRAM_CHAT_ID=
