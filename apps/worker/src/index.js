@@ -1,7 +1,7 @@
 import { D1StoreRepository } from './repository.js';
 import { verifyTelegramInitData } from './auth.js';
 import { validatePriceEvidence } from '../../../packages/core/src/evidence.js';
-import { canonicalListingKey, evaluateAdvertisedDiscount } from '../../../packages/core/src/pricing.js';
+import { canonicalListingKey, evaluateAdvertisedDiscount, evaluatePriceDrop } from '../../../packages/core/src/pricing.js';
 
 const seededDatabases = new WeakSet();
 
@@ -183,7 +183,7 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
     const evidence = { ...identity, storeId: 'trendyol', referencePriceMinor, advertisedDiscountPercent,
       pageUrl: parsedPageUrl.origin + parsedPageUrl.pathname, productUrl: parsedProductUrl.href.split('#')[0], observedAt: new Date(observedMs).toISOString() };
     let qualification = { qualified: false, status: 'UNKNOWN', reason: 'PRICE_PAIR_MISSING' };
-    if (referencePriceMinor != null) qualification = evaluateAdvertisedDiscount({
+    if (store.settings.monitorMode !== 'price_history_drop' && referencePriceMinor != null) qualification = evaluateAdvertisedDiscount({
       currentPriceMinor: identity.currentPriceMinor, referencePriceMinor, advertisedDiscountPercent, currency: identity.currency,
     }, { minimumDiscountPercent: Number(store.settings.minimumDiscountPercent ?? 70),
       discountEvidence: store.settings.discountEvidence ?? 'price_pair_and_badge',
@@ -198,7 +198,26 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
       condition: identity.condition, currency: identity.currency, priceBasis: identity.priceBasis, title: identity.title,
       productUrl: evidence.productUrl, imageUrl, observedAt: evidence.observedAt, parserVersion, evidenceHash, observationId,
       currentPriceMinor: identity.currentPriceMinor, confirmed: true, evidence });
-    if (qualification.qualified) deals.push({ listingKey, observationId, evidence, qualification });
+    if (qualification.qualified) deals.push({ listingKey, observationId, evidence, qualification, alertType: 'ADVERTISED_DISCOUNT' });
+  }
+  if (rows.length && store.settings.monitorMode === 'price_history_drop') {
+    const historyDays = Math.max(1, Math.min(3650, Number(store.settings.historyDays ?? 90)));
+    const history = await repository.getPriceHistoryForListings(
+      rows.map((row) => row.listingKey), new Date(now - historyDays * 86400000).toISOString()
+    );
+    for (const row of rows) {
+      const current = {
+        storeId: row.storeId, listingId: row.listingId, sellerKey: row.sellerKey, variantKey: row.variantKey,
+        condition: row.condition, currency: row.currency, priceBasis: row.priceBasis,
+        priceMinor: row.currentPriceMinor, observedAt: Date.parse(row.observedAt), confirmed: true,
+      };
+      const qualification = evaluatePriceDrop(current, history, {
+        historyDays, baselinePolicy: store.settings.baselinePolicy ?? 'highest_confirmed_in_window',
+        minimumDropPercent: Number(store.settings.minimumDropPercent ?? 5),
+        minimumDropAmountMinor: Number(store.settings.minimumDropAmountMinor ?? 1000),
+      });
+      if (qualification.qualified) deals.push({ listingKey: row.listingKey, observationId: row.observationId, evidence: row.evidence, qualification, alertType: 'PRICE_DROP' });
+    }
   }
   if (!rows.length) {
     const completed = await repository.markVisibleScanBatchCompleted({ sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, payloadHash });
@@ -211,15 +230,21 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
   if (store.settings.notificationsEnabled !== false) {
     for (const deal of deals) {
       if (quiet) { suppressed++; continue; }
-      const evidence = deal.evidence; const discount = Math.floor(deal.qualification.calculatedDiscountPercent);
-      const fingerprint = await sha256Hex(['trendyol-visible-deal', deal.listingKey, evidence.currentPriceMinor, evidence.referencePriceMinor, discount].join('|'));
+      const evidence = deal.evidence;
+      const isPriceDrop = deal.alertType === 'PRICE_DROP';
+      const percent = Math.floor(isPriceDrop ? deal.qualification.percentDrop : deal.qualification.calculatedDiscountPercent);
+      const referencePriceMinor = isPriceDrop ? deal.qualification.baselinePriceMinor : evidence.referencePriceMinor;
+      const fingerprint = await sha256Hex(['trendyol-visible-deal', deal.alertType, deal.listingKey, evidence.currentPriceMinor, referencePriceMinor, percent].join('|'));
       const chatId = String(env.TELEGRAM_CHAT_ID || actor.userId || '');
       const payload = { chatId, title: evidence.title, storeName: 'Trendyol',
-        currentPrice: formatTryMinor(evidence.currentPriceMinor), previousPrice: formatTryMinor(evidence.referencePriceMinor),
-        discountPercent: discount, productUrl: evidence.productUrl,
-        text: '🔥 Trendyol — خصم مؤكد ' + discount + '%\n' + evidence.title +
-          '\nالسعر الحالي: ' + formatTryMinor(evidence.currentPriceMinor) +
-          '\nالسعر السابق: ' + formatTryMinor(evidence.referencePriceMinor) + '\n' + evidence.productUrl };
+        alertType: deal.alertType,
+        currentPrice: formatTryMinor(evidence.currentPriceMinor), previousPrice: formatTryMinor(referencePriceMinor),
+        discountPercent: isPriceDrop ? null : percent,
+        priceDropPercent: isPriceDrop ? percent : null,
+        productUrl: evidence.productUrl,
+        text: (isPriceDrop ? '📉 Trendyol — هبوط سعر مؤكد ' : '🔥 Trendyol — خصم مؤكد ') + percent + '%\\n' + evidence.title +
+          '\\nالسعر الحالي: ' + formatTryMinor(evidence.currentPriceMinor) +
+          '\\nالسعر المرجعي: ' + formatTryMinor(referencePriceMinor) + '\\n' + evidence.productUrl };
       const queued = await enqueueQualifiedAlert(repository, env.DELIVERY_QUEUE, { eventId: 'trendyol_' + fingerprint,
         idempotencyKey: 'trendyol_' + fingerprint, listingKey: deal.listingKey, payload });
       if (queued.queued) enqueued++; else if (queued.persisted) queuePending++;
