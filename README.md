@@ -8,6 +8,12 @@ The source tree, Cloudflare server package and an Android **debug APK** have bee
 
 This is **not yet a production price-monitoring release**. There are no production retailer scanner adapters, no approved/live price sources, no Cloudflare deployment, no live Telegram webhook and no physical-device test. The debug APK is for testing; it is not a persistent-key signed production release.
 
+## Seven-section control center
+
+The Android overlay and Telegram Mini App are being aligned around the same seven sections: Control, Links, Offers, Monitoring, More, Backup and Stores. Both clients use the shared Worker APIs for per-store links, saved listings, D1 monitoring counters, owner-scoped event history and encrypted backup export/restore. See [docs/CONTROL_CENTER_PARITY.md](docs/CONTROL_CENTER_PARITY.md) for the contract and limitations.
+
+The current UI does not imply an operational scanner: retailer adapters, approved source routes, a scan runner/queue and a production image worker are still not implemented. Scan controls remain closed. "Keep screen on" only applies while the Android activity is visible; it is not a 24/7 background guarantee.
+
 ## Dynamic store administration
 
 The Android shell and Mini App read store definitions and setting fields from a versioned registry/schema. Every store gets an independent settings profile and can be configured, disabled, or archived without rebuilding the Android shell. A new store can be added as a `BROWSE_ONLY` profile from the Telegram Mini App. Android can refresh the registry without reinstalling.
