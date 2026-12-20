@@ -1301,10 +1301,15 @@ private fun Trend2Browser() {
                                     scope.launch {
                                         try {
                                             val localPending = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStore.id) }
-                                            remoteListings = if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
-                                                val remote = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStore.id) }
-                                                mergeLocalPendingListings(remote, localPending)
-                                            } else localPending
+                                            remoteListings = localPending
+                                            if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
+                                                try {
+                                                    val remote = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStore.id) }
+                                                    remoteListings = mergeLocalPendingListings(remote, localPending)
+                                                } catch (remoteError: Exception) {
+                                                    updateMessage = "تعذر تحديث الخادم؛ بقيت النتائج المحلية ظاهرة: " + remoteError.message
+                                                }
+                                            }
                                         } catch (error: Exception) { updateMessage = "تعذر تحديث النتائج: " + error.message }
                                     }
                                 }, enabled = true, modifier = Modifier.fillMaxWidth()) { Text("تحديث النتائج المحلية / الخادم") }
@@ -1674,9 +1679,12 @@ private fun Trend2Browser() {
                                     failed
                                 }
                                 if (selectedPanelTab == "offers") {
-                                    val remoteListingsNow = withContext(Dispatchers.IO) { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
                                     val localListingsNow = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
-                                    remoteListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
+                                    remoteListings = localListingsNow
+                                    try {
+                                        val remoteListingsNow = withContext(Dispatchers.IO) { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
+                                        remoteListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
+                                    } catch (_: Exception) { }
                                 }
                                 stores = synced.profiles
                                 remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
@@ -1719,9 +1727,12 @@ private fun Trend2Browser() {
                                 failed
                             }
                             if (selectedPanelTab == "offers") {
-                                val remoteListingsNow = withContext(Dispatchers.IO) { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
                                 val localListingsNow = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
-                                remoteListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
+                                remoteListings = localListingsNow
+                                try {
+                                    val remoteListingsNow = withContext(Dispatchers.IO) { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
+                                    remoteListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
+                                } catch (_: Exception) { }
                             }
                             stores = synced.profiles
                             syncConflictIds = synced.conflicts
