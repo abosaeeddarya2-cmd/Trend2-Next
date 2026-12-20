@@ -449,6 +449,7 @@
           } else {
             state.ignored.add(id);
             state.unresolved.set(id,reason);
+            if (state.unresolvedSamples.length < 12) state.unresolvedSamples.push({listingId:id,reason:reason,url:String(anchor.href || anchor.getAttribute('href') || '').slice(0,180)});
           }
         }
 
@@ -508,7 +509,7 @@
     }
     state.uploadFailed = buffer.length;
     state.running = false;
-    event('finished',Object.assign({reason:state.reason || 'COMPLETED',uploadError:state.uploadError || ''},progressPayload(state)));
+    event('finished',Object.assign({reason:state.reason || 'COMPLETED',uploadError:state.uploadError || '',unresolvedSamples:state.unresolvedSamples},progressPayload(state)));
     cleanup();
   }
   function start(options) {
@@ -530,7 +531,7 @@
     run = {
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
       speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps,maxDurationMs:duration,
-      startedAt:Date.now(),lastNewProductAt:Date.now(),discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),scanned:0,extracted:0,stored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
+      startedAt:Date.now(),lastNewProductAt:Date.now(),discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,extracted:0,stored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
     document.addEventListener('visibilitychange',onVisibilityChange);
     event('started',{sessionId:run.sessionId,speedLevel:speed,maxProducts:maxProducts,maxScrollSteps:maxSteps});
