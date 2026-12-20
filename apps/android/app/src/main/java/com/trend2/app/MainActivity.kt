@@ -546,8 +546,8 @@ private fun Trend2Browser() {
             return
         }
         val options=JSONObject().put("speedLevel",settings.optInt("speedLevel",5).coerceIn(1,10))
-            .put("maxProducts",100).put("maxScrollSteps",10).put("maxDurationMs",120000)
-            .put("minimumDiscountPercent",settings.optDouble("minimumDiscountPercent",70.0).coerceIn(0.0,99.9))
+            .put("maxScrollSteps",10).put("maxDurationMs",120000)
+            .put("minimumDiscountPercent",settings.optDouble("minimumDiscountPercent",70.0).coerceIn(0.0, 100.0))
             .put("applyDiscountThreshold",settings.optString("monitorMode","advertised_discount") == "advertised_discount")
         val safe=JSONObject.quote(options.toString())
         val js=when(action) {
@@ -1075,8 +1075,8 @@ private fun Trend2Browser() {
                                             val profile = stores.firstOrNull { it.id == "trendyol" }
                                             val settings = runCatching { JSONObject(profile?.settingsJson ?: "{}") }.getOrDefault(JSONObject())
                                             val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
-                                                .put("maxProducts", 100).put("maxScrollSteps", 10).put("maxDurationMs", 120000)
-                                                .put("minimumDiscountPercent", settings.optDouble("minimumDiscountPercent",70.0).coerceIn(0.0,99.9))
+                                                .put("maxScrollSteps", 10).put("maxDurationMs", 120000)
+                                                .put("minimumDiscountPercent", settings.optDouble("minimumDiscountPercent",70.0).coerceIn(0.0, 100.0))
                                                 .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
                                             val safeOptions = JSONObject.quote(options.toString())
                                             view?.evaluateJavascript(scannerScript) {
@@ -1258,8 +1258,8 @@ private fun Trend2Browser() {
                                                     scannerBusy = true
                                                     scannerMessage = "جارٍ بدء فحص الصفحة الظاهرة…"
                                                     val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
-                                                        .put("maxProducts", 100).put("maxScrollSteps", 10).put("maxDurationMs", 120000)
-                                                        .put("minimumDiscountPercent", settings.optDouble("minimumDiscountPercent",70.0).coerceIn(0.0,99.9))
+                                                        .put("maxScrollSteps", 10).put("maxDurationMs", 120000)
+                                                        .put("minimumDiscountPercent", settings.optDouble("minimumDiscountPercent",70.0).coerceIn(0.0, 100.0))
                                                         .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
                                                     val safeOptions = JSONObject.quote(options.toString())
                                                     webView?.evaluateJavascript(
@@ -1288,7 +1288,7 @@ private fun Trend2Browser() {
                                             scannerMessage = "تم إرسال أمر الإيقاف."
                                         }, enabled = scannerBusy, modifier = Modifier.fillMaxWidth()) { Text("إيقاف Hunter") }
                                         Text(scannerMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
-                                        Text("المتجر الحالي: " + selectedStore.name + " · فحص مرئي يدوي فقط · 100 منتج كحد للجلسة", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        Text("المتجر الحالي: " + selectedStore.name + " · فحص مرئي يدوي فقط · بلا حد ثابت لعدد المنتجات · حد التمرير والوقت فقط", color = Muted, style = MaterialTheme.typography.labelSmall)
                                         Text("جاهزية التشغيل المجدول فقط: " + readinessArabic(selectedStore.readiness), color = Muted, style = MaterialTheme.typography.labelSmall)
                                         if (selectedStore.readiness == "FIXTURES_REQUIRED") {
                                             Text("هذه الحالة لا تمنع الفحص اليدوي. ابدأ الفحص ما دامت صفحة Trendyol والتطبيق ظاهرين على الشاشة.", color = Muted, style = MaterialTheme.typography.labelSmall)
