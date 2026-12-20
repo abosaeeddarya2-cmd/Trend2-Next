@@ -6,6 +6,15 @@ import { BUILTIN_STORES } from '../../../packages/core/src/catalog.js';
 
 class FakeRepository extends StoreProfileRepository {
   constructor() { super(BUILTIN_STORES); this.links = new Map(); this.pairCodes = new Map(); this.devices = new Map(); this.telegramUpdates = new Map(); this.outbox = new Map(); }
+  async createTemporaryBackupDownload(owner, fileName, content) {
+    const downloadId = '12345678-1234-4234-8234-123456789012'; const token = 'a'.repeat(64);
+    this.backupDownloads ??= new Map(); this.backupDownloads.set(downloadId, { owner, fileName, content, token });
+    return { ok: true, downloadId, token, fileName, expiresAt: new Date(Date.now() + 600000).toISOString() };
+  }
+  async getTemporaryBackupDownload(id, token) {
+    const item = this.backupDownloads?.get(id);
+    return item && item.token === token ? { fileName: item.fileName, content: item.content } : null;
+  }
   async createBackupSnapshot(actorId) { return { format: 'trend2-next-backup', schemaVersion: 1, createdAt: new Date().toISOString(), owner: String(actorId), stores: [], links: [], listings: [], observations: [], events: [], excluded: ['device tokens','delivery outbox'] }; }
   async restoreBackupSnapshot(snapshot) {
     if (!snapshot || snapshot.format !== 'trend2-next-backup' || snapshot.schemaVersion !== 1) return { ok: false, error: 'BACKUP_FORMAT_OR_LIMIT_INVALID' };
@@ -299,6 +308,27 @@ test('scan command is blocked unless store is actually SCAN_READY and enabled', 
   const result = await call('/api/v1/commands', { method: 'POST', body: JSON.stringify({ action: 'scan_start', storeId: 'trendyol' }) });
   assert.equal(result.status, 409);
   assert.equal((await result.json()).error, 'STORE_NOT_SCAN_READY');
+});
+
+test('encrypted backup download uses a token-protected HTTPS attachment URL', async () => {
+  const repository = new FakeRepository();
+  const handler = createHandler({ repository, authorize: async () => ({ ok: true, userId: '100' }) });
+  const envelope = { format: 'trend2-next-encrypted-backup', version: 1, kdf: 'PBKDF2-SHA256', iterations: 310000,
+    cipher: 'AES-256-GCM', salt: 'AAAAAAAAAAAAAAAAAAAAAA==', iv: 'AAAAAAAAAAAAAAAA', ciphertext: 'AAAAAAAAAAAAAAAAAAAAAA==' };
+  const prepared = await handler(new Request('https://worker.example/api/v1/backup/downloads', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ envelope })
+  }), {});
+  assert.equal(prepared.status, 201);
+  const metadata = await prepared.json();
+  assert.equal(metadata.url.startsWith('https://worker.example/api/v1/backup/downloads/'), true);
+  const file = await handler(new Request(metadata.url), {});
+  assert.equal(file.status, 200);
+  assert.equal(file.headers.get('content-type'), 'application/vnd.trend2.backup');
+  assert.equal(file.headers.get('content-disposition'), 'attachment; filename="' + metadata.fileName + '"');
+  assert.equal(file.headers.get('access-control-allow-origin'), 'https://web.telegram.org');
+  assert.equal(await file.text(), JSON.stringify(envelope));
+  const invalid = await handler(new Request(metadata.url.replace(/a{64}$/,'b'.repeat(64))), {});
+  assert.equal(invalid.status, 404);
 });
 
 test('even approved scan command is rejected until a dedicated runner is implemented', async () => {
