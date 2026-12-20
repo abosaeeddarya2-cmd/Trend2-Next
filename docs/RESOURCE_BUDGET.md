@@ -14,6 +14,7 @@ The Trendyol proof-of-concept scans only the search/category page that the user 
 | Batches per session | No cumulative batch ceiling | Each batch is limited to 10 products; duplicate batch IDs remain idempotent |
 | Products per API batch | 10 | Worker request validation and D1 batch validation |
 | API request body | 32 KiB | Worker bounded JSON reader |
+| Android offline pending scan outbox | 8 MiB total serialized queue | No cumulative batch/product count cap; prevents unbounded SharedPreferences growth |
 | Page scroll steps per run | 10 | Client runner hard cap |
 | Product-link anchor candidates inspected per scan pass | 1,200 | Client-side per-step cap |
 | Lazy-loaded card retries | Up to 5 attempts | Bounded backoff of 700 / 1,300 / 2,100 / 3,200 ms; one attempt per product ID per DOM pass |
@@ -33,6 +34,8 @@ The scanner stops when the user stops it, the WebView page becomes hidden, navig
 ## Server-enforced session budget
 
 `0004_scan_session_budgets.sql` originally imposed 100 products and 10 batches per session. Migration `0007_unbounded_scan_session_products.sql` upgrades existing D1 databases and removes those cumulative ceilings while preserving session/device/store/page identity checks, a 180-second session age, duplicate-batch idempotency, SHA-256 payload hashes, and `reserved`/`completed` retry states. Each request remains limited to 10 products and 32 KiB. Session rows older than seven days are pruned when a new session begins. Product and batch counters remain diagnostic totals, not stop limits.
+
+The Android local-first outbox has no fixed pending-batch count ceiling. It retains unacknowledged batches up to 8 MiB of serialized queue data; each individual batch remains at most 32 KiB and 10 products. This is a storage-size guard, not a per-session product cap. Backup restore applies the same byte-size and per-batch validation.
 
 The authenticated device is still a client. The Worker validates the claimed page mode, URL, timestamp, product identity, price context and source host, but cannot cryptographically prove what pixels were visible on the physical screen. Physical-device tests remain required.
 
@@ -54,7 +57,7 @@ Before introducing multi-link scheduling, image fetching, a server runner or hig
 ## 2026-12-20 — Offline result display and bounded sync
 
 - No additional Worker browser jobs or store fetch jobs were introduced.
-- Offline results are read from the existing local scan outbox. Each sync/read request is paged in bounded groups of up to 10 batches; this is a transfer/page size, not a per-session ceiling. A session can continue producing additional batches while the foreground runner remains within its time and scroll budgets.
+- Offline results are read from the existing local scan outbox, bounded by 8 MiB of pending serialized data rather than a batch-count limit. UI can display up to 250 pending batches per read; network sync remains paged in small groups. This is a transfer/storage safeguard, not a per-session product ceiling.
 - Pairing/manual sync may upload pending batches through the existing bounded Worker endpoint; no scheduled sync or background polling was added by this repair.
 - Local result merge is in-memory only; server traffic occurs only when the user has paired the device and the existing foreground sync action runs.
 
