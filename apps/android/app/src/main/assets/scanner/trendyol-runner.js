@@ -589,7 +589,7 @@
           var reason = result && result.reason || 'CARD_PARSE_FAILED';
           state.lastFailureReason = reason;
           var firstSeen = state.discoveredAt.get(id) || state.startedAt;
-          if (attemptNo < 9 && now - firstSeen < 30000) {
+          if (attemptNo < 5 && now - firstSeen < 30000) {
             var retryDelays = [700,1300,2100,3200];
             state.nextAttemptAt.set(id,now + retryDelays[Math.min(attemptNo - 1,retryDelays.length - 1)]);
           } else {
