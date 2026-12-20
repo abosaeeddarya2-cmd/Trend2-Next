@@ -272,6 +272,7 @@ private fun Trend2Browser() {
                         ?: error("BACKUP_DESTINATION_UNAVAILABLE")
                 }
                 pendingBackupEnvelope = ""
+                backupPassword = ""
                 backupStatus = "تم حفظ النسخة المشفرة بنجاح. احتفظ بكلمة المرور لاستعادتها."
                 recordBrowserEvent("تم إنشاء نسخة إعدادات مشفرة")
             } catch (error: Exception) { backupStatus = "فشل حفظ النسخة: ${error.message}" }
@@ -322,14 +323,21 @@ private fun Trend2Browser() {
                 val savedLogs = backup.optJSONArray("browserLogs")
                 if (savedLogs != null) browserLogs = (0 until savedLogs.length()).mapNotNull { savedLogs.optString(it).takeIf(String::isNotBlank) }.takeLast(200)
                 val remoteBackup = backup.optJSONObject("remoteBackup")
+                var remoteRestorePending = remoteBackup != null
                 if (remoteBackup != null && !serverBase.isBlank() && !deviceToken.isNullOrBlank()) {
-                    withContext(Dispatchers.IO) {
-                        apiRequest(serverBase, "/api/v1/backup/restore", "POST", deviceToken, JSONObject().put("backup", remoteBackup))
-                    }
+                    try {
+                        withContext(Dispatchers.IO) {
+                            apiRequest(serverBase, "/api/v1/backup/restore", "POST", deviceToken, JSONObject().put("backup", remoteBackup))
+                        }
+                        remoteRestorePending = false
+                    } catch (_: Exception) { remoteRestorePending = true }
                 }
-                backupStatus = if (remoteBackup != null && (serverBase.isBlank() || deviceToken.isNullOrBlank()))
-                    "تمت استعادة البيانات المحلية؛ نسخة D1 المرفقة تنتظر الإقران."
-                else "تمت استعادة النسخة المحلية المشفرة. الفحص ما زال متوقفًا حتى تبدأه يدويًا."
+                backupPassword = ""
+                backupStatus = when {
+                    remoteBackup == null -> "تمت استعادة النسخة المحلية المشفرة. الفحص ما زال متوقفًا حتى تبدأه يدويًا."
+                    remoteRestorePending -> "تمت استعادة النسخة المحلية؛ نسخة D1 المرفقة تنتظر اتصالًا صالحًا بالخادم وإعادة المزامنة."
+                    else -> "تمت استعادة النسخة المحلية وبيانات D1 المرفقة. الفحص ما زال متوقفًا حتى تبدأه يدويًا."
+                }
                 recordBrowserEvent("اكتملت استعادة النسخة الاحتياطية المحلية")
             } catch (error: Exception) { backupStatus = "تعذرت الاستعادة: ${error.message ?: "خطأ"}" }
         }
@@ -575,9 +583,11 @@ private fun Trend2Browser() {
         val view = webView ?: return@LaunchedEffect
         // Use an app-owned CSS theme on every WebView version; relying only on API 29
         // algorithmic darkening leaves older Android WebViews unchanged.
-        if (android.os.Build.VERSION.SDK_INT >= 29) view.settings.forceDark = WebSettings.FORCE_DARK_OFF
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            view.settings.forceDark = if (websiteNightMode) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+        }
         view.evaluateJavascript(pageDisplayScript(pageZoomPercent, cardScalePercent), null)
-        view.evaluateJavascript(websiteNightModeScript(websiteNightMode), null)
+        view.evaluateJavascript(WebsiteNightModeScript.build(websiteNightMode), null)
     }
 
     LaunchedEffect(desktopMode, webView) {
@@ -802,7 +812,7 @@ private fun Trend2Browser() {
                                     browserPrefs.edit().putString("last_url", url).apply()
                                     if (desktopMode && safeHostLabel(url).endsWith("trendyol.com")) view?.evaluateJavascript(desktopViewportScript(), null)
                                     view?.evaluateJavascript(pageDisplayScript(pageZoomPercent, cardScalePercent), null)
-                                    view?.evaluateJavascript(websiteNightModeScript(websiteNightMode), null)
+                                    view?.evaluateJavascript(WebsiteNightModeScript.build(websiteNightMode), null)
                                     val host = try { URI(url).host?.lowercase() } catch (_: Exception) { null }
                                     if ((host == "www.trendyol.com" || host == "trendyol.com") && scannerScript.isNotBlank()) {
                                         view?.evaluateJavascript(scannerScript, null)
@@ -1077,9 +1087,7 @@ private fun Trend2Browser() {
                                 Button(onClick = {
                                     scope.launch {
                                         val labelLines = bulkLinkLabels.lines()
-                                        val entries = bulkLinkUrls.lines().mapIndexedNotNull { lineIndex, line ->
-                                            line.trim().takeIf { it.isNotBlank() }?.let { lineIndex to it }
-                                        }
+                                        val entries = SavedLinkInputParser.parse(bulkLinkUrls, bulkLinkLabels)
                                         val targetStore = selectedStore
                                         val targetStoreId = targetStore.id
                                         if (entries.isEmpty()) { linksMessage = "أدخل رابطًا واحدًا على الأقل."; return@launch }
@@ -1095,10 +1103,12 @@ private fun Trend2Browser() {
                                         val errors = mutableListOf<String>()
                                         val failedEntries = mutableListOf<Pair<Int, String>>()
                                         try {
-                                            for ((originalLine, rawUrl) in entries) {
+                                            for (entry in entries) {
+                                                val originalLine = entry.lineIndex
+                                                val rawUrl = entry.url
                                                 try {
                                                     val normalized = SearchUrlPolicy.validate(targetStoreId, rawUrl, allowedHosts)
-                                                    val label = labelLines.getOrNull(originalLine)?.trim().orEmpty()
+                                                    val label = entry.label
                                                     val local = withContext(Dispatchers.IO) {
                                                         localFirstStore.addLink(targetStoreId, normalized, label, allowedHosts)
                                                     }
@@ -1384,12 +1394,14 @@ private fun Trend2Browser() {
                                                 encryptBackupEnvelope(backup.toString(), backupPassword)
                                             }
                                             exportBackupLauncher.launch("Trend2-Next-Backup.trend2backup")
-                                            backupStatus = "تم تجهيز النسخة المحلية المشفرة. اختر مكان حفظ الملف."
+                                            backupStatus = if (backup.optBoolean("remoteBackupPending", false))
+                                                "تم تجهيز النسخة المحلية المشفرة؛ نسخة D1 غير مرفقة لأن الخادم غير متصل. اختر مكان الحفظ."
+                                            else "تم تجهيز النسخة المحلية ونسخة D1 المشفرة. اختر مكان الحفظ."
                                         } catch (error: Exception) {
                                             backupStatus = "فشل إنشاء النسخة: " + (error.message ?: "خطأ غير معروف")
                                         } finally { backupBusy = false }
                                     }
-                                }, enabled = !backupBusy && !deviceToken.isNullOrBlank() && serverBase.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                                }, enabled = !backupBusy, modifier = Modifier.fillMaxWidth()) {
                                     Text(if (backupBusy) "جارٍ إنشاء النسخة…" else "حفظ نسخة احتياطية مشفرة")
                                 }
                                 OutlinedButton(onClick = { importBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "application/vnd.trend2.backup")) }, enabled = !backupBusy, modifier = Modifier.fillMaxWidth()) { Text("استعادة نسخة احتياطية") }
@@ -1541,31 +1553,75 @@ private fun Trend2Browser() {
                             val normalizedBase = validateApiBase(base)
                             withContext(Dispatchers.IO) { checkWorkerHealth(normalizedBase) }
                             val token = withContext(Dispatchers.IO) { enrollDevice(normalizedBase, code) }
-                            // Keep a valid pairing even when catalog/link synchronization later fails.
-                            DeviceTokenVault(context).save(token)
+                            // Pair codes are single-use. Persist the device token before catalogue or link sync.
+                            check(DeviceTokenVault(context).save(token)) { "DEVICE_TOKEN_SAVE_FAILED" }
                             check(context.getSharedPreferences("trend2_server", 0).edit().putString("base", normalizedBase).commit()) {
                                 "SERVER_BASE_SAVE_FAILED"
                             }
                             serverBase = normalizedBase
                             deviceToken = token
-                            val remote = withContext(Dispatchers.IO) { fetchRemoteStores(normalizedBase, token) }
-                            val synced = withContext(Dispatchers.IO) { syncPendingStoreProfiles(context, normalizedBase, token, remote) }
-                            withContext(Dispatchers.IO) {
-                                synced.profiles.forEach { syncLocalSavedLinks(context, normalizedBase, token, it) }
-                                syncPendingScanBatches(context, normalizedBase, token, 2)
+                            pairingMessage = "تم إقران الجهاز. جارٍ مزامنة المتاجر والروابط المحلية…"
+                            try {
+                                val remote = withContext(Dispatchers.IO) { fetchRemoteStores(normalizedBase, token) }
+                                val synced = withContext(Dispatchers.IO) { syncPendingStoreProfiles(context, normalizedBase, token, remote) }
+                                val linkFailures = withContext(Dispatchers.IO) {
+                                    var failed = 0
+                                    synced.profiles.forEach { profile ->
+                                        try { syncLocalSavedLinks(context, normalizedBase, token, profile) } catch (_: Exception) { failed++ }
+                                    }
+                                    syncPendingScanBatches(context, normalizedBase, token, 2)
+                                    failed
+                                }
+                                stores = synced.profiles
+                                remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
+                                syncConflictIds = synced.conflicts
+                                val incomplete = synced.failedCount + linkFailures
+                                syncMessage = when {
+                                    synced.conflicts.isNotEmpty() -> "تم الربط؛ توجد ${synced.conflicts.size} تعارضات تحتاج اختيارًا صريحًا"
+                                    incomplete == 0 -> "تم ربط الجهاز ومزامنة المتاجر والروابط"
+                                    else -> "تم الإقران؛ بقيت ${incomplete} عمليات مزامنة لإعادة المحاولة"
+                                }
+                                pairingMessage = syncMessage
+                                showPairing = incomplete > 0 || synced.conflicts.isNotEmpty()
+                            } catch (syncError: Exception) {
+                                syncMessage = "الجهاز مقترن ومحفوظ؛ تعذرت مزامنة بيانات الخادم مؤقتًا."
+                                pairingMessage = "تم الإقران بنجاح، لكن تعذرت المزامنة: " + (syncError.message ?: "خطأ اتصال") +
+                                    ". لا تعِد استخدام رمز الاقتران؛ اضغط إعادة المزامنة."
+                                showPairing = true
                             }
-                            stores = synced.profiles
-                            remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
-                            syncConflictIds = synced.conflicts
-                            syncMessage = when {
-                                synced.conflicts.isNotEmpty() -> "تم الربط؛ توجد ${synced.conflicts.size} تعارضات تحتاج اختيارًا صريحًا"
-                                synced.failedCount == 0 -> "تم ربط الجهاز ومزامنة المتاجر"
-                                else -> "تم الربط؛ توجد ${synced.failedCount} إعدادات محلية لم تتزامن بعد"
-                            }
-                            pairingMessage = syncMessage
-                            showPairing = false
                         } catch (error: Exception) {
                             pairingMessage = "فشل الاقتران أو مزامنة المتاجر: " + (error.message ?: "خطأ اتصال")
+                            syncMessage = pairingMessage
+                        } finally { pairingBusy = false }
+                    }
+                }, onRetrySync = { base ->
+                    pairingBusy = true
+                    scope.launch {
+                        try {
+                            val normalizedBase = validateApiBase(base)
+                            val token = deviceToken ?: DeviceTokenVault(context).load() ?: error("الجهاز غير مقترن.")
+                            require(normalizedBase == serverBase) { "عنوان الخادم مختلف عن الخادم المقترن." }
+                            checkWorkerHealth(normalizedBase)
+                            val remote = withContext(Dispatchers.IO) { fetchRemoteStores(normalizedBase, token) }
+                            val synced = withContext(Dispatchers.IO) { syncPendingStoreProfiles(context, normalizedBase, token, remote) }
+                            val linkFailures = withContext(Dispatchers.IO) {
+                                var failed = 0
+                                synced.profiles.forEach { profile ->
+                                    try { syncLocalSavedLinks(context, normalizedBase, token, profile) } catch (_: Exception) { failed++ }
+                                }
+                                syncPendingScanBatches(context, normalizedBase, token, 10)
+                                failed
+                            }
+                            stores = synced.profiles
+                            syncConflictIds = synced.conflicts
+                            remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
+                            val failed = synced.failedCount + linkFailures
+                            syncMessage = if (failed == 0 && synced.conflicts.isEmpty()) "اكتملت مزامنة الجهاز والمتاجر والروابط." else
+                                "الجهاز مقترن؛ بقيت عمليات أو تعارضات للمراجعة: " + (failed + synced.conflicts.size)
+                            pairingMessage = syncMessage
+                            if (failed == 0 && synced.conflicts.isEmpty()) showPairing = false
+                        } catch (error: Exception) {
+                            pairingMessage = "الجهاز ما زال مقترنًا؛ فشلت إعادة المزامنة فقط: " + (error.message ?: "خطأ")
                             syncMessage = pairingMessage
                         } finally { pairingBusy = false }
                     }
@@ -1603,41 +1659,6 @@ private fun desktopViewportScript(): String = """
       } catch(e) {}
     })();
 """.trimIndent()
-
-private fun websiteNightModeScript(enabled: Boolean): String {
-    val css = if (enabled) """
-        :root{color-scheme:dark!important;background:#111820!important}
-        html,body{background:#111820!important;color:#e6edf3!important}
-        body,main,header,footer,nav,aside,section,article,li,td,th,div,span,p,h1,h2,h3,h4,h5,h6,label{color:inherit}
-        input,textarea,select,button{color-scheme:dark!important}
-        a{color:#8ab4f8!important}
-        img,video,canvas,svg{filter:none!important}
-    """.trimIndent() else ""
-    val serialized = JSONObject.quote(css)
-    val active = if (enabled) "true" else "false"
-    return """
-        (function(){
-          try{
-            var id='trend2-next-night-mode';
-            var apply=function(){
-              var head=document.head||document.documentElement;
-              if(!head)return;
-              var style=document.getElementById(id);
-              if(!$active){if(style)style.remove();document.documentElement.style.colorScheme='';return;}
-              if(!style){style=document.createElement('style');style.id=id;head.appendChild(style);}
-              style.textContent=JSON.parse($serialized);
-              document.documentElement.style.colorScheme='dark';
-            };
-            apply();
-            if(window.__trend2NightObserver)window.__trend2NightObserver.disconnect();
-            if(window.MutationObserver){
-              window.__trend2NightObserver=new MutationObserver(function(){apply();});
-              window.__trend2NightObserver.observe(document.documentElement,{childList:true,subtree:true});
-            }
-          }catch(e){}
-        })();
-    """.trimIndent()
-}
 
 private fun pageDisplayScript(pageZoomPercent: Float, cardScalePercent: Float): String {
     val pageZoom = (pageZoomPercent.coerceIn(50f, 200f) / 100f).toString()
@@ -2112,62 +2133,43 @@ private fun updateRemoteDevicePreferences(base: String, token: String, expectedR
     return apiRequest(base, "/api/v1/device/preferences", "PUT", token, body)
 }
 
-private fun backupKey(password: String, salt: ByteArray): ByteArray {
-    require(password.length >= 12) { "BACKUP_PASSWORD_TOO_SHORT" }
-    require(salt.size == 16) { "BACKUP_SALT_INVALID" }
-    val spec = PBEKeySpec(password.toCharArray(), salt, 310_000, 256)
-    return try {
-        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-    } finally {
-        spec.clearPassword()
-    }
-}
-
 private fun encryptBackupEnvelope(plaintext: String, password: String): String {
-    val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
-    val iv = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
-    val keyBytes = backupKey(password, salt)
-    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-    cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
-    val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+    val plainBytes = plaintext.toByteArray(Charsets.UTF_8)
+    val payload = try { BackupCrypto.encrypt(plainBytes, password.toCharArray()) }
+    finally { plainBytes.fill(0) }
     return JSONObject()
-        .put("format", "trend2-next-encrypted-backup")
-        .put("version", 1)
-        .put("kdf", "PBKDF2-SHA256")
-        .put("iterations", 310_000)
+        .put("format", "trend2-next-encrypted-backup").put("version", 1)
+        .put("kdf", "PBKDF2-SHA256").put("iterations", BackupCrypto.ITERATIONS)
         .put("cipher", "AES-256-GCM")
-        .put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
-        .put("iv", Base64.encodeToString(iv, Base64.NO_WRAP))
-        .put("ciphertext", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+        .put("salt", Base64.encodeToString(payload.salt, Base64.NO_WRAP))
+        .put("iv", Base64.encodeToString(payload.iv, Base64.NO_WRAP))
+        .put("ciphertext", Base64.encodeToString(payload.ciphertext, Base64.NO_WRAP))
         .toString()
 }
 
 private fun decryptBackupEnvelope(envelopeText: String, password: String): String {
-    require(envelopeText.toByteArray(Charsets.UTF_8).size <= 4 * 1024 * 1024) { "BACKUP_FILE_TOO_LARGE" }
+    require(envelopeText.toByteArray(Charsets.UTF_8).size <= 8 * 1024 * 1024) { "BACKUP_FILE_TOO_LARGE" }
     val envelope = JSONObject(envelopeText)
     require(envelope.optString("format") == "trend2-next-encrypted-backup" &&
         envelope.optInt("version", -1) == 1 &&
         envelope.optString("kdf") == "PBKDF2-SHA256" &&
-        envelope.optInt("iterations", -1) == 310_000 &&
+        envelope.optInt("iterations", -1) == BackupCrypto.ITERATIONS &&
         envelope.optString("cipher") == "AES-256-GCM") { "BACKUP_ENVELOPE_INVALID" }
-    val salt = Base64.decode(envelope.getString("salt"), Base64.NO_WRAP)
-    val iv = Base64.decode(envelope.getString("iv"), Base64.NO_WRAP)
-    val ciphertext = Base64.decode(envelope.getString("ciphertext"), Base64.NO_WRAP)
-    require(salt.size == 16 && iv.size == 12 && ciphertext.size >= 16) { "BACKUP_CRYPTO_FIELDS_INVALID" }
-    val keyBytes = backupKey(password, salt)
-    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
-    val plaintext = try {
-        cipher.doFinal(ciphertext)
-    } catch (_: Exception) {
-        throw IllegalArgumentException("كلمة المرور غير صحيحة أو ملف النسخة تالف.")
+    val payload = BackupCiphertext(
+        Base64.decode(envelope.getString("salt"), Base64.NO_WRAP),
+        Base64.decode(envelope.getString("iv"), Base64.NO_WRAP),
+        Base64.decode(envelope.getString("ciphertext"), Base64.NO_WRAP)
+    )
+    val plaintext = try { BackupCrypto.decrypt(payload, password.toCharArray()) }
+    catch (_: Exception) { throw IllegalArgumentException("كلمة المرور غير صحيحة أو ملف النسخة تالف.") }
+    try {
+        val text = String(plaintext, Charsets.UTF_8)
+        val backup = JSONObject(text)
+        require(backup.optString("format") == "trend2-next-backup" && backup.optInt("schemaVersion", -1) == 1) { "BACKUP_DATA_INVALID" }
+        return text
+    } finally {
+        plaintext.fill(0); payload.salt.fill(0); payload.iv.fill(0); payload.ciphertext.fill(0)
     }
-    val text = String(plaintext, Charsets.UTF_8)
-    val backup = JSONObject(text)
-    require(backup.optString("format") == "trend2-next-backup" && backup.optInt("schemaVersion", -1) == 1) {
-        "BACKUP_DATA_INVALID"
-    }
-    return text
 }
 
 private fun checkWorkerHealth(base: String): JSONObject {
@@ -2273,7 +2275,7 @@ private class DeviceTokenVault(private val context: Context) {
 }
 
 @Composable
-private fun PairingSheet(serverBase: String, tokenExists: Boolean, busy: Boolean, statusMessage: String, onPair: (String, String) -> Unit, onUnpair: () -> Unit) {
+private fun PairingSheet(serverBase: String, tokenExists: Boolean, busy: Boolean, statusMessage: String, onPair: (String, String) -> Unit, onRetrySync: (String) -> Unit, onUnpair: () -> Unit) {
     var base by remember { mutableStateOf(serverBase) }
     var code by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2282,8 +2284,13 @@ private fun PairingSheet(serverBase: String, tokenExists: Boolean, busy: Boolean
         OutlinedTextField(value = base, onValueChange = { base = it }, modifier = Modifier.fillMaxWidth(), label = { Text("عنوان Worker API HTTPS") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
         OutlinedTextField(value = code, onValueChange = { code = it.uppercase().filter { c -> c in "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" }.take(14) }, modifier = Modifier.fillMaxWidth(), label = { Text("رمز الاقتران") }, singleLine = true)
         Button(onClick = { onPair(base, code) }, enabled = base.isNotBlank() && code.length == 14 && !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "جارٍ الإقران والمزامنة…" else "إقران الجهاز ومزامنة المتاجر") }
-        Text(statusMessage, color = if (statusMessage.startsWith("فشل")) Orange else Muted, style = MaterialTheme.typography.bodySmall)
-        if (tokenExists) OutlinedButton(onClick = onUnpair, modifier = Modifier.fillMaxWidth()) { Text("فصل هذا الجهاز") }
+        Text(statusMessage, color = if (statusMessage.startsWith("فشل") || statusMessage.startsWith("تعذر")) Orange else Muted, style = MaterialTheme.typography.bodySmall)
+        if (tokenExists) {
+            OutlinedButton(onClick = { onRetrySync(base) }, enabled = base.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(if (busy) "جارٍ إعادة المزامنة…" else "إعادة مزامنة المتاجر والروابط")
+            }
+            OutlinedButton(onClick = onUnpair, modifier = Modifier.fillMaxWidth()) { Text("فصل هذا الجهاز") }
+        }
         Text("يُحفظ رمز الجهاز مشفرًا باستخدام Android Keystore. يمكن إلغاء الجلسة من Telegram.", color = Muted, style = MaterialTheme.typography.labelSmall)
     }
 }
