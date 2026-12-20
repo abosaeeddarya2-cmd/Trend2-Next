@@ -15,6 +15,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -237,6 +238,27 @@ private fun Trend2Browser() {
             } catch (error: Exception) {
                 syncMessage = "تعذر التزامن: ${error.message ?: "خطأ اتصال"}"
             }
+        }
+    }
+
+    LaunchedEffect(selectedPanelTab, selectedStoreId, serverBase, deviceToken) {
+        if (serverBase.isBlank() || deviceToken.isNullOrBlank()) return@LaunchedEffect
+        try {
+            when (selectedPanelTab) {
+                "links" -> remoteLinks = withContext(Dispatchers.IO) { fetchRemoteLinks(serverBase, deviceToken!!, selectedStoreId) }
+                "offers" -> remoteListings = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStoreId) }
+                "monitor" -> {
+                    val data = withContext(Dispatchers.IO) { fetchDashboardSummary(serverBase, deviceToken!!) }
+                    dashboardSummary = data.getJSONObject("summary")
+                    serverEvents = withContext(Dispatchers.IO) { fetchServerEvents(serverBase, deviceToken!!, 30) }
+                }
+                "more" -> serverEvents = withContext(Dispatchers.IO) { fetchServerEvents(serverBase, deviceToken!!, 100) }
+            }
+        } catch (error: Exception) {
+            val message = "تعذر تحميل بيانات القسم: ${error.message ?: "خطأ اتصال"}"
+            if (selectedPanelTab == "links") linksMessage = message
+            else if (selectedPanelTab == "more") syncMessage = message
+            else updateMessage = message
         }
     }
 
