@@ -44,7 +44,7 @@ test('reads visible percentage text on an unknown badge class but ignores materi
  const e=env(root);
  assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(wrapper),91);
  const material=new N('div',{class:'campaign-product-shell'});
- material.append(new N('span',{class:'prdct-desc-cntnr-name'},'قميص 90% قطن'));
+ material.append(new N('span',{class:'prdct-desc-cntnr-name'},'Tişört 90% pamuk'));
  assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(material),null);
 });
 test('filters Trendyol products inclusively at 70 and 80 percent using badges outside the inner card',async()=>{
