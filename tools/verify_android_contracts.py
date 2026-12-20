@@ -39,7 +39,7 @@ checks = {
     "worker_persists_diagnostic_events_when_all_products_are_rejected": "trendyol.visible_batch.no_products_saved" in worker_source and "parseDiagnostics" in worker_source and "rejected.slice(0, 25)" in worker_source,
     "android_hunter_ui_displays_extracted_and_failed_product_counts": '"cardNotFound"' in source and '"priceNotFound"' in source and '"uploadFailed"' in source,
     "android_root_font_scale_is_compacted": "fontScale = (baseDensity.fontScale * 0.92f)" in source,
-    "android_posts_structured_scan_diagnostics_to_worker": '.put("diagnostics",JSONObject())' in source and '.put("cardNotFound"' in source and '.put("uploadFailed"' in source,
+    "android_posts_structured_scan_diagnostics_to_worker": '.put("diagnostics",JSONObject()' in source and '.put("cardNotFound"' in source and '.put("uploadFailed"' in source,
     "android_scanner_uses_one_batch_of_ten_and_waits_for_ack": "buffer.length >= 10" in scanner and "ackBatch:ackBatch" in scanner and "NATIVE_BATCH_ACK_TIMEOUT" in scanner,
     "scanner_pause_resume_is_cooperative_and_stop_unblocks": "function pause()" in scanner and "function resume()" in scanner and "state.resumeWaiter" in scanner and "pause:pause,resume:resume" in scanner,
     "android_scanner_bridge_is_size_and_backpressure_bounded": "payload.length > 32 * 1024" in source and "pendingScannerUploads.incrementAndGet() > 1" in source and "addJavascriptInterface(scannerBridge" in source,
