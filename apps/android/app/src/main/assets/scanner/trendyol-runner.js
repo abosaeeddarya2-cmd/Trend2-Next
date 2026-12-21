@@ -461,53 +461,90 @@
       validProductTitle(titleFromProductUrl(productUrl)) ||
       'Trendyol product';
     var image = null;
+    var imageUrls = [];
     try {
-      var img = card.querySelector('img');
-      var imageCandidates = [];
-      if (img) {
-        // The image gate defers loading by replacing src with a transparent placeholder.
-        // Read its original safe candidates without releasing them or triggering network fetches.
-        try {
-          var imageGate = window.__TREND2_IMAGE_GATE_V1__;
-          if (imageGate && typeof imageGate.getImageSources === 'function') {
-            imageGate.getImageSources(img).forEach(function (candidate) { imageCandidates.push(candidate); });
-          }
-        } catch (_) {}
-        // Prefer lazy/zoom sources over placeholder src/currentSrc values used by the search UI.
-        ['data-zoom-image','data-original','data-src','data-lazy-src','data-image'].forEach(function (key) {
-          var value = img.getAttribute(key); if (value) imageCandidates.push(value);
-        });
-        var srcset = img.getAttribute('data-srcset') || img.getAttribute('srcset') || '';
-        if (srcset) srcset.split(',').map(function (entry) { return entry.trim().split(/\\s+/)[0]; }).filter(Boolean).reverse().forEach(function (value) { imageCandidates.push(value); });
-        ['currentSrc','src'].forEach(function (key) { try { if (img[key]) imageCandidates.push(img[key]); } catch (_) {} });
-      }
-      for (var imageIndex = 0; imageIndex < imageCandidates.length && !image; imageIndex++) {
-        var parsedImage = new URL(imageCandidates[imageIndex], location.href);
+      function addImageCandidate(raw) {
+        var value = String(raw || '').trim();
+        if (!value) return;
+        var parsedImage;
+        try { parsedImage = new URL(value, location.href); } catch (_) { return; }
         var imageHost = parsedImage.hostname.toLowerCase();
         var trustedImageHost = imageHost === 'cdn.dsmcdn.com' || imageHost.endsWith('.dsmcdn.com') ||
           imageHost === 'cdn.trendyol.com' || imageHost.endsWith('.trendyol.com');
-        if (parsedImage.protocol === 'https:' && trustedImageHost && !parsedImage.username && !parsedImage.password) {
-          image = parsedImage.href.slice(0,2048);
-        }
+        var imagePath = parsedImage.pathname.toLowerCase();
+        var productImagePath = imagePath.indexOf('/mnresize/') >= 0 || imagePath.indexOf('/pim/') >= 0 ||
+          imagePath.indexOf('/product/') >= 0 || imagePath.indexOf('/prod/') >= 0 ||
+          /\.(?:jpe?g|png|webp|avif|gif)$/.test(imagePath);
+        if (parsedImage.protocol !== 'https:' || !trustedImageHost || !productImagePath ||
+            parsedImage.username || parsedImage.password || /^\/(?:sfweb|sfx|checkout)(?:\/|$)/.test(imagePath)) return;
+        var normalized = parsedImage.href.slice(0,2048);
+        if (imageUrls.indexOf(normalized) < 0 && imageUrls.length < 24) imageUrls.push(normalized);
       }
-      if (!image && detailUrl) {
-        var ogImage = document.querySelector('meta[property="og:image"]');
-        var metaImage = ogImage && (ogImage.getAttribute('content') || '');
-        if (metaImage) {
-          var parsedMetaImage = new URL(metaImage, location.href);
-          var metaHost = parsedMetaImage.hostname.toLowerCase();
-          if (parsedMetaImage.protocol === 'https:' &&
-              (metaHost === 'cdn.dsmcdn.com' || metaHost.endsWith('.dsmcdn.com') || metaHost.endsWith('.trendyol.com'))) {
-            image = parsedMetaImage.href.slice(0,2048);
+      function addSrcset(value) {
+        String(value || '').split(',').forEach(function (entry) {
+          var candidate = entry.trim().split(/\s+/)[0];
+          if (candidate) addImageCandidate(candidate);
+        });
+      }
+      var imageNodes = [];
+      try { imageNodes = Array.from(card.querySelectorAll('img')).slice(0,8); } catch (_) {}
+      var imageGate = window.__TREND2_IMAGE_GATE_V1__;
+      imageNodes.forEach(function (img) {
+        // The image gate defers loading by replacing src with a transparent placeholder.
+        // Read every safe source without releasing it or triggering network fetches.
+        try {
+          if (imageGate && typeof imageGate.getImageSources === 'function') {
+            imageGate.getImageSources(img).forEach(addImageCandidate);
           }
-        }
+        } catch (_) {}
+        ['data-zoom-image','data-original','data-src','data-lazy-src','data-image',
+          'data-original-src','data-product-image','data-t2-gate-src'].forEach(function (key) {
+          try { addImageCandidate(img.getAttribute(key)); } catch (_) {}
+        });
+        ['data-srcset','srcset','data-t2-gate-srcset'].forEach(function (key) {
+          try { addSrcset(img.getAttribute(key)); } catch (_) {}
+        });
+        ['currentSrc','src'].forEach(function (key) {
+          try { addImageCandidate(img[key]); } catch (_) {}
+        });
+      });
+      // Some Trendyol card templates expose the photo as a CSS background instead of an IMG.
+      var backgroundNodes = [];
+      try { backgroundNodes = Array.from(card.querySelectorAll('[style*="background"]')).slice(0,8); } catch (_) {}
+      backgroundNodes.forEach(function (node) {
+        try {
+          var styleText = String(node.getAttribute('style') || '');
+          var matches = styleText.match(/url\((?:["']?)(https?:\/\/[^)"']+)(?:["']?)\)/gi) || [];
+          matches.forEach(function (match) {
+            var urlMatch = /https?:\/\/[^)"']+/i.exec(match);
+            if (urlMatch) addImageCandidate(urlMatch[0]);
+          });
+        } catch (_) {}
+      });
+      if (!imageUrls.length && detailUrl) {
+        var ogImage = document.querySelector('meta[property="og:image"]');
+        addImageCandidate(ogImage && ogImage.getAttribute('content'));
       }
+      function imageScore(raw) {
+        var path = '';
+        try { path = new URL(raw).pathname; } catch (_) {}
+        var resized = /\/mnresize\/(\d+)\/(?:\d+|-)\//i.exec(path);
+        if (!resized) return 900;
+        var width = Number(resized[1]) || 0;
+        return Math.abs(width - 640);
+      }
+      imageUrls = imageUrls.sort(function (a,b) { return imageScore(a) - imageScore(b); }).slice(0,8);
+      image = imageUrls[0] || null;
     } catch (_) {}
     var priceContext = (current.text || '') + ' ' + (original ? original.text : '');
     if (NON_PRODUCT_CONTEXT.test(priceContext)) return {item:null,reason:'NON_PRODUCT_PRICE_CONTEXT'};
     var diagnostic = {
       cardClass:String(card.getAttribute('class') || '').slice(0,100),
-      badgeText:discount
+      badgeText:discount,
+      imageFound:!!image,
+      imageSourceCount:imageUrls.length,
+      imageSourceHost:image ? (new URL(image).hostname.toLowerCase()) : '',
+      imageSourceKind:image ? (image.indexOf('/mnresize/') >= 0 ? 'resized_cdn' : 'original_cdn') : 'missing'
     };
     // Keep verbose DOM evidence only for products whose badge is missing. Healthy
     // products should not inflate native bridge traffic or the diagnostic history.
@@ -533,7 +570,7 @@
       currentPriceMinor: current.minor, referencePriceMinor: original ? original.minor : null,
       advertisedDiscountPercent: discount, currency: 'TRY', sellerKey: productUrl.searchParams.get('merchantId') || 'unknown',
       variantKey: 'default', condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW',
-      priceContextText: priceContext.slice(0,240), imageUrl: image, observedAt: new Date().toISOString()
+      priceContextText: priceContext.slice(0,240), imageUrl: image, imageUrls: imageUrls, observedAt: new Date().toISOString()
     },diagnostic:diagnostic,reason:null};
     // Keep the DOM reference internal: it is used only for image release after
     // threshold qualification and must never enter JSON events or product payloads.
@@ -783,7 +820,10 @@
             advertisedDiscountPercent:badgePercent,calculatedDiscountPercent:pairPercent,
             thresholdMetric:filterPercent,thresholdPassed:thresholdPassed,
             referencePricePresent:Number.isSafeInteger(result.item.referencePriceMinor),
-            badgePresent:badgePercent != null,diagnostic:result.diagnostic || null
+            badgePresent:badgePercent != null,
+            imageFound:!!result.item.imageUrl,imageSourceCount:(result.item.imageUrls || []).length,
+            imageSourceHost:result.item.imageUrl ? (new URL(result.item.imageUrl).hostname.toLowerCase()) : '',
+            diagnostic:result.diagnostic || null
           });
           if (thresholdPassed && state.imageAfterMatch) {
             try {
