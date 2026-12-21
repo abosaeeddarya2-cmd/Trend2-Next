@@ -267,3 +267,11 @@
 - After PAGE_END_CONFIRMED and only when all product batches were acknowledged, Android advances to the next enabled saved search URL and restarts the visible-page scanner after navigation.
 - Once mode stops when the saved-link cursor wraps. Continuous mode observes scanIntervalMinutes between full cycles. Budget exits, challenge, hidden page, user stop and upload failure do not advance links.
 - This is an Android foreground cycle, not a server queue, scheduled Worker or 24/7 background service. Physical-device sequence and pause/stop behavior still require live verification.
+
+## 2026-12-21 — Saved-link advancement requires confirmed page end
+
+- Audited the saved-link cycle against its documented safety rule and found a mismatch: Android advanced the saved-link cursor after `SCROLL_BUDGET_REACHED` and `TIME_BUDGET_REACHED`, even though these exits do not prove that the current page was fully scanned.
+- Tightened the advancement gate to `PAGE_END_CONFIRMED` only, while retaining both safeguards: zero unacknowledged uploads and zero pending extraction retries.
+- Scroll/time budget exits, hidden pages, challenges, manual/remote stops, host changes and upload failures now leave the saved-link cursor on the current link for a later retry.
+- Updated Android and focused scanner contract tests to prevent reintroducing budget-based advancement.
+- Physical-device navigation and retry behavior remain NOT RUN; CI must pass on this exact commit before the APK is considered verified.
