@@ -39,6 +39,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -365,6 +367,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     val scope = rememberCoroutineScope()
     val scannerScript = remember(context) {
         runCatching { context.assets.open("scanner/trendyol-runner.js").bufferedReader().use { it.readText() } }.getOrDefault("")
+    }
+    val imageGateScript = remember(context) {
+        runCatching { context.assets.open("scanner/image-gate.js").bufferedReader().use { it.readText() } }.getOrDefault("")
     }
     val browserConsoleDeduper = remember { BrowserConsoleDeduper() }
     val pendingScannerUploads = remember { AtomicInteger(0) }
@@ -756,6 +761,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             .put("maxScrollSteps",50).put("maxDurationMs",600000)
             .put("minimumDiscountPercent",normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
             .put("applyDiscountThreshold",settings.optString("monitorMode","advertised_discount") == "advertised_discount")
+
+            .put("imageAfterMatch",settings.optBoolean("imageAfterMatch",true))
         val safe=JSONObject.quote(options.toString())
         val js=when(action) {
             "scan_start" -> "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safe + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
@@ -1262,6 +1269,16 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = false
                         settings.userAgentString = if (desktopMode) desktopUserAgent(ctx) else WebSettings.getDefaultUserAgent(ctx)
+                        if (imageGateScript.isNotBlank() &&
+                            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                            runCatching {
+                                WebViewCompat.addDocumentStartJavaScript(
+                                    this,
+                                    imageGateScript,
+                                    setOf("https://www.trendyol.com", "https://trendyol.com")
+                                )
+                            }.onFailure { recordBrowserEvent("تعذر تفعيل تأجيل صور المنتجات: " + (it.message ?: "DOCUMENT_START_SCRIPT_UNAVAILABLE")) }
+                        }
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 if (scannerBusy) {
@@ -1299,6 +1316,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 .put("maxScrollSteps", 50).put("maxDurationMs", 600000)
                                                 .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
                                                 .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
+
+                                                .put("imageAfterMatch", settings.optBoolean("imageAfterMatch",true))
                                             val safeOptions = JSONObject.quote(options.toString())
                                             view?.evaluateJavascript(scannerScript) {
                                                 view?.postDelayed({
@@ -1503,6 +1522,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                         .put("maxScrollSteps", 50).put("maxDurationMs", 600000)
                                                         .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
                                                         .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
+
+                                                        .put("imageAfterMatch", settings.optBoolean("imageAfterMatch",true))
                                                     val safeOptions = JSONObject.quote(options.toString())
                                                     webView?.evaluateJavascript(
                                                         "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
