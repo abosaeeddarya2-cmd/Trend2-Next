@@ -495,13 +495,17 @@
       diagnostic.badgeEvidence = badgeEvidence;
       diagnostic.cardAncestors = describeCardAncestors(anchor,productId);
     }
-    return {card:card,item:{
+    var extracted = {item:{
       listingId: productId, title: title, productUrl: productUrl.href.split('#')[0],
       currentPriceMinor: current.minor, referencePriceMinor: original ? original.minor : null,
       advertisedDiscountPercent: discount, currency: 'TRY', sellerKey: productUrl.searchParams.get('merchantId') || 'unknown',
       variantKey: 'default', condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW',
       priceContextText: priceContext.slice(0,240), imageUrl: image, observedAt: new Date().toISOString()
     },diagnostic:diagnostic,reason:null};
+    // Keep the DOM reference internal: it is used only for image release after
+    // threshold qualification and must never enter JSON events or product payloads.
+    try { Object.defineProperty(extracted, 'card', {value:card, enumerable:false}); } catch (_) {}
+    return extracted;
   }
   function delay(ms) { return new Promise(function (resolve) { setTimeout(resolve,ms); }); }
   function event(type, extra) {
