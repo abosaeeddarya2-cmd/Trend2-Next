@@ -219,7 +219,7 @@
 
   function appendSrcsetCandidates(output, value) {
     String(value || '').split(',').map(function (entry) {
-      return entry.trim().split(/\\s+/)[0];
+      return entry.trim().split(/\s+/)[0];
     }).filter(Boolean).reverse().forEach(function (candidate) {
       if (output.indexOf(candidate) < 0) output.push(candidate);
     });
