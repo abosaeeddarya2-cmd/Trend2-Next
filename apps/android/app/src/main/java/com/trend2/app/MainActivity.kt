@@ -2008,7 +2008,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 val merged = mergeLocalPendingListings(cached, local)
                                                                 remoteListings = if (mode == "new") filterNewPersonalProducts(merged, newCutoff) else merged
                                                                 if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
-                                                                    val discoveredAfter = newCutoff.takeIf { it > 0L }
+                                                                    val discoveredAfter = newCutoff.takeIf { mode == "new" && it > 0L }
                                                                         ?.let { java.time.Instant.ofEpochMilli(it).toString() }
                                                                     val page = withContext(Dispatchers.IO) {
                                                                         fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId,
