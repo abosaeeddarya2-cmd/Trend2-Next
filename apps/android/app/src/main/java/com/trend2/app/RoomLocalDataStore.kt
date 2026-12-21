@@ -2,6 +2,7 @@ package com.trend2.app
 
 import android.content.Context
 import android.os.StatFs
+import android.util.JsonWriter
 import java.io.File
 import androidx.room.Dao
 import androidx.room.Database
@@ -717,6 +718,100 @@ internal class RoomLocalDataStore(context: Context) {
             .map { JSONObject(it.rawJson) }
     }
 
+
+    suspend fun writeSnapshotJson(writer: JsonWriter, metadata: JSONObject) = withContext(Dispatchers.IO) {
+        ensureLegacyImported()
+        writer.beginObject()
+        val metadataKeys = metadata.keys()
+        while (metadataKeys.hasNext()) {
+            val key = metadataKeys.next()
+            writer.name(key)
+            writeBackupJsonValue(writer, metadata.opt(key))
+        }
+        writer.name("schemaVersion").value(2)
+
+        writer.name("pendingScanBatches").beginArray()
+        var pendingOffset = 0
+        while (true) {
+            val page = db.pendingBatches().pageAll(200, pendingOffset)
+            if (page.isEmpty()) break
+            page.forEach { row ->
+                val payload = runCatching { JSONObject(row.payloadJson) }.getOrNull()
+                val record = if (payload == null) {
+                    JSONObject().put("batchId", row.batchId).put("payloadRaw", row.payloadJson)
+                        .put("quarantineReason", "BACKUP_FOUND_MALFORMED_PENDING_PAYLOAD")
+                        .put("attempts", row.attempts).put("lastError", row.lastError)
+                        .put("createdAt", row.createdAt).put("archivedAt", now())
+                } else {
+                    JSONObject().put("batchId", row.batchId).put("payload", payload)
+                        .put("productCount", row.productCount).put("createdAt", row.createdAt)
+                        .put("attempts", row.attempts).put("lastError", row.lastError)
+                }
+                writeBackupJsonValue(writer, record)
+            }
+            pendingOffset += page.size
+        }
+        writer.endArray()
+
+        writer.name("rejectedScanBatches").beginArray()
+        var rejectedOffset = 0
+        while (true) {
+            val page = db.rejectedBatches().page(200, rejectedOffset)
+            if (page.isEmpty()) break
+            page.forEach { row ->
+                val record = runCatching { JSONObject(row.recordJson) }.getOrElse {
+                    JSONObject().put("batchId", row.batchId).put("payloadRaw", row.recordJson)
+                        .put("quarantineReason", "BACKUP_FOUND_MALFORMED_REJECTED_ARCHIVE")
+                        .put("archivedAt", row.archivedAt)
+                }
+                writeBackupJsonValue(writer, record)
+            }
+            rejectedOffset += page.size
+        }
+        writer.endArray()
+
+        writer.name("localProducts").beginArray()
+        var productOffset = 0
+        while (true) {
+            val page = db.products().pageAll(200, productOffset)
+            if (page.isEmpty()) break
+            page.forEach { writeBackupJsonValue(writer, productToJson(it)) }
+            productOffset += page.size
+        }
+        writer.endArray()
+
+        writer.name("localPriceHistory").beginArray()
+        var historyOffset = 0
+        while (true) {
+            val page = db.priceHistory().pageAll(200, historyOffset)
+            if (page.isEmpty()) break
+            page.forEach { row ->
+                writeBackupJsonValue(writer, JSONObject().put("storeId", row.storeId)
+                    .put("listingId", row.listingId).put("listingKey", row.listingKey)
+                    .put("priceMinor", row.priceMinor).put("referencePriceMinor", row.referencePriceMinor)
+                    .put("currency", row.currency).put("discountPercent", row.discountPercent)
+                    .put("observedAt", row.observedAt).put("source", row.source))
+            }
+            historyOffset += page.size
+        }
+        writer.endArray()
+
+        writer.name("personalProductCache").beginArray()
+        var cacheOffset = 0
+        while (true) {
+            val page = db.personalCache().pageAll(200, cacheOffset)
+            if (page.isEmpty()) break
+            page.forEach { row ->
+                writeBackupJsonValue(writer, JSONObject().put("storeId", row.storeId)
+                    .put("mode", row.mode).put("listingKey", row.listingKey).put("listingId", row.listingId)
+                    .put("rawJson", row.rawJson).put("updatedAt", row.updatedAt))
+            }
+            cacheOffset += page.size
+        }
+        writer.endArray()
+        writer.endObject()
+    }
+
     suspend fun buildSnapshot(metadata: JSONObject): JSONObject {
         ensureLegacyImported()
         val pending = JSONArray()
@@ -967,7 +1062,33 @@ internal class RoomLocalDataStore(context: Context) {
     companion object {
         private val GLOBAL_MIGRATION_MUTEX = Mutex()
         @Volatile private var isLegacyImported = false
-        private const val LEGACY_PREFS = "trend2_local_first_v1"
+        
+private fun writeBackupJsonValue(writer: JsonWriter, value: Any?) {
+    when (value) {
+        null, JSONObject.NULL -> writer.nullValue()
+        is JSONObject -> {
+            writer.beginObject()
+            val keys = value.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                writer.name(key)
+                writeBackupJsonValue(writer, value.opt(key))
+            }
+            writer.endObject()
+        }
+        is JSONArray -> {
+            writer.beginArray()
+            for (index in 0 until value.length()) writeBackupJsonValue(writer, value.opt(index))
+            writer.endArray()
+        }
+        is String -> writer.value(value)
+        is Boolean -> writer.value(value)
+        is Number -> writer.value(value)
+        else -> writer.value(value.toString())
+    }
+}
+
+private const val LEGACY_PREFS = "trend2_local_first_v1"
         private const val PERSONAL_CACHE_PREFS = "trend2_personal_products_cache_v1"
         private const val LEGACY_MIGRATION = "legacy_shared_preferences_to_room_v1"
         private const val MAX_BATCH_BYTES = 32 * 1024
