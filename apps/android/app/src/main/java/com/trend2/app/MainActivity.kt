@@ -1,6 +1,8 @@
 package com.trend2.app
 
 import android.annotation.SuppressLint
+import android.Manifest
+import android.content.pm.PackageManager
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -27,6 +29,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import android.os.Bundle
+import android.os.Build
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -42,6 +45,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -219,6 +224,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ScanOutboxScheduler.ensurePeriodic(this)
+        ScanOutboxScheduler.ensureNotificationChecks(this)
         val savedServerBase = getSharedPreferences("trend2_server", Context.MODE_PRIVATE).getString("base", "").orEmpty()
         if (savedServerBase.isNotBlank() && !DeviceTokenVault(this).load().isNullOrBlank()) {
             ScanOutboxScheduler.enqueueNow(this)
@@ -246,6 +252,12 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Trend2Browser(startSavedLinksRequest: Int) {
     val context = LocalContext.current
+    val notificationPrefs = remember(context) { context.getSharedPreferences("trend2_notification_state", Context.MODE_PRIVATE) }
+    var notificationChecksEnabled by remember { mutableStateOf(notificationPrefs.getBoolean("enabled", true)) }
+    var notificationPermissionMessage by remember { mutableStateOf("إشعارات الهاتف تعتمد على صلاحية Android وجدولة الخلفية.") }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationPermissionMessage = if (granted) "تم السماح بإشعارات Trend2 على الهاتف." else "لم تُمنح صلاحية الإشعارات؛ يمكنك تفعيلها من إعدادات Android."
+    }
     val localFirstStore = remember(context) { LocalFirstStore(context) }
     var webView by remember { mutableStateOf<WebView?>(null) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
@@ -2044,6 +2056,45 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     Text("استعادة حجم لوحة التحكم الافتراضي")
                                 }
                                 Text("يُحفظ الحجم تلقائيًا على هذا الجهاز ويُزامن مع إعدادات الجهاز عند توفر الخادم.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                Text("إشعارات المنتجات على الهاتف", color = Color.White, fontWeight = FontWeight.Bold)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("تنبيهات المنتجات وتغيرات الأسعار", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                        Text("تحديث دوري من بيانات الخادم؛ لا يشغّل ماسح المتجر في الخلفية.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Switch(
+                                        checked = notificationChecksEnabled,
+                                        onCheckedChange = { enabled ->
+                                            notificationChecksEnabled = enabled
+                                            notificationPrefs.edit().putBoolean("enabled", enabled).apply()
+                                            if (enabled) {
+                                                ScanOutboxScheduler.ensureNotificationChecks(context)
+                                                notificationPermissionMessage = "تم تفعيل الفحص الدوري؛ قد يؤخر Android وقت الإشعار."
+                                            } else {
+                                                ScanOutboxScheduler.cancelNotificationChecks(context)
+                                                notificationPermissionMessage = "تم إيقاف فحص الإشعارات الدوري."
+                                            }
+                                        }
+                                    )
+                                }
+                                if (Build.VERSION.SDK_INT >= 33) {
+                                    OutlinedButton(
+                                        onClick = { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("السماح بإشعارات الهاتف") }
+                                } else {
+                                    Text(
+                                        if (NotificationManagerCompat.from(context).areNotificationsEnabled()) "إشعارات التطبيق مسموحة في Android."
+                                        else "إشعارات التطبيق محظورة من إعدادات Android.",
+                                        color = Muted,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                                Text(notificationPermissionMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 Text("الاتصال والتشخيص", color = Color.White, fontWeight = FontWeight.Bold)
                                 OutlinedButton(onClick = { showPairing = true }, modifier = Modifier.fillMaxWidth()) { Text(if (deviceToken.isNullOrBlank()) "ربط الخادم" else "حالة ربط الخادم") }
                                 Text(syncMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
