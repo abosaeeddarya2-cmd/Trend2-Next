@@ -2,7 +2,11 @@
 
 ## Canonical project
 
-Trend2 Next is the single target project. The current integration line carries development #2 and #3 in their correct stacked order and records the selected legacy functionality in [docs/PROJECT_CONSOLIDATION.md](docs/PROJECT_CONSOLIDATION.md). The former `Trendyol-Hunter` `trend2` branch remains a reference until its unique data and runtime features have been safely migrated and verified. Do not delete it or its backups yet.
+**Canonical repository and development branch:** `abosaeeddarya2-cmd/Trend2-Next` — `main`.  
+**Consolidation merge:** PR [#7](https://github.com/abosaeeddarya2-cmd/Trend2-Next/pull/7), commit `22f652d8d4adde4eefa9203e3bcd634ee5978199`.  
+**Verified CI:** [run 50863521075](https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/50863521075) — all three jobs passed.
+
+The canonical `main` branch contains the visible-page scanner foundation, development #2 (saved-link retries/cycle safety), development #3 (Room offers/history/images/notifications/backup), and the selected legacy matched-image gate. The older `Trendyol-Hunter` `trend2` branch is a read-only migration reference until its unique data/runtime features are reconciled. Keep the old repository, Room database, APKs and backups; do not delete them yet. See [docs/PROJECT_CONSOLIDATION.md](docs/PROJECT_CONSOLIDATION.md).
 
 
 A clean-room rebuild of Trend2: Android native browser shell, native floating controls, a shared multi-store domain core, a Cloudflare Worker API, and a Telegram Mini App. The legacy project is a behavioral reference only; no legacy runtime or database is used.
