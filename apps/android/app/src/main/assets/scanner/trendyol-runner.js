@@ -773,7 +773,9 @@
             state.ignored.add(id);
             state.unresolved.set(id,reason);
             var sample = {listingId:id,reason:reason,attempts:attemptNo,
-              url:String(anchor ? (anchor.href || anchor.getAttribute('href') || '') : (state.productDetailMode ? location.href : '')).slice(0,180),
+              url:String((anchor && anchor.productUrl) || (anchor && anchor.href) ||
+                (anchor && typeof anchor.getAttribute === 'function' ? anchor.getAttribute('href') : '') ||
+                (state.productDetailMode ? location.href : '')).slice(0,180),
               diagnostic:result && result.diagnostic ? result.diagnostic : null};
             if (state.unresolvedSamples.length < 8) {
               state.unresolvedSamples.push({listingId:id,reason:reason,attempts:attemptNo,url:sample.url});
