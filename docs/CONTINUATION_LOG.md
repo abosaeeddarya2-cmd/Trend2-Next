@@ -391,3 +391,6 @@
 - This source snapshot was extracted from canonical `main` at `1e87e043d8e11691ee4d5cfdc12eff1eac67b49f`. The Android Gradle wrapper/build is not available in this local source bundle, so Kotlin compilation, Gradle unit tests and APK assembly have **not** been run locally. These changes must be validated by GitHub Actions on the exact commit before an APK is considered build-approved.
 - Physical handset display of CDN images, each notification's Big Picture rendering, widget resize/layout on the launcher, and new-search behavior with live Trendyol scans remain **NOT RUN**. The previous continuity file also records that live Cloudflare Worker/D1 deployment was not completed; this work has not deployed Worker/D1 either.
 - Next step: inspect the exact-head CI including Android Gradle unit tests and debug APK assembly, fix any compile/test failures, then provide the generated APK and arrange handset acceptance checks. Do not claim phone or Cloudflare verification without doing it.
+
+
+- CI follow-up: the PR-focused runner contract had an outdated assertion expecting 10 scroll steps / 120 seconds, while the current scanner and existing requirements intentionally use a bounded maximum of 50 scroll steps / 10 minutes. Updated only that stale contract to assert the actual current bounds; no scanner runtime behavior or total-product cap was changed.
