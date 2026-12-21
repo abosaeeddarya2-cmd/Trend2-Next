@@ -28,6 +28,20 @@ internal object ScanOutboxScheduler {
         )
     }
 
+    fun ensureNotificationChecks(context: Context) {
+        val request = PeriodicWorkRequestBuilder<PersonalProductNotificationWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(networkConstraints())
+            .build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+            "trend2-personal-product-notifications", ExistingPeriodicWorkPolicy.KEEP, request
+        )
+    }
+
+    fun cancelNotificationChecks(context: Context) {
+        WorkManager.getInstance(context.applicationContext)
+            .cancelUniqueWork("trend2-personal-product-notifications")
+    }
+
     fun enqueueNow(context: Context) {
         val request = OneTimeWorkRequestBuilder<ScanOutboxWorker>()
             .setConstraints(networkConstraints())
