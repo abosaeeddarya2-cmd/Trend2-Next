@@ -67,7 +67,7 @@ The APK can be retrieved from the workflow's Artifacts section. The debug APK is
 - Cloudflare account deployment, remote D1 migration, Worker bindings/secrets, Queue operation and production budget checks: NOT RUN.
 - Live Telegram webhook registration, live Mini App authentication and real Telegram delivery receipt: NOT RUN.
 - Legacy Room v4 / encrypted .thbackup import into Trend2 Next: NOT IMPLEMENTED. The old app/database/backups remain untouched.
-- Saved-link rotation, per-store durable cycle scheduler and remote Telegram start/pause/stop of the Android scanner: NOT IMPLEMENTED.
+- Saved-link once/continuous progression and paired Telegram start/pause/resume/stop command handling are implemented in the foreground Android flow and source contracts; live phone/Telegram end-to-end validation remains NOT RUN. A server-side retailer scan scheduler/runner is not implemented.
 - Production scanner adapters for Trendyol scheduled mode, Amazon Türkiye, Hepsiburada, Teknosa and MediaMarkt: NOT READY. The current Trendyol function is a manually started visible-page proof of concept only.
 - Production product-image retrieval worker with SSRF/redirect/DNS protections: NOT IMPLEMENTED.
 - 24-hour battery/resource/cost test: NOT RUN.
