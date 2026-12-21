@@ -289,3 +289,8 @@
 - Added the saved-link development branch to the GitHub Actions pull-request base filter so a draft integration PR can validate Room-backed offers/history/images/notifications against the canonical saved-link branch before any integration.
 - The feature branch remains separate and PR #3 remains a draft to main. The intended integration target is `fix/saved-link-scan-retry-cycle`; no merge to `main` is authorized by this work.
 - Integration stays draft until feature-branch CI, the Android Gradle test/APK build, and the target-branch PR checks complete successfully. Merge conflicts or overlapping scanner changes must be resolved and re-tested before any merge.
+
+## 2026-12-21 — Kotlin compile blocker in MainActivity
+
+- The first Gradle/KSP run exposed a pre-existing unmatched block-comment terminator (`*/`) at the end of the local listing merge helper. The file contained no corresponding block-comment opening.
+- Removed the stray terminator on the integration branch. This is a source syntax fix, not yet a successful compile; the integration PR CI must verify KSP, unit tests and APK assembly on the exact resulting commit.
