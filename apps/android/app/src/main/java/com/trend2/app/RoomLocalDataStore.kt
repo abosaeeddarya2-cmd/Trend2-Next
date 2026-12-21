@@ -13,6 +13,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
 import androidx.room.withTransaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,7 +43,7 @@ internal data class RejectedScanBatchEntity(
 
 @Entity(
     tableName = "local_products",
-    primaryKeys = ["storeId", "listingId"],
+    primaryKeys = ["storeId", "listingKey"],
     indices = [Index(value = ["storeId", "lastSeenAt"])]
 )
 internal data class LocalProductEntity(
@@ -64,12 +66,13 @@ internal data class LocalProductEntity(
 
 @Entity(
     tableName = "local_price_history",
-    indices = [Index(value = ["storeId", "listingId", "observedAt"])]
+    indices = [Index(value = ["storeId", "listingKey", "observedAt"])]
 )
 internal data class LocalPriceHistoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val storeId: String,
     val listingId: String,
+    val listingKey: String,
     val priceMinor: Long,
     val referencePriceMinor: Long,
     val currency: String,
@@ -80,12 +83,13 @@ internal data class LocalPriceHistoryEntity(
 
 @Entity(
     tableName = "personal_product_cache",
-    primaryKeys = ["storeId", "mode", "listingId"],
+    primaryKeys = ["storeId", "mode", "listingKey"],
     indices = [Index(value = ["storeId", "mode", "updatedAt"])]
 )
 internal data class PersonalProductCacheEntity(
     val storeId: String,
     val mode: String,
+    val listingKey: String,
     val listingId: String,
     val rawJson: String,
     val updatedAt: Long
@@ -138,8 +142,8 @@ internal interface RejectedScanBatchDao {
 
 @Dao
 internal interface LocalProductDao {
-    @Query("SELECT * FROM local_products WHERE storeId = :storeId AND listingId = :listingId")
-    suspend fun get(storeId: String, listingId: String): LocalProductEntity?
+    @Query("SELECT * FROM local_products WHERE storeId = :storeId AND listingKey = :listingKey")
+    suspend fun get(storeId: String, listingKey: String): LocalProductEntity?
 
     @Upsert
     suspend fun upsert(row: LocalProductEntity)
@@ -147,17 +151,20 @@ internal interface LocalProductDao {
     @Upsert
     suspend fun upsertAll(rows: List<LocalProductEntity>)
 
-    @Query("UPDATE local_products SET syncState = 'synced', rejectionReason = '' WHERE storeId = :storeId AND listingId = :listingId")
-    suspend fun markSynced(storeId: String, listingId: String): Int
+    @Query("UPDATE local_products SET syncState = 'synced', rejectionReason = '' WHERE storeId = :storeId AND listingKey = :listingKey")
+    suspend fun markSynced(storeId: String, listingKey: String): Int
 
-    @Query("UPDATE local_products SET syncState = 'rejected', rejectionReason = :reason WHERE storeId = :storeId AND listingId = :listingId")
-    suspend fun markRejected(storeId: String, listingId: String, reason: String): Int
+    @Query("UPDATE local_products SET syncState = 'rejected', rejectionReason = :reason WHERE storeId = :storeId AND listingKey = :listingKey")
+    suspend fun markRejected(storeId: String, listingKey: String, reason: String): Int
 
     @Query("SELECT * FROM local_products WHERE storeId = :storeId ORDER BY lastSeenAt DESC LIMIT :limit OFFSET :offset")
     suspend fun page(storeId: String, limit: Int, offset: Int): List<LocalProductEntity>
 
-    @Query("SELECT * FROM local_products ORDER BY storeId, listingId")
+    @Query("SELECT * FROM local_products ORDER BY storeId, listingKey")
     suspend fun all(): List<LocalProductEntity>
+
+    @Query("SELECT * FROM local_products ORDER BY lastSeenAt DESC, listingKey ASC LIMIT :limit OFFSET :offset")
+    suspend fun pageAll(limit: Int, offset: Int): List<LocalProductEntity>
 
     @Query("DELETE FROM local_products")
     suspend fun clearAll()
@@ -171,11 +178,14 @@ internal interface LocalPriceHistoryDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(rows: List<LocalPriceHistoryEntity>)
 
-    @Query("SELECT * FROM local_price_history WHERE storeId = :storeId AND listingId = :listingId ORDER BY observedAt DESC LIMIT :limit OFFSET :offset")
-    suspend fun page(storeId: String, listingId: String, limit: Int, offset: Int): List<LocalPriceHistoryEntity>
+    @Query("SELECT * FROM local_price_history WHERE storeId = :storeId AND listingKey = :listingKey ORDER BY observedAt DESC LIMIT :limit OFFSET :offset")
+    suspend fun page(storeId: String, listingKey: String, limit: Int, offset: Int): List<LocalPriceHistoryEntity>
 
     @Query("SELECT * FROM local_price_history ORDER BY observedAt")
     suspend fun all(): List<LocalPriceHistoryEntity>
+
+    @Query("SELECT * FROM local_price_history ORDER BY observedAt ASC LIMIT :limit OFFSET :offset")
+    suspend fun pageAll(limit: Int, offset: Int): List<LocalPriceHistoryEntity>
 
     @Query("DELETE FROM local_price_history")
     suspend fun clearAll()
@@ -191,6 +201,9 @@ internal interface PersonalProductCacheDao {
 
     @Query("SELECT * FROM personal_product_cache ORDER BY storeId, mode, updatedAt DESC")
     suspend fun all(): List<PersonalProductCacheEntity>
+
+    @Query("SELECT * FROM personal_product_cache ORDER BY storeId, mode, updatedAt DESC LIMIT :limit OFFSET :offset")
+    suspend fun pageAll(limit: Int, offset: Int): List<PersonalProductCacheEntity>
 
     @Query("DELETE FROM personal_product_cache")
     suspend fun clearAll()
@@ -214,7 +227,7 @@ internal interface LocalMigrationDao {
         PersonalProductCacheEntity::class,
         LocalMigrationStateEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 internal abstract class Trend2Database : RoomDatabase() {
@@ -226,6 +239,53 @@ internal abstract class Trend2Database : RoomDatabase() {
     abstract fun migrations(): LocalMigrationDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                // Preserve legacy rows. Unknown seller/variant fields remain explicitly legacy.
+                database.execSQL("""
+                    CREATE TABLE IF NOT EXISTS local_products_v2 (
+                        storeId TEXT NOT NULL, listingId TEXT NOT NULL, title TEXT NOT NULL,
+                        productUrl TEXT NOT NULL, imageUrl TEXT NOT NULL, currentPriceMinor INTEGER NOT NULL,
+                        referencePriceMinor INTEGER NOT NULL, currency TEXT NOT NULL,
+                        firstDiscoveredAt INTEGER NOT NULL, lastSeenAt INTEGER NOT NULL,
+                        lastUpdatedAt INTEGER NOT NULL, syncState TEXT NOT NULL, rejectionReason TEXT NOT NULL,
+                        listingKey TEXT NOT NULL, rawJson TEXT NOT NULL,
+                        PRIMARY KEY(storeId, listingKey)
+                    )
+                """.trimIndent())
+                database.execSQL("""
+                    INSERT OR REPLACE INTO local_products_v2
+                    SELECT storeId, listingId, title, productUrl, imageUrl, currentPriceMinor,
+                        referencePriceMinor, currency, firstDiscoveredAt, lastSeenAt, lastUpdatedAt,
+                        syncState, rejectionReason,
+                        COALESCE(NULLIF(listingKey, ''), 'legacy=' || storeId || '&listingId=' || listingId),
+                        rawJson FROM local_products
+                """.trimIndent())
+                database.execSQL("DROP TABLE local_products")
+                database.execSQL("ALTER TABLE local_products_v2 RENAME TO local_products")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_local_products_storeId_lastSeenAt ON local_products(storeId, lastSeenAt)")
+                database.execSQL("ALTER TABLE local_price_history ADD COLUMN listingKey TEXT NOT NULL DEFAULT ''")
+                database.execSQL("UPDATE local_price_history SET listingKey = 'legacy=' || storeId || '&listingId=' || listingId WHERE listingKey = ''")
+                database.execSQL("DROP INDEX IF EXISTS index_local_price_history_storeId_listingId_observedAt")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_local_price_history_storeId_listingKey_observedAt ON local_price_history(storeId, listingKey, observedAt)")
+                database.execSQL("""
+                    CREATE TABLE IF NOT EXISTS personal_product_cache_v2 (
+                        storeId TEXT NOT NULL, mode TEXT NOT NULL, listingKey TEXT NOT NULL,
+                        listingId TEXT NOT NULL, rawJson TEXT NOT NULL, updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(storeId, mode, listingKey)
+                    )
+                """.trimIndent())
+                database.execSQL("""
+                    INSERT OR REPLACE INTO personal_product_cache_v2
+                    SELECT storeId, mode, 'legacy=' || storeId || '&cacheId=' || listingId,
+                        listingId, rawJson, updatedAt FROM personal_product_cache
+                """.trimIndent())
+                database.execSQL("DROP TABLE personal_product_cache")
+                database.execSQL("ALTER TABLE personal_product_cache_v2 RENAME TO personal_product_cache")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_personal_product_cache_storeId_mode_updatedAt ON personal_product_cache(storeId, mode, updatedAt)")
+            }
+        }
+
         @Volatile private var instance: Trend2Database? = null
 
         fun get(context: Context): Trend2Database = instance ?: synchronized(this) {
@@ -233,7 +293,8 @@ internal abstract class Trend2Database : RoomDatabase() {
                 context.applicationContext,
                 Trend2Database::class.java,
                 "trend2_local_v2.db"
-            ).setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2)
+                .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING).build().also { instance = it }
         }
     }
 }
