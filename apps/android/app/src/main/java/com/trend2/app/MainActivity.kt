@@ -154,13 +154,8 @@ private fun PersonalProductActivityEvent(event: JSONObject) {
                 for (index in 0 until minOf(products.length(), 4)) {
                     val item = products.optJSONObject(index) ?: continue
                     val current = item.optLong("currentPriceMinor", 0L)
-                    val old = item.optLong("referencePriceMinor", -1L)
-                    val advertised = item.optDouble("advertisedDiscountPercent", -1.0)
-                    val discount = when {
-                        advertised in 1.0..100.0 -> advertised
-                        old > current && current > 0L -> (old - current).toDouble() * 100.0 / old
-                        else -> -1.0
-                    }
+                    val old = personalProductPreviousPriceMinor(item, current)
+                    val discount = personalProductDiscountPercent(item, current)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         ProductThumbnail(item.optString("imageUrl").takeIf { it.isNotBlank() }, size = 64.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -2026,22 +2021,12 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 displayedPersonalListings.forEach { item ->
                                     val listingKey = item.optString("listingKey")
                                     val currentMinor = item.optLong("latestPriceMinor", -1L)
-                                    val previousMinor = item.optLong("previousPriceMinor", -1L)
-                                    val referenceMinor = item.optLong("referencePriceMinor", -1L)
-                                    val discount = when {
-                                        item.optDouble("advertisedDiscountPercent", -1.0) in 1.0..100.0 -> item.optDouble("advertisedDiscountPercent")
-                                        item.optDouble("calculatedDiscountPercent", -1.0) in 1.0..100.0 -> item.optDouble("calculatedDiscountPercent")
-                                        else -> -1.0
-                                    }
                                     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)), modifier = Modifier.fillMaxWidth()) {
                                         Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            val oldPriceMinor = when {
-                                                previousMinor > currentMinor && currentMinor > 0 -> previousMinor
-                                                referenceMinor > currentMinor && currentMinor > 0 -> referenceMinor
-                                                else -> -1L
-                                            }
-                                            val visibleDiscount = if (discount > 0) discount else if (oldPriceMinor > currentMinor && oldPriceMinor > 0)
-                                                (oldPriceMinor - currentMinor).toDouble() * 100.0 / oldPriceMinor else -1.0
+                                            // Use one shared price resolver so cards never silently lose the old price
+                                            // when only the advertised percentage or reference price is available.
+                                            val oldPriceMinor = personalProductPreviousPriceMinor(item, currentMinor)
+                                            val visibleDiscount = personalProductDiscountPercent(item, currentMinor)
                                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
                                                 ProductThumbnail(item.optString("imageUrl").takeIf { it.isNotBlank() }, size = 112.dp)
                                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2228,18 +2213,17 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 if (productHistoryRows.isEmpty()) Text("لا توجد ملاحظات أسعار محفوظة خلال الفترة المحددة.", color = Muted)
                                                 productHistoryRows.asReversed().forEach { observation ->
                                                     val amountMinor = observation.optLong("priceMinor", 0L)
-                                                    val referenceMinor = observation.optLong("referencePriceMinor", 0L)
                                                     val currency = observation.optString("currency", "TRY")
-                                                    val discount = when {
-                                                        observation.optDouble("advertisedDiscountPercent", -1.0) in 1.0..100.0 -> observation.optDouble("advertisedDiscountPercent")
-                                                        referenceMinor > amountMinor && amountMinor > 0L -> (referenceMinor - amountMinor).toDouble() * 100.0 / referenceMinor
-                                                        else -> -1.0
-                                                    }
+                                                    val historyPriceData = JSONObject()
+                                                        .put("referencePriceMinor", observation.optLong("referencePriceMinor", 0L))
+                                                        .put("advertisedDiscountPercent", observation.optDouble("advertisedDiscountPercent", -1.0))
+                                                    val referenceMinor = personalProductPreviousPriceMinor(historyPriceData, amountMinor)
+                                                    val discount = personalProductDiscountPercent(historyPriceData, amountMinor)
                                                     if (discount in 1.0..100.0) {
                                                         Surface(color = Color(0xFF14532D), shape = RoundedCornerShape(7.dp)) {
                                                             Text("🏷 خصم ${String.format(java.util.Locale.US, "%.0f", discount)}%",
                                                                 color = Color(0xFFBBF7D0), fontWeight = FontWeight.ExtraBold,
-                                                                style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
+                                                                style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp), modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
                                                         }
                                                     }
                                                     Text(String.format(java.util.Locale.US, "السعر الجديد: %.2f %s", amountMinor / 100.0, currency),
@@ -3246,7 +3230,7 @@ private fun StoreSettingsSheet(
                     update(field.key, typed)
                 }, field.min, field.max, field.step, field.type == "time")
             }
-            if (field.key == "imageAfterMatch") Text("تؤجل صور بطاقات Trendyol حتى اجتياز المنتج للحد المختار؛ جلب الصور في مكتبة المنتجات عبر الخادم ما زال غير منشور.", color = Orange, style = MaterialTheme.typography.labelSmall)
+            if (field.key == "imageAfterMatch") Text("تُحفظ روابط الصور الآمنة في مكتبة المنتجات وسجل الأسعار، وتُحمّل الصورة عند عرضها. يحدد هذا الخيار توقيت إرفاق الصورة أثناء الفحص فقط.", color = Muted, style = MaterialTheme.typography.labelSmall)
             if (field.locked) Text("قيد ثابت لحماية دقة التنبيهات والموارد.", color = Muted, style = MaterialTheme.typography.labelSmall)
         }
         if (store.readiness != "SCAN_READY") Text("يمكن حفظ تفعيل المتجر كإعداد. بدء الفحص الآلي يظل محجوبًا حتى اعتماد مصدر البيانات والمحرك والمسارات والاختبارات.", color = Orange, style = MaterialTheme.typography.bodySmall)
