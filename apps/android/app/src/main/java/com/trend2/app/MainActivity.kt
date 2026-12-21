@@ -3059,7 +3059,7 @@ private fun StoreSettingsSheet(
                     update(field.key, typed)
                 }, field.min, field.max, field.step, field.type == "time")
             }
-            if (field.key == "imageAfterMatch") Text("تُحفظ هذه السياسة؛ عامل جلب الصور غير منشور حاليًا، لذلك لن تظهر صور قبل نشره.", color = Orange, style = MaterialTheme.typography.labelSmall)
+            if (field.key == "imageAfterMatch") Text("تؤجل صور بطاقات Trendyol حتى اجتياز المنتج للحد المختار؛ جلب الصور في مكتبة المنتجات عبر الخادم ما زال غير منشور.", color = Orange, style = MaterialTheme.typography.labelSmall)
             if (field.locked) Text("قيد ثابت لحماية دقة التنبيهات والموارد.", color = Muted, style = MaterialTheme.typography.labelSmall)
         }
         if (store.readiness != "SCAN_READY") Text("يمكن حفظ تفعيل المتجر كإعداد. بدء الفحص الآلي يظل محجوبًا حتى اعتماد مصدر البيانات والمحرك والمسارات والاختبارات.", color = Orange, style = MaterialTheme.typography.bodySmall)
