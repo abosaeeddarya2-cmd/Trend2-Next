@@ -210,6 +210,7 @@ checks = {
     "android_outbox_quarantines_poison_batches_without_blocking_later_rows": "quarantineBatch" in local_store and "quarantineBatch" in room_store and "payloadMalformed" in room_store and "continue" in outbox_worker,
     "android_quarantine_keeps_raw_payload_and_diagnostic_reason": "payloadRaw" in room_store and "quarantineReason" in room_store and "lastError" in room_store,
     "android_backup_moves_malformed_pending_rows_to_review_archive": "BACKUP_FOUND_MALFORMED_PENDING_PAYLOAD" in room_store and "payloadRaw" in room_store,
+    "android_legacy_cache_migration_iterates_entries_with_explicit_types": "cacheRows.entries.forEachIndexed { cacheIndex, entry ->" in room_store and "val key = entry.key" in room_store and "val value = entry.value" in room_store and "return@forEachIndexed" in room_store,
     "android_worker_permanent_api_errors_include_http_status_for_quarantine": 'IllegalStateException("HTTP_$code:"' in source and "isPermanentOutboxError(message)" in outbox_worker,
     "android_foreground_and_background_sync_share_poison_batch_quarantine": "isPermanentOutboxError(message)" in source and "quarantineBatch" in source and "quarantineBatch" in outbox_worker,
     "android_outbox_retry_persists_error_and_attempt_count": "recordBatchFailure" in outbox_worker and "attempts = attempts + 1" in room_store,
