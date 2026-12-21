@@ -90,7 +90,27 @@ class FakeMutationObserver {
   constructor(callback) { this.callback = callback; }
   observe() {}
 }
+const patchedPrototypeMembers = [
+  [FakeElement.prototype, 'setAttribute'],
+  [FakeElement.prototype, 'innerHTML'],
+  [FakeElement.prototype, 'outerHTML'],
+  [FakeImage.prototype, 'src'],
+  [FakeImage.prototype, 'srcset'],
+  [FakeSource.prototype, 'srcset'],
+  [FakeDocument.prototype, 'write'],
+  [FakeDocument.prototype, 'writeln'],
+  [FakeRange.prototype, 'createContextualFragment']
+].map(([prototype, key]) => [prototype, key, Object.getOwnPropertyDescriptor(prototype, key)]);
+
+function resetPatchedPrototypes() {
+  for (const [prototype, key, descriptor] of patchedPrototypeMembers) {
+    if (descriptor) Object.defineProperty(prototype, key, descriptor);
+    else delete prototype[key];
+  }
+}
+
 function loadGate() {
+  resetPatchedPrototypes();
   const window = {};
   const context = {
     window,
