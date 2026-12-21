@@ -23,6 +23,18 @@ test('reads Trendyol discount badges from 1 through 100 percent',()=>{
  assert.equal(parse('-%100'),100);assert.equal(parse('100%'),100);assert.equal(parse('% 100'),100);
  assert.equal(parse('1000%'),null);
 });
+test('diagnoses the standard p-card wrapper and reads its sibling discount badge',()=>{
+ const root=new N('body');
+ const wrapper=card('123456789',true,80,129990,649950);
+ root.append(wrapper);
+ const e=env(root);
+ const anchor=root.querySelector('a[href*="-p-"]');
+ const found=e.window.Trend2TrendyolScanner.findProductCardForTest(anchor,'123456789');
+ assert.equal(found,wrapper);
+ assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(found),80);
+ const extracted=e.window.Trend2TrendyolScanner.extractProductCardForTest(anchor,'123456789');
+ assert.equal(extracted.item.advertisedDiscountPercent,80);
+});
 test('extracts a product from current p-card Trendyol DOM',async()=>{const e=env(new N('body').append(card()));assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000}).ok,true);const r=await done(e);assert.equal(r.extracted,1);assert.equal(r.pendingRetry,0);assert.equal(r.priceNotFound,0);assert.equal(e.batches.length,1);assert.equal(e.batches[0].items[0].listingId,'123456789');assert.equal(e.batches[0].items[0].currentPriceMinor,129990);assert.equal(e.batches[0].items[0].referencePriceMinor,649950);assert.equal(e.batches[0].items[0].advertisedDiscountPercent,80);});
 test('reads wrapper-level discount attributes after card wrapper class changes',async()=>{
  const root=new N('body');
