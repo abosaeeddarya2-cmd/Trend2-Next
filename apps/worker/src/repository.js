@@ -719,7 +719,7 @@ export class D1StoreRepository {
   }
 
 
-  async listPersonalListings(ownerTelegramId, { storeId = null, status = 'active', favorite = null, limit = 100, cursor = null } = {}) {
+  async listPersonalListings(ownerTelegramId, { storeId = null, status = 'active', favorite = null, discoveredAfter = null, limit = 100, cursor = null } = {}) {
     const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 100)));
     if (!['active','archived','all'].includes(status)) throw new Error('PERSONAL_LISTING_STATUS_INVALID');
     const clauses = ['ps.owner_telegram_id=?'];
@@ -727,6 +727,12 @@ export class D1StoreRepository {
     if (status !== 'all') { clauses.push('ps.status=?'); binds.push(status); }
     if (storeId) { clauses.push('l.store_id=?'); binds.push(storeId); }
     if (favorite != null) { clauses.push('ps.is_favorite=?'); binds.push(favorite ? 1 : 0); }
+    if (discoveredAfter != null) {
+      const discoveredAfterMs = Date.parse(String(discoveredAfter));
+      if (!Number.isFinite(discoveredAfterMs)) throw new Error('PERSONAL_LISTING_DISCOVERY_DATE_INVALID');
+      clauses.push('l.first_seen_at >= ?');
+      binds.push(new Date(discoveredAfterMs).toISOString());
+    }
     if (cursor != null) {
       const decoded = decodePersonalCursor(cursor);
       if (!decoded || ![0, 1].includes(decoded.favorite) ||
