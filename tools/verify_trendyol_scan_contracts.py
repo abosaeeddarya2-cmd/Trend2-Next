@@ -7,7 +7,7 @@ ANDROID = (ROOT / "apps/android/app/src/main/java/com/trend2/app/MainActivity.kt
 
 checks = {
     "discount_reader_includes_product_wrapper_attributes": "card.hasAttribute(key)" in SCANNER and "data-discount-percent" in SCANNER,
-    "discount_reader_scans_outer_one_product_wrapper": "if (ids.length === 1) fallback = node" in SCANNER and "if (productWrapper && ids.length === 1) return node" in SCANNER,
+    "discount_reader_scans_outer_one_product_wrapper": "if (ids.length === 1) fallback = node" in SCANNER and "Stop expanding as soon as a second visible product is part of the subtree" in SCANNER,
     "scanner_ignores_hidden_product_anchors_when_resolving_card_bounds": "link && !isHidden(link)" in SCANNER and "isHidden(anchors[ai])" in SCANNER,
     "scanner_detects_product_anchor_used_as_card_wrapper": "if (root && root.matches && root.matches(PRODUCT_LINK_SELECTOR)) links.push(root)" in SCANNER,
     "scanner_flushes_partial_batch_before_page_scroll": "Flush a small partial batch before the next scroll" in SCANNER and "flushBuffer(buffer,state)" in SCANNER,
