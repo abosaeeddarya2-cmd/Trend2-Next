@@ -739,6 +739,23 @@ export class D1StoreRepository {
         l.title,l.canonical_url,l.image_url,l.first_seen_at,l.last_seen_at,ps.status,ps.is_favorite,ps.alerts_enabled,ps.archived_at,
         (SELECT p.price_minor FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS latest_price_minor,
         (SELECT p.observed_at FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS latest_observed_at,
+        (SELECT MIN(current_price.observed_at) FROM price_observations current_price
+          WHERE current_price.listing_key=l.listing_key AND current_price.confirmed=1
+            AND current_price.price_minor = (SELECT latest.price_minor FROM price_observations latest
+              WHERE latest.listing_key=l.listing_key AND latest.confirmed=1
+              ORDER BY latest.observed_at DESC,latest.observation_id DESC LIMIT 1)
+            AND current_price.observed_at > COALESCE((
+              SELECT previous_price.observed_at FROM price_observations previous_price
+              WHERE previous_price.listing_key=l.listing_key AND previous_price.confirmed=1
+                AND previous_price.price_minor != (SELECT newest.price_minor FROM price_observations newest
+                  WHERE newest.listing_key=l.listing_key AND newest.confirmed=1
+                  ORDER BY newest.observed_at DESC,newest.observation_id DESC LIMIT 1)
+                AND previous_price.observed_at < (SELECT newest_time.observed_at FROM price_observations newest_time
+                  WHERE newest_time.listing_key=l.listing_key AND newest_time.confirmed=1
+                  ORDER BY newest_time.observed_at DESC,newest_time.observation_id DESC LIMIT 1)
+              ORDER BY previous_price.observed_at DESC,previous_price.observation_id DESC LIMIT 1
+            ), '')
+        ) AS latest_price_changed_at,
         (SELECT p.price_minor FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1
           AND p.price_minor != (SELECT latest.price_minor FROM price_observations latest WHERE latest.listing_key=l.listing_key AND latest.confirmed=1 ORDER BY latest.observed_at DESC,latest.observation_id DESC LIMIT 1)
           ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS previous_price_minor,
@@ -770,6 +787,7 @@ export class D1StoreRepository {
         latestPriceMinor: current, previousPriceMinor: previous, referencePriceMinor: reference,
         advertisedDiscountPercent: row.advertised_discount_percent == null ? null : Number(row.advertised_discount_percent),
         calculatedDiscountPercent: discount, latestObservedAt: row.latest_observed_at ?? null,
+        latestPriceChangedAt: row.latest_price_changed_at ?? null,
         latestConfirmed: row.latest_confirmed == null ? null : Boolean(row.latest_confirmed),
         alertCycleNumber: row.alert_cycle_number == null ? 0 : Number(row.alert_cycle_number),
         alertCyclePhase: row.alert_cycle_phase ?? null,

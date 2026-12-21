@@ -58,12 +58,10 @@ internal class PersonalProductNotificationWorker(
                 val rows = page.optJSONArray("listings") ?: JSONArray()
                 for (index in 0 until rows.length()) {
                     val item = rows.optJSONObject(index) ?: continue
-                    val observedAt = maxOf(
-                        parseTime(item.optString("latestObservedAt")),
-                        parseTime(item.optString("lastSeenAt")),
-                        parseTime(item.optString("firstSeenAt"))
-                    )
-                    if (lastCheckedAt > 0L && observedAt > lastCheckedAt) {
+                    val discoveredAt = parseTime(item.optString("firstSeenAt"))
+                    val priceChangedAt = parseTime(item.optString("latestPriceChangedAt"))
+                    // Do not notify for every scan of an unchanged product.
+                    if (lastCheckedAt > 0L && (discoveredAt > lastCheckedAt || priceChangedAt > lastCheckedAt)) {
                         updatedCount += 1
                         if (summaries.size < MAX_SUMMARIES) summaries += formatSummary(item)
                     }
