@@ -7,7 +7,12 @@ ANDROID = (ROOT / "apps/android/app/src/main/java/com/trend2/app/MainActivity.kt
 
 checks = {
     "discount_reader_includes_product_wrapper_attributes": "card.hasAttribute(key)" in SCANNER and "data-discount-percent" in SCANNER,
-    "discount_reader_scans_outer_one_product_wrapper": "if (ids.length === 1) fallback = node" in SCANNER and "if (productWrapper) return node" in SCANNER,
+    "discount_reader_scans_outer_one_product_wrapper": "if (ids.length === 1) fallback = node" in SCANNER and "if (productWrapper && ids.length === 1) return node" in SCANNER,
+    "scanner_ignores_hidden_product_anchors_when_resolving_card_bounds": "link && !isHidden(link)" in SCANNER and "isHidden(anchors[ai])" in SCANNER,
+    "scanner_detects_product_anchor_used_as_card_wrapper": "if (root && root.matches && root.matches(PRODUCT_LINK_SELECTOR)) links.push(root)" in SCANNER,
+    "scanner_flushes_partial_batch_before_page_scroll": "Flush a small partial batch before the next scroll" in SCANNER and "flushBuffer(buffer,state)" in SCANNER,
+    "scanner_records_per_product_card_dom_rejection_diagnostics": "describeCardAncestors(anchor,productId)" in SCANNER and "event('card-rejected',sample)" in SCANNER,
+    "discount_reader_covers_title_aria_and_full_card_text": "consider(badgeNodeText(node),semantic)" in SCANNER and "completeText.length <= 420" in SCANNER,
     "discount_reader_handles_visible_text_and_css_badges": "card.innerText || card.textContent" in SCANNER and "window.getComputedStyle(node,pseudo)" in SCANNER,
     "material_percentages_are_not_discount_badges": "NON_DISCOUNT_CONTEXT" in SCANNER and "NON_DISCOUNT_CONTEXT.test(text)" in SCANNER,
     "scanner_has_no_fixed_total_product_cap": "state.steps >= state.maxScrollSteps" in SCANNER and "state.maxProducts" not in SCANNER and "PRODUCT_BUDGET_REACHED" not in SCANNER,
