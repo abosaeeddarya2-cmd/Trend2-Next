@@ -27,15 +27,39 @@ internal fun parsePersonalProductTimestampMillis(value: String): Long? {
 }
 
 /**
- * A product is "new" only when its immutable first-discovery time falls inside the
- * selected 24-hour window. Missing or malformed timestamps fail closed instead of
- * accidentally classifying every cached product as new.
+ * "New" includes a never-before-seen product and a genuine second-cycle price drop.
+ * A price update by itself (including a rise) is deliberately not enough.
  */
 internal fun isNewPersonalProduct(
     firstSeenAt: String,
     discoveredAt: String,
-    cutoffEpochMillis: Long
+    cutoffEpochMillis: Long,
+    alertCycleNumber: Int = 0,
+    latestAlertAt: String = "",
+    latestAlertType: String = ""
 ): Boolean {
-    val timestamp = parsePersonalProductTimestampMillis(firstSeenAt.ifBlank { discoveredAt }) ?: return false
-    return timestamp >= cutoffEpochMillis
+    val firstSeen = parsePersonalProductTimestampMillis(firstSeenAt.ifBlank { discoveredAt })
+    val newlyDiscovered = firstSeen != null && firstSeen >= cutoffEpochMillis
+    val repeatedDropAt = parsePersonalProductTimestampMillis(latestAlertAt)
+    val repeatedDrop = alertCycleNumber >= 2 && latestAlertType == "PRICE_DROP" &&
+        repeatedDropAt != null && repeatedDropAt >= cutoffEpochMillis
+    return newlyDiscovered || repeatedDrop
+}
+
+/** Only a first discovery or a confirmed second-cycle PRICE_DROP may create a phone alert. */
+internal fun isPersonalProductNotificationDue(
+    firstSeenAt: String,
+    lastCheckedAt: Long,
+    alertCycleNumber: Int,
+    latestAlertAt: String,
+    latestAlertType: String,
+    alreadyNotifiedLocally: Boolean = false
+): Boolean {
+    if (lastCheckedAt <= 0L) return false
+    val firstSeen = parsePersonalProductTimestampMillis(firstSeenAt)
+    val newDiscovery = firstSeen != null && firstSeen > lastCheckedAt && !alreadyNotifiedLocally
+    val repeatDropAt = parsePersonalProductTimestampMillis(latestAlertAt)
+    val repeatDrop = alertCycleNumber >= 2 && latestAlertType == "PRICE_DROP" &&
+        repeatDropAt != null && repeatDropAt > lastCheckedAt
+    return newDiscovery || repeatDrop
 }
