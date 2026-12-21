@@ -124,7 +124,7 @@ private data class PersonalListingsPage(val rows: List<JSONObject>, val nextCurs
 private data class PersonalHistoryPage(val rows: List<JSONObject>, val nextCursor: String?)
 
 
-private fun JSONObject.productImageUrls(): List<String> {
+internal fun JSONObject.productImageUrls(): List<String> {
     val candidates = linkedSetOf<String>()
     val scalarKeys = listOf("imageUrl", "image_url", "imageURL", "image", "thumbnailUrl", "thumbnail",
         "mainImageUrl", "pictureUrl", "productImageUrl", "originalImageUrl", "zoomImageUrl")
@@ -155,6 +155,7 @@ private fun JSONObject.productImageUrls(): List<String> {
     }
 
     collect(this)
+    collect(optJSONObject("rawProduct"))
     listOf("evidence", "metadata", "product", "details", "listing").forEach { key ->
         collect(optJSONObject(key))
     }
@@ -436,6 +437,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var showAppStepsSheet by remember { mutableStateOf(false) }
     var browserLogs by remember { mutableStateOf(loadBrowserLogs(context)) }
     var scannerDiagnosticLogs by remember { mutableStateOf(loadScannerDiagnosticLogs(context)) }
+    var imageLoadLogs by remember { mutableStateOf(loadImageLoadDiagnostics(context)) }
     val density = LocalDensity.current
     var stores by remember { mutableStateOf(loadStoreProfiles(context)) }
     var syncConflictIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -462,6 +464,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     val pendingScannerUploads = remember { AtomicInteger(0) }
     fun recordBrowserEvent(message: String) {
         browserLogs = saveBrowserLog(context, browserLogs, message)
+    }
+    fun recordImageLoadFailure(detail: String) {
+        val safeDetail = detail.take(240)
+        imageLoadLogs = saveImageLoadDiagnostic(context, imageLoadLogs, safeDetail)
+        recordBrowserEvent("فشل تحميل صورة المنتج: " + safeDetail)
     }
     fun recordScannerDiagnostic(event: JSONObject) {
         scannerDiagnosticLogs = saveScannerDiagnosticLog(context, scannerDiagnosticLogs, event, webView?.url ?: currentUrl)
@@ -601,7 +608,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             recordBrowserEvent("أُلغي تنزيل تقرير التشخيص؛ لم يُنشأ ملف.")
         } else scope.launch {
             try {
-                val report = buildDiagnosticExport(browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl)
+                val report = buildDiagnosticExport(context, browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl, imageLoadLogs)
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { it.write(report.toByteArray(Charsets.UTF_8)) }
                         ?: error("DIAGNOSTIC_EXPORT_DESTINATION_UNAVAILABLE")
@@ -900,10 +907,16 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 val cutoff = productLibraryNewSinceMillis
                                 val localRows = withContext(Dispatchers.IO) {
                                     loadLocalPendingListings(context, "trendyol", 0)
-                                }.let { filterNewPersonalProducts(it, cutoff) }
+                                }
+                                val cachedNewRows = withContext(Dispatchers.IO) {
+                                    loadPersonalProductsCache(context, "trendyol", "new")
+                                }
                                 remoteListings = filterNewPersonalProducts(
-                                    mergeLocalPendingListings(remoteListings, localRows), cutoff
+                                    mergePersonalProductSources(cachedNewRows, remoteListings, localRows), cutoff
                                 )
+                                withContext(Dispatchers.IO) {
+                                    savePersonalProductsCache(context, "trendyol", "new", remoteListings)
+                                }
                                 productLibraryNextCursor = null
                             }
                             val activeCacheForWidget = withContext(Dispatchers.IO) {
@@ -947,12 +960,22 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 fetchPersonalListingsPage(serverBase, deviceToken!!, "trendyol", "active", false,
                                                     discoveredAfter = discoveredAfter)
                                             }
-                                            val localNewRows = withContext(Dispatchers.IO) { loadLocalPendingListings(context, "trendyol", 0) }
-                                            remoteListings = filterNewPersonalProducts(
-                                                mergeLocalPendingListings(page.rows, localNewRows), productLibraryNewSinceMillis
-                                            )
+                                            val localNewRows = withContext(Dispatchers.IO) {
+                                                loadLocalPendingListings(context, "trendyol", 0)
+                                            }
+                                            val cachedNewRows = withContext(Dispatchers.IO) {
+                                                loadPersonalProductsCache(context, "trendyol", "new")
+                                            }
+                                            val cachedActiveRows = withContext(Dispatchers.IO) {
+                                                loadPersonalProductsCache(context, "trendyol", "active")
+                                            }
+                                            val cachedRows = mergeLocalPendingListings(cachedNewRows, cachedActiveRows)
+                                            val mergedNewRows = mergePersonalProductSources(cachedRows, page.rows, localNewRows)
+                                            remoteListings = filterNewPersonalProducts(mergedNewRows, productLibraryNewSinceMillis)
                                             productLibraryNextCursor = page.nextCursor
-                                            withContext(Dispatchers.IO) { savePersonalProductsCache(context, "trendyol", "new", page.rows) }
+                                            withContext(Dispatchers.IO) {
+                                                savePersonalProductsCache(context, "trendyol", "new", remoteListings)
+                                            }
                                         }
                                     }
                                     scannerMessage = "حُفظ محليًا " + storedLocal + "؛ قبله الخادم " + serverStored +
@@ -1293,9 +1316,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                     productLibraryNextCursor = page.nextCursor
                     productLibraryLocalOffset = 100
                     val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
-                    val merged = mergeLocalPendingListings(page.rows, local)
+                    val merged = mergePersonalProductSources(cached, page.rows, local)
                     remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(merged, productLibraryNewSinceMillis) else merged
-                    withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, page.rows) }
+                    withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, remoteListings) }
                     savePersonalWidgetSnapshot(context, page.rows)
                     productLibraryMessage = "تم تحديث مكتبة منتجاتك من سجل الأسعار المؤكد."
                     scope.launch { runCatching { refreshTrend2ProductsWidget(context) } }
@@ -2018,7 +2041,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                     productLibraryNextCursor = page.nextCursor
                                                                     val merged = mergeLocalPendingListings(page.rows, local)
                                                                     remoteListings = if (mode == "new") filterNewPersonalProducts(merged, newCutoff) else merged
-                                                                    withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, mode, page.rows) }
+                                                                    withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, mode, remoteListings) }
                                                                     if (mode == "active") {
                                                                         savePersonalWidgetSnapshot(context, page.rows)
                                                                         refreshTrend2ProductsWidget(context)
@@ -2066,7 +2089,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 productLibraryNextCursor = page.nextCursor
                                                 val merged = mergeLocalPendingListings(page.rows, local)
                                                 remoteListings = if (cacheMode == "new") filterNewPersonalProducts(merged, cutoffMillis) else merged
-                                                withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, cacheMode, page.rows) }
+                                                withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, cacheMode, remoteListings) }
                                                 if (cacheMode == "active") {
                                                     savePersonalWidgetSnapshot(context, page.rows)
                                                     refreshTrend2ProductsWidget(context)
@@ -2096,8 +2119,15 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 productLibraryNewSinceMillis = cutoffMillis
                                                 val discoveredAfter = java.time.Instant.ofEpochMilli(cutoffMillis).toString()
                                                 val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
+                                                val cachedNew = withContext(Dispatchers.IO) {
+                                                    loadPersonalProductsCache(context, selectedStoreId, "new")
+                                                }
+                                                val cachedActive = withContext(Dispatchers.IO) {
+                                                    loadPersonalProductsCache(context, selectedStoreId, "active")
+                                                }
                                                 productLibraryHasMoreLocal = local.size == 100
                                                 productLibraryLocalOffset = local.size
+                                                val cachedRows = mergeLocalPendingListings(cachedNew, cachedActive)
                                                 val page = if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
                                                     withContext(Dispatchers.IO) {
                                                         fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId,
@@ -2105,7 +2135,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     }
                                                 } else PersonalListingsPage(emptyList(), null)
                                                 productLibraryNextCursor = page.nextCursor
-                                                val mergedPage = mergeLocalPendingListings(page.rows, local)
+                                                val mergedPage = mergePersonalProductSources(cachedRows, page.rows, local)
                                                 val refreshed = filterNewPersonalProducts(mergedPage, cutoffMillis)
                                                 remoteListings = refreshed
                                                 withContext(Dispatchers.IO) {
@@ -2158,7 +2188,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             BoxWithConstraints(Modifier.fillMaxWidth()) {
                                                 val thumbnailSize = (maxWidth * 0.48f).coerceAtMost(240.dp)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
-                                                ProductThumbnail(item.productImageUrls(), size = thumbnailSize, onLoadFailure = { recordBrowserEvent("تعذر تحميل صورة العرض: $it") })
+                                                ProductThumbnail(item.productImageUrls(), size = thumbnailSize, onLoadFailure = { recordImageLoadFailure(it) })
                                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                     Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
                                                     if (visibleDiscount in 1.0..100.0) {
@@ -2350,7 +2380,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         text = {
                                             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 productHistoryListing?.let { selected ->
-                                                    ProductThumbnail(selected.productImageUrls(), size = 176.dp, onLoadFailure = { recordBrowserEvent("تعذر تحميل صورة سجل السعر: $it") })
+                                                    ProductThumbnail(selected.productImageUrls(), size = 176.dp, onLoadFailure = { recordImageLoadFailure(it) })
                                                     Text(selected.optString("title", "المنتج"), fontWeight = FontWeight.Bold)
                                                 }
                                                 if (productHistoryRows.isEmpty()) Text("لا توجد ملاحظات أسعار محفوظة خلال الفترة المحددة.", color = Muted)
@@ -2445,7 +2475,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 Text("آخر أحداث الخادم", color = Color.White, fontWeight = FontWeight.Bold)
                                 if (serverEvents.isEmpty()) Text("لا توجد أحداث مسجلة بعد.", color = Muted, style = MaterialTheme.typography.bodySmall)
                                 serverEvents.take(30).forEach { event ->
-                                    PersonalProductActivityEvent(event) { detail ->
+                                    PersonalProductActivityEvent(event, ::recordImageLoadFailure) { detail ->
                                         recordBrowserEvent("تعذر تحميل صورة النشاط: $detail")
                                     }
                                 }
@@ -2823,7 +2853,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                     logs = browserLogs,
                     scannerEvents = scannerDiagnosticLogs,
                     onCopy = {
-                        val report = buildDiagnosticExport(browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl)
+                        val report = buildDiagnosticExport(context, browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl, imageLoadLogs)
                         runCatching {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Trend2-Next diagnostics", report))
@@ -2848,7 +2878,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                     logs = browserLogs,
                     scannerEvents = scannerDiagnosticLogs,
                     onCopy = {
-                        val report = buildDiagnosticExport(browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl)
+                        val report = buildDiagnosticExport(context, browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl, imageLoadLogs)
                         runCatching {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Trend2-Next diagnostics", report))
@@ -2900,7 +2930,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 }
                                 if (selectedPanelTab == "offers") {
                                     val localListingsNow = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
-                                    remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(localListingsNow, productLibraryNewSinceMillis) else localListingsNow
+                                    val cachedListingsNow = withContext(Dispatchers.IO) {
+                                        loadPersonalProductsCache(context, selectedStoreId, personalProductsMode)
+                                    }
+                                    val mergedLocalListingsNow = mergePersonalProductSources(cachedListingsNow, emptyList(), localListingsNow)
+                                    remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedLocalListingsNow, productLibraryNewSinceMillis) else mergedLocalListingsNow
                                     try {
                                         val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
                                         ?.let { java.time.Instant.ofEpochMilli(it).toString() }
@@ -2909,9 +2943,12 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             if (personalProductsMode == "archived") "archived" else if (personalProductsMode == "all") "all" else "active",
                                             personalProductsMode == "favorites", newSince)
                                     }.getOrElse { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
-                                        val mergedListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
+                                        val mergedListings = mergePersonalProductSources(cachedListingsNow, remoteListingsNow, localListingsNow)
                                         remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedListings, productLibraryNewSinceMillis)
                                             else mergedListings
+                                        withContext(Dispatchers.IO) {
+                                            savePersonalProductsCache(context, selectedStoreId, personalProductsMode, remoteListings)
+                                        }
                                     } catch (_: Exception) { }
                                 }
                                 stores = synced.profiles
@@ -2956,7 +2993,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             }
                             if (selectedPanelTab == "offers") {
                                 val localListingsNow = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
-                                remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(localListingsNow, productLibraryNewSinceMillis) else localListingsNow
+                                val cachedListingsNow = withContext(Dispatchers.IO) {
+                                    loadPersonalProductsCache(context, selectedStoreId, personalProductsMode)
+                                }
+                                val mergedLocalListingsNow = mergePersonalProductSources(cachedListingsNow, emptyList(), localListingsNow)
+                                remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedLocalListingsNow, productLibraryNewSinceMillis) else mergedLocalListingsNow
                                 try {
                                     val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
                                         ?.let { java.time.Instant.ofEpochMilli(it).toString() }
@@ -2965,9 +3006,12 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             if (personalProductsMode == "archived") "archived" else if (personalProductsMode == "all") "all" else "active",
                                             personalProductsMode == "favorites", newSince)
                                     }.getOrElse { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
-                                    val mergedListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
-                                        remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedListings, productLibraryNewSinceMillis)
-                                            else mergedListings
+                                    val mergedListings = mergePersonalProductSources(cachedListingsNow, remoteListingsNow, localListingsNow)
+                                    remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedListings, productLibraryNewSinceMillis)
+                                        else mergedListings
+                                    withContext(Dispatchers.IO) {
+                                        savePersonalProductsCache(context, selectedStoreId, personalProductsMode, remoteListings)
+                                    }
                                 } catch (_: Exception) { }
                             }
                             stores = synced.profiles
@@ -3142,7 +3186,30 @@ private fun clearScannerDiagnosticLogs(context: Context) {
         .apply()
 }
 
-private fun buildDiagnosticExport(browserLogs: List<String>, scannerEvents: List<String>, pageUrl: String): String {
+private fun loadImageLoadDiagnostics(context: Context): List<String> = try {
+    val raw = context.getSharedPreferences("trend2_browser_state", 0)
+        .getString("image_load_diagnostics", "[]") ?: "[]"
+    val array = org.json.JSONArray(raw)
+    (0 until array.length()).mapNotNull { array.optString(it).takeIf { value -> value.isNotBlank() } }.takeLast(200)
+} catch (_: Exception) { emptyList() }
+
+private fun saveImageLoadDiagnostic(context: Context, current: List<String>, detail: String): List<String> {
+    val timestamp = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", java.util.Locale.US)
+        .format(java.util.Date())
+    val next = (current + "$timestamp · $detail").takeLast(200)
+    context.getSharedPreferences("trend2_browser_state", 0).edit()
+        .putString("image_load_diagnostics", org.json.JSONArray(next).toString())
+        .apply()
+    return next
+}
+
+private fun buildDiagnosticExport(
+    context: Context,
+    browserLogs: List<String>,
+    scannerEvents: List<String>,
+    pageUrl: String,
+    imageLoadEvents: List<String> = emptyList()
+): String {
     val generatedAt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US)
         .format(java.util.Date())
     val structuredEvents = org.json.JSONArray()
@@ -3150,14 +3217,21 @@ private fun buildDiagnosticExport(browserLogs: List<String>, scannerEvents: List
         val row = runCatching { JSONObject(raw) }.getOrElse { JSONObject().put("raw", raw) }
         structuredEvents.put(row)
     }
+    val packageInfo = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+    val versionCode = packageInfo?.let {
+        if (android.os.Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong()
+    } ?: 0L
     return JSONObject()
         .put("format", "trend2-next-diagnostics")
         .put("schemaVersion", 1)
         .put("generatedAt", generatedAt)
         .put("appPackage", "com.trend2.app")
+        .put("appVersionName", packageInfo?.versionName.orEmpty())
+        .put("appVersionCode", versionCode)
         .put("pageUrl", pageUrl.take(500))
         .put("browserApplicationEvents", org.json.JSONArray(browserLogs))
         .put("scannerEvents", structuredEvents)
+        .put("imageLoadDiagnostics", org.json.JSONArray(imageLoadEvents))
         .toString(2)
 }
 
@@ -3645,6 +3719,15 @@ private fun mergeLocalPendingListings(
     }
     return merged.values.sortedWith(compareByDescending<JSONObject> { observedAt(it) }.thenBy { identity(it) })
 }
+
+internal fun mergePersonalProductSources(
+    cachedRows: List<JSONObject>,
+    serverRows: List<JSONObject>,
+    localRows: List<JSONObject>
+): List<JSONObject> = mergeLocalPendingListings(
+    mergeLocalPendingListings(cachedRows, serverRows),
+    localRows
+)
 
 private suspend fun loadLocalPendingListings(context: Context, storeId: String, offset: Int = 0): List<JSONObject> =
     LocalFirstStore(context).localProducts(storeId, limit = 100, offset = offset)
