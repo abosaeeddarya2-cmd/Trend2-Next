@@ -23,8 +23,24 @@ internal object Trend2ProductImages {
             url.userInfo == null && url.port == -1
     }
 
-    fun load(rawUrl: String?): Bitmap? {
-        if (rawUrl.isNullOrBlank() || rawUrl.length > 2048) return null
+    fun load(rawUrl: String?): Bitmap? = loadFirst(listOfNotNull(rawUrl))
+
+    /** Tries each safe image source in order so an empty primary field cannot hide an available fallback. */
+    fun loadFirst(rawUrls: List<String>): Bitmap? {
+        rawUrls.distinct().forEach { raw ->
+            val trimmed = raw.trim()
+            if (trimmed.isBlank() || trimmed.length > 2048) return@forEach
+            val normalized = when {
+                trimmed.startsWith("//") -> "https:$trimmed"
+                trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+                else -> return@forEach
+            }
+            loadSingle(normalized)?.let { return it }
+        }
+        return null
+    }
+
+    private fun loadSingle(rawUrl: String): Bitmap? {
         var current = runCatching { URL(rawUrl) }.getOrNull() ?: return null
         if (!isTrusted(current)) return null
         val cacheKey = current.toExternalForm()
@@ -38,7 +54,7 @@ internal object Trend2ProductImages {
                 connection.connectTimeout = 5_000
                 connection.readTimeout = 5_000
                 // Do not request AVIF: BitmapFactory is not available for AVIF on all supported API 26+ devices.
-                connection.setRequestProperty("Accept", "image/webp,image/jpeg,image/png,image/*;q=0.8")
+                connection.setRequestProperty("Accept", "image/webp,image/jpeg,image/png")
                 connection.setRequestProperty("Accept-Encoding", "identity")
                 connection.setRequestProperty("User-Agent", "Trend2-Next-Android")
                 val status = connection.responseCode
