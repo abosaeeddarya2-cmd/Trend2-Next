@@ -945,12 +945,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 postDeviceScanStatus(terminalState,event,
                                     event.optString("reason").takeIf { it !in setOf("COMPLETED","PAGE_END_CONFIRMED","SCROLL_BUDGET_REACHED","TIME_BUDGET_REACHED","USER_STOP","REMOTE_STOP") })
                                 val finishReason = event.optString("reason")
-                                val mayAdvanceSavedLink = finishReason in setOf(
-                                    "PAGE_END_CONFIRMED",
-                                    "SCROLL_BUDGET_REACHED",
-                                    "TIME_BUDGET_REACHED",
-                                    "COMPLETED"
-                                ) && uploadMiss == 0 && event.optInt("pendingRetry",0) == 0
+                                val mayAdvanceSavedLink = finishReason == "PAGE_END_CONFIRMED" &&
+                                    uploadMiss == 0 && event.optInt("pendingRetry",0) == 0
                                 if (mayAdvanceSavedLink) {
                                     val profile = stores.firstOrNull { it.id == "trendyol" }
                                     val settings = runCatching { JSONObject(profile?.settingsJson ?: "{}") }.getOrDefault(JSONObject())
