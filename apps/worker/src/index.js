@@ -626,13 +626,26 @@ export function createHandler({ repository, authorize }) {
         const favoriteRaw = url.searchParams.get('favorite');
         if (favoriteRaw != null && !['true','false'].includes(favoriteRaw)) return response({ ok: false, error: 'PERSONAL_LISTING_FAVORITE_INVALID' }, 400);
         const favorite = favoriteRaw == null ? null : favoriteRaw === 'true';
-        const options = { storeId, status, favorite, limit: url.searchParams.get('limit') };
+        const discoveredAfterRaw = url.searchParams.get('discoveredAfter');
+        let discoveredAfter = null;
+        if (discoveredAfterRaw != null) {
+          const discoveredAfterMs = Date.parse(discoveredAfterRaw);
+          if (!Number.isFinite(discoveredAfterMs)) {
+            return response({ ok: false, error: 'PERSONAL_LISTING_DISCOVERY_DATE_INVALID' }, 400);
+          }
+          discoveredAfter = new Date(discoveredAfterMs).toISOString();
+        }
+        const options = { storeId, status, favorite, discoveredAfter, limit: url.searchParams.get('limit') };
         if (url.searchParams.has('cursor')) options.cursor = url.searchParams.get('cursor');
         let listings;
         try { listings = await repository.listPersonalListings(actor.userId, options); }
         catch (error) {
-          if (String(error?.message ?? error).includes('PERSONAL_LISTING_CURSOR_INVALID')) {
+          const message = String(error?.message ?? error);
+          if (message.includes('PERSONAL_LISTING_CURSOR_INVALID')) {
             return response({ ok: false, error: 'PERSONAL_LISTING_CURSOR_INVALID' }, 400);
+          }
+          if (message.includes('PERSONAL_LISTING_DISCOVERY_DATE_INVALID')) {
+            return response({ ok: false, error: 'PERSONAL_LISTING_DISCOVERY_DATE_INVALID' }, 400);
           }
           throw error;
         }
