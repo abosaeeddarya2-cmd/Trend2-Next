@@ -410,13 +410,26 @@ internal class RoomLocalDataStore(context: Context) {
                         upsertProduct(payload.optString("storeId", "trendyol"), item, "rejected", reason)
                     }
                 }
-                cacheRows.forEach { (key, value) ->
-                    val raw = value as? String ?: return@forEach
+                cacheRows.forEachIndexed { cacheIndex, (key, value) ->
+                    val raw = value as? String
                     val separator = key.lastIndexOf(':')
-                    if (separator <= 0) return@forEach
+                    if (raw == null || separator <= 0) {
+                        val id = "legacy-cache-key-" + cacheIndex + "-" + now()
+                        val record = JSONObject().put("batchId", id).put("legacyKey", key)
+                            .put("payloadRaw", raw ?: value.toString())
+                            .put("quarantineReason", "LEGACY_PERSONAL_CACHE_ENTRY_INVALID").put("archivedAt", now())
+                        db.rejectedBatches().insert(RejectedScanBatchEntity(id, record.toString(), now()))
+                        return@forEachIndexed
+                    }
                     val storeId = key.substring(0, separator)
                     val mode = key.substring(separator + 1)
-                    if (mode !in CACHE_MODES) return@forEach
+                    if (mode !in CACHE_MODES) {
+                        val id = "legacy-cache-mode-" + cacheIndex + "-" + now()
+                        val record = JSONObject().put("batchId", id).put("legacyKey", key).put("payloadRaw", raw)
+                            .put("quarantineReason", "LEGACY_PERSONAL_CACHE_MODE_INVALID").put("archivedAt", now())
+                        db.rejectedBatches().insert(RejectedScanBatchEntity(id, record.toString(), now()))
+                        return@forEachIndexed
+                    }
                     val rows = parseArray(raw)
                     if (rows == null) {
                         val id = ("legacy-cache-" + storeId + "-" + mode + "-" + now()).take(100)
@@ -436,7 +449,13 @@ internal class RoomLocalDataStore(context: Context) {
                             continue
                         }
                         val listingId = item.optString("listingId")
-                        if (listingId.isBlank()) continue
+                        if (listingId.isBlank()) {
+                            val id = "legacy-cache-missing-id-" + cacheIndex + "-" + i + "-" + now()
+                            val record = JSONObject().put("batchId", id).put("legacyKey", key).put("payloadRaw", item.toString())
+                                .put("quarantineReason", "LEGACY_PERSONAL_CACHE_LISTING_ID_MISSING").put("archivedAt", now())
+                            db.rejectedBatches().insert(RejectedScanBatchEntity(id, record.toString(), now()))
+                            continue
+                        }
                         db.personalCache().upsertAll(listOf(
                             PersonalProductCacheEntity(storeId, mode, localListingKey(storeId, item), listingId, item.toString(), now())
                         ))
