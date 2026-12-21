@@ -60,3 +60,10 @@ test('discount qualification requires a price pair and a reconciled badge', () =
     currentPriceMinor: 100000, referencePriceMinor: 20000, badgePercent: 80,
   }).reason, 'PRICE_PAIR_INVALID');
 });
+
+test('accepts every whole advertised discount from 70 through 99 percent', () => {
+  for (let percent = 70; percent <= 99; percent += 1) {
+    assert.equal(parseTrendyolDiscountBadge(`-${percent}%`), percent);
+    assert.equal(parseTrendyolDiscountBadge(`% ${percent}`), percent);
+  }
+});
