@@ -626,13 +626,29 @@ export function createHandler({ repository, authorize }) {
         const favoriteRaw = url.searchParams.get('favorite');
         if (favoriteRaw != null && !['true','false'].includes(favoriteRaw)) return response({ ok: false, error: 'PERSONAL_LISTING_FAVORITE_INVALID' }, 400);
         const favorite = favoriteRaw == null ? null : favoriteRaw === 'true';
+        const discoveredAfterRaw = url.searchParams.get('discoveredAfter');
+        let discoveredAfter = null;
+        if (discoveredAfterRaw != null) {
+          const discoveredAfterMs = Date.parse(discoveredAfterRaw);
+          if (!Number.isFinite(discoveredAfterMs)) {
+            return response({ ok: false, error: 'PERSONAL_LISTING_DISCOVERY_DATE_INVALID' }, 400);
+          }
+          discoveredAfter = new Date(discoveredAfterMs).toISOString();
+        }
+        // Preserve the original options contract for every non-new-products request.
+        // The optional discovery cutoff is attached only when the caller explicitly uses it.
         const options = { storeId, status, favorite, limit: url.searchParams.get('limit') };
+        if (discoveredAfter != null) options.discoveredAfter = discoveredAfter;
         if (url.searchParams.has('cursor')) options.cursor = url.searchParams.get('cursor');
         let listings;
         try { listings = await repository.listPersonalListings(actor.userId, options); }
         catch (error) {
-          if (String(error?.message ?? error).includes('PERSONAL_LISTING_CURSOR_INVALID')) {
+          const message = String(error?.message ?? error);
+          if (message.includes('PERSONAL_LISTING_CURSOR_INVALID')) {
             return response({ ok: false, error: 'PERSONAL_LISTING_CURSOR_INVALID' }, 400);
+          }
+          if (message.includes('PERSONAL_LISTING_DISCOVERY_DATE_INVALID')) {
+            return response({ ok: false, error: 'PERSONAL_LISTING_DISCOVERY_DATE_INVALID' }, 400);
           }
           throw error;
         }

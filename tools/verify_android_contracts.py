@@ -21,6 +21,8 @@ build = Path("apps/android/app/build.gradle.kts").read_text(encoding="utf-8")
 widget = Path("apps/android/app/src/main/java/com/trend2/app/Trend2ProductsWidget.kt").read_text(encoding="utf-8")
 home_actions = Path("apps/android/app/src/main/java/com/trend2/app/Trend2HomeActions.kt").read_text(encoding="utf-8")
 product_cache = Path("apps/android/app/src/main/java/com/trend2/app/PersonalProductsCache.kt").read_text(encoding="utf-8")
+personal_product_filters = Path("apps/android/app/src/main/java/com/trend2/app/PersonalProductFilters.kt").read_text(encoding="utf-8")
+worker_repository = Path("apps/worker/src/repository.js").read_text(encoding="utf-8")
 room_store = Path("apps/android/app/src/main/java/com/trend2/app/RoomLocalDataStore.kt").read_text(encoding="utf-8")
 outbox_worker = Path("apps/android/app/src/main/java/com/trend2/app/ScanOutboxWorker.kt").read_text(encoding="utf-8")
 outbox_scheduler = Path("apps/android/app/src/main/java/com/trend2/app/ScanOutboxScheduler.kt").read_text(encoding="utf-8")
@@ -128,7 +130,7 @@ checks = {
     "overlay_panel_has_fixed_persisted_width_and_height": ".width(effectivePanelWidth)" in source and ".height(if (expanded) effectivePanelHeight else 68.dp)" in source and 'putFloat("heightDp", panelHeightDp)' in source,
     "overlay_panel_content_remains_scrollable_inside_resized_bounds": "verticalScroll(rememberScrollState())" in source and 'putFloat("widthDp", panelWidth)' in source,
     "panel_has_bounded_drag_handle": '"⠿"' in source and "detectDragGestures" in source and 'putFloat("leftDp",panelLeftDp)' in source and 'putFloat("topDp",panelTopDp)' in source,
-    "panel_font_scale_is_reduced_in_overlay": "LocalDensity provides Density(density.density * panelUiScale, fontScale = density.fontScale * 0.74f)" in source,
+    "panel_font_scale_remains_readable_when_width_is_reduced": "LocalDensity provides Density(density.density * panelUiScale, fontScale = density.fontScale * 0.90f)" in source and "fontScale = density.fontScale * 0.74f" not in source,
     "panel_resizes_from_all_four_corners": all(name in source for name in ("PanelResizeCorner.TOP_START", "PanelResizeCorner.TOP_END", "PanelResizeCorner.BOTTOM_START", "PanelResizeCorner.BOTTOM_END")),
     "panel_options_use_compact_spacing_and_padding": "verticalArrangement = Arrangement.spacedBy(5.dp)" in source and "start = 9.dp" in source and "Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp))" in source,
     "android_foreground_polls_remote_telegram_commands": '"/api/v1/device/scan/commands"' in source and "Lifecycle.State.STARTED" in source and "delay(12_000)" in source,
@@ -225,6 +227,12 @@ checks = {
     "android_room_history_migration_rebuilds_without_room_default_mismatch": "local_price_history_v2" in room_store and 'ALTER TABLE local_price_history ADD COLUMN' not in room_store,
     "android_legacy_import_quarantines_invalid_json_before_deleting_preferences": "LEGACY_PENDING_ARRAY_MALFORMED" in room_store and "LEGACY_PERSONAL_CACHE_ARRAY_MALFORMED" in room_store and "parseArray(raw: String?): JSONArray?" in room_store,
     "android_product_library_supports_cursor_pages_and_new_all_modes": "fetchPersonalListingsPage" in source and "productLibraryNextCursor" in source and "تحميل المزيد من المنتجات" in source and '"new" to "الجديدة"' in source and '"all" to "الكل"' in source,
+    "android_new_products_use_a_fixed_24_hour_first_discovery_window": "PERSONAL_PRODUCT_NEW_WINDOW_MILLIS = 24L * 60L * 60L * 1000L" in source and "productLibraryNewSinceMillis" in source and "isNewPersonalProduct(" in source and "discoveredAfter = discoveredAfter" in source,
+    "android_new_products_send_cutoff_to_server_on_every_page": "discoveredAfter: String? = null" in source and '"&discoveredAfter="' in source and "personalProductsMode == \"new\"" in source and "cursor, discoveredAfter" in source,
+    "android_new_products_filter_rejects_missing_or_old_discovery_dates": "parsePersonalProductTimestampMillis" in personal_product_filters and "timestamp >= cutoffEpochMillis" in personal_product_filters and "return false" in personal_product_filters,
+    "worker_personal_products_query_filters_immutable_first_seen_at": "discoveredAfter" in worker_repository and "l.first_seen_at >= ?" in worker_repository and "PERSONAL_LISTING_DISCOVERY_DATE_INVALID" in worker_repository and "discoveredAfter" in worker_source,
+    "android_offer_filter_buttons_reflow_into_two_tappable_rows": "offerModes.take(3)" in source and "offerModes.drop(3)" in source and "defaultMinSize(minWidth = 0.dp, minHeight = 42.dp)" in source and "contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)" in source,
+    "android_offer_card_actions_fit_compact_width_without_overlapping": source.count("defaultMinSize(minWidth = 0.dp, minHeight = 46.dp)") >= 2 and "fontSize = 10.sp" in source and "maxLines = 2, overflow = TextOverflow.Ellipsis" in source,
     "android_price_history_supports_cursor_pages": "fetchPersonalPriceHistoryPage" in source and "productHistoryNextCursor" in source and "تحميل المزيد من السجل" in source,
     "android_product_images_are_host_allowlisted_bounded_and_downsampled": "loadSafeProductThumbnail" in source and "instanceFollowRedirects = false" in source and "2 * 1024 * 1024" in source and "inSampleSize *= 2" in source and "LruCache<String, Bitmap>(8 * 1024 * 1024)" in source,
     "android_personal_notifications_use_permission_and_periodic_work": "POST_NOTIFICATIONS" in manifest and "ensureNotificationChecks(this)" in source and "PersonalProductNotificationWorker" in notification_worker and "15, TimeUnit.MINUTES" in outbox_scheduler,

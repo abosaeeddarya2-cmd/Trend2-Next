@@ -203,6 +203,9 @@ private fun ProductThumbnail(url: String?) {
     }
 }
 
+private const val PERSONAL_PRODUCT_NEW_WINDOW_MILLIS = 24L * 60L * 60L * 1000L
+
+
 private enum class PanelResizeCorner(val left: Boolean, val top: Boolean) {
     TOP_START(true, true),
     TOP_END(false, true),
@@ -319,6 +322,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var remoteLinks by remember(context) { mutableStateOf(localFirstStore.listLinks("trendyol")) }
     var remoteListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var personalProductsMode by remember { mutableStateOf("active") }
+    var productLibraryNewSinceMillis by remember { mutableStateOf(0L) }
     var productHistoryListing by remember { mutableStateOf<JSONObject?>(null) }
     var productHistoryRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var productHistoryNextCursor by remember { mutableStateOf<String?>(null) }
@@ -1152,8 +1156,14 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                 "offers" -> {
                     val status = when (personalProductsMode) { "archived" -> "archived"; "all" -> "all"; else -> "active" }
                     val favorite = personalProductsMode == "favorites"
+                    val discoveredAfter = if (personalProductsMode == "new") {
+                        val cutoff = productLibraryNewSinceMillis.takeIf { it > 0L }
+                            ?: (System.currentTimeMillis() - PERSONAL_PRODUCT_NEW_WINDOW_MILLIS)
+                        java.time.Instant.ofEpochMilli(cutoff).toString()
+                    } else null
                     val page = withContext(Dispatchers.IO) {
-                        fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId, status, favorite)
+                        fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId, status, favorite,
+                            discoveredAfter = discoveredAfter)
                     }
                     productLibraryNextCursor = page.nextCursor
                     productLibraryLocalOffset = 100
@@ -1447,7 +1457,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             ) {
                 Box(Modifier.fillMaxSize()) {
                     val panelUiScale = (panelUiScalePercent / 100f).coerceIn(0.65f, 1f)
-                    CompositionLocalProvider(LocalDensity provides Density(density.density * panelUiScale, fontScale = density.fontScale * 0.74f)) {
+                    CompositionLocalProvider(LocalDensity provides Density(density.density * panelUiScale, fontScale = density.fontScale * 0.90f)) {
                     Column(
                         Modifier.fillMaxSize()
                             .verticalScroll(rememberScrollState())
@@ -1835,40 +1845,68 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             "offers" -> {
                                 Text("منتجاتي · سجل الأسعار الشخصي", color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("كل منتج محفوظ له سجل مستقل. إزالة المنتج تنقله إلى الأرشيف ولا تمسح الأسعار أو تاريخ التنبيهات.", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
-                                    listOf("active" to "النشطة", "new" to "الجديدة", "favorites" to "المفضلة", "all" to "الكل", "archived" to "المؤرشفة").forEach { (mode, label) ->
-                                        val selected = personalProductsMode == mode
-                                        OutlinedButton(onClick = {
-                                            personalProductsMode = mode
-                                            productLibraryNextCursor = null
-                                            productLibraryLocalOffset = 0
-                                            productLibraryHasMoreLocal = false
-                                            scope.launch {
-                                                val cached = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, mode) }
-                                                val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
-                                                productLibraryHasMoreLocal = local.size == 100
-                                                productLibraryLocalOffset = local.size
-                                                remoteListings = mergeLocalPendingListings(cached, local)
-                                                if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
-                                                    productLibraryBusy = true
-                                                    try {
-                                                        val page = withContext(Dispatchers.IO) {
-                                                            fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId,
-                                                                when (mode) { "archived" -> "archived"; "all" -> "all"; else -> "active" }, mode == "favorites")
+                                val offerModes = listOf(
+                                    "active" to "النشطة",
+                                    "new" to "الجديدة",
+                                    "favorites" to "المفضلة",
+                                    "all" to "الكل",
+                                    "archived" to "المؤرشفة"
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                    listOf(offerModes.take(3), offerModes.drop(3)).forEach { rowModes ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                            rowModes.forEach { (mode, label) ->
+                                                val selected = personalProductsMode == mode
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val newCutoff = if (mode == "new") {
+                                                            System.currentTimeMillis() - PERSONAL_PRODUCT_NEW_WINDOW_MILLIS
+                                                        } else 0L
+                                                        personalProductsMode = mode
+                                                        productLibraryNewSinceMillis = newCutoff
+                                                        productLibraryNextCursor = null
+                                                        productLibraryLocalOffset = 0
+                                                        productLibraryHasMoreLocal = false
+                                                        scope.launch {
+                                                            productLibraryBusy = true
+                                                            try {
+                                                                val cached = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, mode) }
+                                                                val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
+                                                                productLibraryHasMoreLocal = local.size == 100
+                                                                productLibraryLocalOffset = local.size
+                                                                remoteListings = mergeLocalPendingListings(cached, local)
+                                                                if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
+                                                                    val discoveredAfter = newCutoff.takeIf { it > 0L }
+                                                                        ?.let { java.time.Instant.ofEpochMilli(it).toString() }
+                                                                    val page = withContext(Dispatchers.IO) {
+                                                                        fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId,
+                                                                            when (mode) { "archived" -> "archived"; "all" -> "all"; else -> "active" },
+                                                                            mode == "favorites", discoveredAfter = discoveredAfter)
+                                                                    }
+                                                                    productLibraryNextCursor = page.nextCursor
+                                                                    remoteListings = mergeLocalPendingListings(page.rows, local)
+                                                                    withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, mode, page.rows) }
+                                                                    if (mode == "active") {
+                                                                        savePersonalWidgetSnapshot(context, page.rows)
+                                                                        refreshTrend2ProductsWidget(context)
+                                                                    }
+                                                                    productLibraryMessage = "تم تحديث قائمة " + label
+                                                                }
+                                                            } catch (error: Exception) {
+                                                                productLibraryMessage = "تعذر تحديث المكتبة؛ تظهر النتائج المحلية المطابقة: " + (error.message ?: "خطأ")
+                                                            } finally { productLibraryBusy = false }
                                                         }
-                                                        productLibraryNextCursor = page.nextCursor
-                                                        remoteListings = mergeLocalPendingListings(page.rows, local)
-                                                        withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, mode, page.rows) }
-                                                        savePersonalWidgetSnapshot(context, page.rows)
-                                                        refreshTrend2ProductsWidget(context)
-                                                        productLibraryMessage = "تم تحديث قائمة " + label
-                                                    } catch (error: Exception) {
-                                                        productLibraryMessage = "تعذر تحديث المكتبة من الخادم؛ تظهر النسخة المحلية: " + (error.message ?: "خطأ")
-                                                    } finally { productLibraryBusy = false }
+                                                    },
+                                                    enabled = !productLibraryBusy,
+                                                    modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 42.dp),
+                                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
+                                                    colors = if (selected) ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF263B51)) else ButtonDefaults.outlinedButtonColors()
+                                                ) {
+                                                    Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                                 }
                                             }
-                                        }, modifier = Modifier.weight(1f), colors = if (selected) ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF263B51)) else ButtonDefaults.outlinedButtonColors()) {
-                                            Text(label, style = MaterialTheme.typography.labelSmall)
+                                            repeat(3 - rowModes.size) { Spacer(Modifier.weight(1f)) }
                                         }
                                     }
                                 }
@@ -1877,6 +1915,12 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         productLibraryBusy = true
                                         try {
                                             val cacheMode = personalProductsMode
+                                            val cutoffMillis = if (cacheMode == "new") {
+                                                productLibraryNewSinceMillis.takeIf { it > 0L }
+                                                    ?: (System.currentTimeMillis() - PERSONAL_PRODUCT_NEW_WINDOW_MILLIS)
+                                            } else 0L
+                                            val discoveredAfter = cutoffMillis.takeIf { it > 0L }
+                                                ?.let { java.time.Instant.ofEpochMilli(it).toString() }
                                             val cached = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, cacheMode) }
                                             val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
                                             productLibraryHasMoreLocal = local.size == 100
@@ -1885,7 +1929,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
                                                 val page = withContext(Dispatchers.IO) {
                                                     fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId,
-                                                        when (personalProductsMode) { "archived" -> "archived"; "all" -> "all"; else -> "active" }, personalProductsMode == "favorites")
+                                                        when (cacheMode) { "archived" -> "archived"; "all" -> "all"; else -> "active" },
+                                                        cacheMode == "favorites", discoveredAfter = discoveredAfter)
                                                 }
                                                 productLibraryNextCursor = page.nextCursor
                                                 remoteListings = mergeLocalPendingListings(page.rows, local)
@@ -1895,24 +1940,37 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     refreshTrend2ProductsWidget(context)
                                                 }
                                             }
-                                            productLibraryMessage = "تم تحديث منتجاتك. يمكنك إضافة أداة Trend2 من قائمة أدوات الشاشة الرئيسية في Android."
+                                            productLibraryMessage = if (cacheMode == "new") {
+                                                "تعرض القائمة المنتجات التي اكتُشفت خلال آخر 24 ساعة فقط."
+                                            } else "تم تحديث منتجاتك. يمكنك إضافة أداة Trend2 من قائمة أدوات الشاشة الرئيسية في Android."
                                         } catch (error: Exception) {
                                             productLibraryMessage = "تعذر التحديث: " + (error.message ?: "خطأ اتصال")
                                         } finally { productLibraryBusy = false }
                                     }
-                                }, enabled = true, modifier = Modifier.fillMaxWidth()) { Text("تحديث النتائج المحلية / الخادم") }
+                                }, enabled = !productLibraryBusy, modifier = Modifier.fillMaxWidth()) { Text(if (productLibraryBusy) "جارٍ تحديث النتائج…" else "تحديث النتائج المحلية / الخادم") }
                                 Text(productLibraryMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 if (deviceToken.isNullOrBlank()) Text("اربط الجهاز بالخادم لمزامنة الأرشيف وسجل الأسعار بين الهاتف وتيليجرام. تبقى نتائج الفحص المحلي ظاهرة هنا.", color = Orange, style = MaterialTheme.typography.labelSmall)
-                                if (remoteListings.isEmpty()) Text(
-                                    if (personalProductsMode == "archived") "لا توجد منتجات مؤرشفة." else "لا توجد منتجات في هذه القائمة بعد. ستضاف المنتجات التي يكتشفها الماسح تلقائيًا.",
-                                    color = Muted, style = MaterialTheme.typography.bodySmall)
+                                val newCutoffMillis = if (personalProductsMode == "new") {
+                                    productLibraryNewSinceMillis.takeIf { it > 0L }
+                                        ?: (System.currentTimeMillis() - PERSONAL_PRODUCT_NEW_WINDOW_MILLIS)
+                                } else 0L
                                 val displayedPersonalListings = if (personalProductsMode == "new") {
-                                    val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
                                     remoteListings.filter { item ->
-                                        val firstSeen = item.optString("firstSeenAt").ifBlank { item.optString("discoveredAt") }
-                                        runCatching { java.time.Instant.parse(firstSeen).toEpochMilli() >= cutoff }.getOrDefault(false)
+                                        isNewPersonalProduct(
+                                            item.optString("firstSeenAt"),
+                                            item.optString("discoveredAt"),
+                                            newCutoffMillis
+                                        )
                                     }
                                 } else remoteListings
+                                if (displayedPersonalListings.isEmpty()) Text(
+                                    when (personalProductsMode) {
+                                        "archived" -> "لا توجد منتجات مؤرشفة."
+                                        "new" -> "لا توجد منتجات اكتُشفت خلال آخر 24 ساعة."
+                                        else -> "لا توجد منتجات في هذه القائمة بعد. ستضاف المنتجات التي يكتشفها الماسح تلقائيًا."
+                                    },
+                                    color = Muted, style = MaterialTheme.typography.bodySmall
+                                )
                                 displayedPersonalListings.forEach { item ->
                                     val listingKey = item.optString("listingKey")
                                     val currentMinor = item.optLong("latestPriceMinor", -1L)
@@ -1946,7 +2004,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 else -> "السعر غير مؤكد؛ لا يُستخدم لإرسال تنبيه"
                                             }, color = if (item.optBoolean("latestConfirmed", false)) Muted else Orange, style = MaterialTheme.typography.labelSmall)
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                                                TextButton(onClick = { loadAddress(webView, item.optString("url")) }, modifier = Modifier.weight(1f)) { Text("فتح المنتج", style = MaterialTheme.typography.labelSmall) }
+                                                TextButton(
+                                                    onClick = { loadAddress(webView, item.optString("url")) },
+                                                    modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 42.dp),
+                                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
+                                                ) { Text("فتح المنتج", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
                                                 TextButton(onClick = {
                                                     scope.launch {
                                                         if (listingKey.isBlank() || deviceToken.isNullOrBlank() || serverBase.isBlank()) {
@@ -1958,7 +2020,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             productHistoryNextCursor = page.nextCursor
                                                         } catch (error: Exception) { productLibraryMessage = "تعذر تحميل التاريخ: " + (error.message ?: "خطأ") }
                                                     }
-                                                }, modifier = Modifier.weight(1f)) { Text("سجل الأسعار", style = MaterialTheme.typography.labelSmall) }
+                                                }, modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 42.dp),
+                                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
+                                                ) { Text("سجل الأسعار", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                                                 if (listingKey.isNotBlank() && !deviceToken.isNullOrBlank() && !serverBase.isBlank()) {
@@ -1968,8 +2032,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 val updated = withContext(Dispatchers.IO) { updatePersonalListing(serverBase, deviceToken!!, listingKey,
                                                                     JSONObject().put("favorite", !item.optBoolean("favorite", false))) }
                                                                 productLibraryMessage = if (updated) "تم تحديث المفضلة." else "تعذر تحديث المفضلة."
+                                                                val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
+                                                                    ?.let { java.time.Instant.ofEpochMilli(it).toString() }
                                                                 val latest = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
-                                                                    if (personalProductsMode == "archived") "archived" else "active", personalProductsMode == "favorites") }
+                                                                    if (personalProductsMode == "archived") "archived" else "active",
+                                                                    personalProductsMode == "favorites", newSince) }
                                                                 remoteListings = latest
                                                                 withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest) }
                                                                 val activeRows = if (personalProductsMode == "active") latest else withContext(Dispatchers.IO) {
@@ -1980,13 +2047,24 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 refreshTrend2ProductsWidget(context)
                                                             } catch (error: Exception) { productLibraryMessage = "تعذر تحديث المفضلة: " + (error.message ?: "خطأ") }
                                                         }
-                                                    }, modifier = Modifier.weight(1f)) { Text(if (item.optBoolean("favorite", false)) "إزالة المفضلة" else "إضافة للمفضلة", style = MaterialTheme.typography.labelSmall) }
+                                                    }, modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 46.dp),
+                                                        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
+                                                    ) {
+                                                        Text(if (item.optBoolean("favorite", false)) "إزالة المفضلة" else "إضافة للمفضلة",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                    }
                                                     OutlinedButton(onClick = {
                                                         scope.launch {
                                                             try {
                                                                 val target = if (personalProductsMode == "archived") "active" else "archived"
-                                                                withContext(Dispatchers.IO) { updatePersonalListing(serverBase, deviceToken!!, listingKey, JSONObject().put("status", target)) }
-                                                                remoteListings = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, target, false) }
+                                                                val statusSaved = withContext(Dispatchers.IO) {
+                                                                    updatePersonalListing(serverBase, deviceToken!!, listingKey, JSONObject().put("status", target))
+                                                                }
+                                                                if (!statusSaved) error("PERSONAL_LISTING_STATUS_NOT_SAVED")
+                                                                remoteListings = withContext(Dispatchers.IO) {
+                                                                    fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, target, false)
+                                                                }
                                                                 withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, target, remoteListings) }
                                                                 val activeRows = if (target == "active") remoteListings else withContext(Dispatchers.IO) {
                                                                     fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", false)
@@ -1997,7 +2075,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 productLibraryMessage = if (target == "archived") "نُقل المنتج إلى الأرشيف وأُوقفت تنبيهاته؛ تاريخه محفوظ." else "تمت استعادة المنتج إلى القائمة النشطة؛ التنبيهات تبقى متوقفة حتى تفعيلها يدويًا."
                                                             } catch (error: Exception) { productLibraryMessage = "تعذر تغيير حالة المنتج: " + (error.message ?: "خطأ") }
                                                         }
-                                                    }, modifier = Modifier.weight(1f)) { Text(if (personalProductsMode == "archived") "استعادة" else "إزالة إلى الأرشيف", style = MaterialTheme.typography.labelSmall) }
+                                                    }, modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 46.dp),
+                                                        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
+                                                    ) {
+                                                        Text(if (personalProductsMode == "archived") "استعادة" else "إزالة إلى الأرشيف",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                    }
                                                 }
                                             }
                                             if (listingKey.isNotBlank() && !deviceToken.isNullOrBlank() && !serverBase.isBlank() && personalProductsMode != "archived") {
@@ -2008,7 +2092,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             val updated = withContext(Dispatchers.IO) { updatePersonalListing(serverBase, deviceToken!!, listingKey,
                                                                 JSONObject().put("alertsEnabled", nextEnabled)) }
                                                             if (!updated) error("PERSONAL_ALERT_SETTING_NOT_SAVED")
-                                                            val latest = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", personalProductsMode == "favorites") }
+                                                            val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
+                                                                ?.let { java.time.Instant.ofEpochMilli(it).toString() }
+                                                            val latest = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
+                                                                "active", personalProductsMode == "favorites", newSince) }
                                                             remoteListings = latest
                                                             withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest) }
                                                             if (personalProductsMode == "active") {
@@ -2034,8 +2121,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             try {
                                                 val status = when (personalProductsMode) { "archived" -> "archived"; "all" -> "all"; else -> "active" }
                                                 val cursor = productLibraryNextCursor
+                                                val discoveredAfter = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
+                                                    ?.let { java.time.Instant.ofEpochMilli(it).toString() }
                                                 val page = if (cursor != null && !deviceToken.isNullOrBlank() && serverBase.isNotBlank()) withContext(Dispatchers.IO) {
-                                                    fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId, status, personalProductsMode == "favorites", cursor)
+                                                    fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId, status,
+                                                        personalProductsMode == "favorites", cursor, discoveredAfter)
                                                 } else PersonalListingsPage(emptyList(), null)
                                                 val local = if (productLibraryHasMoreLocal) withContext(Dispatchers.IO) {
                                                     loadLocalPendingListings(context, selectedStoreId, productLibraryLocalOffset)
@@ -3252,11 +3342,20 @@ private fun fetchRemoteListings(base: String, token: String, storeId: String): L
     return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
 }
 
-private fun fetchPersonalListingsPage(base: String, token: String, storeId: String, status: String, favorite: Boolean, cursor: String? = null): PersonalListingsPage {
+private fun fetchPersonalListingsPage(
+    base: String,
+    token: String,
+    storeId: String,
+    status: String,
+    favorite: Boolean,
+    cursor: String? = null,
+    discoveredAfter: String? = null
+): PersonalListingsPage {
     val encodedStore = java.net.URLEncoder.encode(storeId, "UTF-8")
     val safeStatus = if (status in setOf("active", "archived", "all")) status else "active"
     val suffix = (if (favorite) "&favorite=true" else "") +
-        (if (cursor.isNullOrBlank()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8"))
+        (if (cursor.isNullOrBlank()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")) +
+        (if (discoveredAfter.isNullOrBlank()) "" else "&discoveredAfter=" + java.net.URLEncoder.encode(discoveredAfter, "UTF-8"))
     val response = apiRequest(base, "/api/v1/my-products?storeId=$encodedStore&status=$safeStatus&limit=100$suffix", "GET", token)
     val array = response.optJSONArray("listings") ?: JSONArray()
     val rows = (0 until array.length()).mapNotNull { array.optJSONObject(it) }
@@ -3264,8 +3363,14 @@ private fun fetchPersonalListingsPage(base: String, token: String, storeId: Stri
     return PersonalListingsPage(rows, next)
 }
 
-private fun fetchPersonalListings(base: String, token: String, storeId: String, status: String, favorite: Boolean): List<JSONObject> =
-    fetchPersonalListingsPage(base, token, storeId, status, favorite).rows
+private fun fetchPersonalListings(
+    base: String,
+    token: String,
+    storeId: String,
+    status: String,
+    favorite: Boolean,
+    discoveredAfter: String? = null
+): List<JSONObject> = fetchPersonalListingsPage(base, token, storeId, status, favorite, discoveredAfter = discoveredAfter).rows
 
 private fun fetchPersonalPriceHistoryPage(base: String, token: String, listingKey: String, days: Int, cursor: String? = null): PersonalHistoryPage {
     val encodedKey = java.net.URLEncoder.encode(listingKey, "UTF-8").replace("+", "%20")
