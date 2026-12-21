@@ -267,9 +267,27 @@ internal abstract class Trend2Database : RoomDatabase() {
                 database.execSQL("DROP TABLE local_products")
                 database.execSQL("ALTER TABLE local_products_v2 RENAME TO local_products")
                 database.execSQL("CREATE INDEX IF NOT EXISTS index_local_products_storeId_lastSeenAt ON local_products(storeId, lastSeenAt)")
-                database.execSQL("ALTER TABLE local_price_history ADD COLUMN listingKey TEXT NOT NULL DEFAULT ''")
-                database.execSQL("UPDATE local_price_history SET listingKey = 'legacy=' || storeId || '&listingId=' || listingId WHERE listingKey = ''")
-                database.execSQL("DROP INDEX IF EXISTS index_local_price_history_storeId_listingId_observedAt")
+                // Rebuild instead of ALTER ADD COLUMN with a DEFAULT: Room expects a column
+                // without a default in the new entity schema and validates defaults at open time.
+                database.execSQL("""
+                    CREATE TABLE IF NOT EXISTS local_price_history_v2 (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        storeId TEXT NOT NULL, listingId TEXT NOT NULL, listingKey TEXT NOT NULL,
+                        priceMinor INTEGER NOT NULL, referencePriceMinor INTEGER NOT NULL,
+                        currency TEXT NOT NULL, discountPercent REAL NOT NULL,
+                        observedAt INTEGER NOT NULL, source TEXT NOT NULL
+                    )
+                """.trimIndent())
+                database.execSQL("""
+                    INSERT INTO local_price_history_v2
+                    (id, storeId, listingId, listingKey, priceMinor, referencePriceMinor, currency, discountPercent, observedAt, source)
+                    SELECT id, storeId, listingId,
+                        'legacy=' || storeId || '&listingId=' || listingId,
+                        priceMinor, referencePriceMinor, currency, discountPercent, observedAt, source
+                    FROM local_price_history
+                """.trimIndent())
+                database.execSQL("DROP TABLE local_price_history")
+                database.execSQL("ALTER TABLE local_price_history_v2 RENAME TO local_price_history")
                 database.execSQL("CREATE INDEX IF NOT EXISTS index_local_price_history_storeId_listingKey_observedAt ON local_price_history(storeId, listingKey, observedAt)")
                 database.execSQL("""
                     CREATE TABLE IF NOT EXISTS personal_product_cache_v2 (
