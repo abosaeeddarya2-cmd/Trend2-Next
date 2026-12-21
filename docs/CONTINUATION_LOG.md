@@ -268,9 +268,24 @@
 - Once mode stops when the saved-link cursor wraps. Continuous mode observes scanIntervalMinutes between full cycles. Budget exits, challenge, hidden page, user stop and upload failure do not advance links.
 - This is an Android foreground cycle, not a server queue, scheduled Worker or 24/7 background service. Physical-device sequence and pause/stop behavior still require live verification.
 
+## 2026-12-21 — Saved-link advancement requires confirmed page end
+
+- Audited the saved-link cycle against its documented safety rule and found a mismatch: Android advanced the saved-link cursor after `SCROLL_BUDGET_REACHED` and `TIME_BUDGET_REACHED`, even though these exits do not prove that the current page was fully scanned.
+- Tightened the advancement gate to `PAGE_END_CONFIRMED` only, while retaining both safeguards: zero unacknowledged uploads and zero pending extraction retries.
+- Scroll/time budget exits, hidden pages, challenges, manual/remote stops, host changes and upload failures now leave the saved-link cursor on the current link for a later retry.
+- Updated Android and focused scanner contract tests to prevent reintroducing budget-based advancement.
+- Physical-device navigation and retry behavior remain NOT RUN; CI must pass on this exact commit before the APK is considered verified.
+
 ## 2026-12-21 — Streaming backup CI failures and export-state fix
 
 - Investigated two repeated Android contract failures on the offers/history/images/notifications branch. The checks still expected the pre-Room JSON snapshot API and old pending-envelope variable, while the implementation had moved to Room-backed streaming JSON.
 - Updated the contracts to assert the actual streaming path (`LocalFirstStore.writeSnapshotJson(JsonWriter)`), its local-only availability when unpaired, and the new pending metadata cleanup on Storage Access Framework cancellation.
 - Found and fixed a real lifecycle issue during the audit: the export callback had not set `backupBusy` for the actual asynchronous stream encryption/write phase. The UI now stays busy while the encrypted file is being written and clears the state in a `finally` block on success or failure, preventing overlapping exports.
 - This change is source-level only until the refreshed CI run completes. Room migration/restore and large-backup behavior still require device testing; do not infer physical-device verification from CI.
+
+
+## 2026-12-21 — Feature integration validation path
+
+- Added the saved-link development branch to the GitHub Actions pull-request base filter so a draft integration PR can validate Room-backed offers/history/images/notifications against the canonical saved-link branch before any integration.
+- The feature branch remains separate and PR #3 remains a draft to main. The intended integration target is `fix/saved-link-scan-retry-cycle`; no merge to `main` is authorized by this work.
+- Integration stays draft until feature-branch CI, the Android Gradle test/APK build, and the target-branch PR checks complete successfully. Merge conflicts or overlapping scanner changes must be resolved and re-tested before any merge.
