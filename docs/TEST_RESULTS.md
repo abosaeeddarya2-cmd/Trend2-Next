@@ -1,28 +1,29 @@
 # Test results — 2026-12-21 (Europe/Istanbul)
 
-## Latest stacked PR build — run 50843491741
+## Latest canonical mainline build — PR #7 merged
 
-- Branch/PR layering: PR #2 `fix/saved-link-scan-retry-cycle` → PR #3 `fix/2026-12-21-offers-history-images-notifications`.
-- Tested merge commit: `2223c4159a6a6a8481c67da297b638718d175d61`; parents are PR #2 head `075792aedba3ae54c65446827cca71080b54ef8c` and PR #3 head `b1f8b273fd37b988c25260da9f30f7431dbf6116`.
-- Node + Worker tests: 116/116 PASS, 0 failures.
-- SQLite migration/constraint verification: PASS, including v7→v8→v9 and personal product/history, alert, quota, cursor, device-command/status, lease, outbox and Telegram dedupe checks.
-- Android static contracts: 190/190 PASS.
-- Control Center contracts: 91/91 PASS.
-- Operations/deployment configuration check: PASS.
-- Android Gradle `:app:testDebugUnitTest :app:assembleDebug`: BUILD SUCCESSFUL.
-- APK: `com.trend2.app`, versionName `0.2.2`, versionCode `4`; APK Signature Scheme v2 PASS; SHA-256 generated.
-- APK SHA-256: `06e40780098acc29bc28e4efb759f932003c06fe5bf0e07651a33e7e846a2f53`.
-- Workflow: https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/50843491741 — all three jobs succeeded.
-- Artifacts: APK `17456372025`; source `17457095101`; Worker/server `17455607519`.
+- Canonical branch: `main`; merge commit: `22f652d8d4adde4eefa9203e3bcd634ee5978199`.
+- Consolidated PR: [#7](https://github.com/abosaeeddarya2-cmd/Trend2-Next/pull/7). Tested PR head: `843c5258a771928f7464708862aadabb845088d8`.
+- Exact-head workflow: [run 50863521075](https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/50863521075) — all three jobs completed successfully.
+- Node + Worker tests: **120/120 PASS**.
+- SQLite migration/constraint verification: PASS, including v7→v8→v9, product/history/alert cycles, quotas/cursors, device commands/status, leases, outbox and Telegram dedupe.
+- Android static integration contracts: **194/194 PASS**.
+- Control Center contracts: **91/91 PASS**.
+- Operations/deployment configuration checks: PASS.
+- Android Gradle `:app:testDebugUnitTest :app:assembleDebug`: **BUILD SUCCESSFUL**.
+- APK metadata: `com.trend2.app`, versionName `0.2.2`, versionCode `4`; APK Signature Scheme v2 verified; SHA-256 generated.
+- APK SHA-256: `32482844ce3b06b4c2012eb4a9c0d960318fb5daa0c0de106b0137e24bbd696a`.
+- Artifacts: APK `17465042115`; source `17465815322`; Worker/server `17463129846`.
 
 ### External gates still NOT RUN
 
-- Physical handset installation, UI/touch, overlay, rotation, renderer recovery, WebView live Trendyol DOM, pairing round-trip, document-picker backup/restore, battery/Doze and long-run tests.
-- Cloudflare Staging deploy, remote D1 migration, queue operation and secret/binding configuration.
-- Live Telegram WebApp authentication, webhook registration, pairing, commands and delivery.
-- Production retailer crawling, scheduled/24×7 background scan and additional store adapters.
+- Physical handset install/touch/UI/WebView live Trendyol DOM/image-gate tests, battery/Doze and long-duration scans.
+- Legacy Room v4 / encrypted `.thbackup` import and count/history/link/outbox reconciliation.
+- Cloudflare production deployment, remote D1 migration, Queue operation and secret/binding configuration.
+- Live Telegram WebApp authentication, webhook registration, pairing, commands and real delivery receipts.
+- Production retailer crawling, scheduled/24×7 background scanning and additional store adapters.
 
-The APK is a CI Debug build, not a persistent release-signed production APK. Android build/signature success does not prove physical-device behavior or live service operation. Do not remove an existing `com.trend2.app` installation until its local data is exported; a CI-generated debug key may differ from the existing install's key.
+The APK is a CI Debug build, not a persistent release-signed production APK, and this CI run did not install it on a physical handset. Debug signing may not match an existing installation; export local app data before reinstalling. Worker packaging passed, but production Worker deployment did not occur.
 
 ---
 
