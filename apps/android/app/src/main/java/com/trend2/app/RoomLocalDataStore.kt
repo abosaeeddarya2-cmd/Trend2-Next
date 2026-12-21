@@ -503,16 +503,18 @@ internal class RoomLocalDataStore(context: Context) {
         val items = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: JSONArray()
         require(items.length() in 1..MAX_PRODUCTS_PER_BATCH) { "LOCAL_BATCH_PRODUCT_LIMIT" }
         ensureLegacyImported()
+        val newlyDiscovered = mutableListOf<JSONObject>()
         val inserted = db.withTransaction {
             if (db.pendingBatches().get(id) != null) false
             else {
                 db.pendingBatches().insert(PendingScanBatchEntity(id, payload.toString(), items.length(), now()))
-                indexPayload(payload, "pending")
+                indexPayload(payload, "pending", newlyDiscovered)
                 true
             }
         }
+        val newProducts = JSONArray().apply { newlyDiscovered.forEach { put(it) } }
         return JSONObject().put("duplicate", !inserted).put("stored", items.length())
-            .put("pendingBatches", db.pendingBatches().count())
+            .put("newProducts", newProducts).put("pendingBatches", db.pendingBatches().count())
     }
 
     suspend fun pendingBatches(limit: Int = 2): List<JSONObject> {
@@ -953,18 +955,22 @@ internal class RoomLocalDataStore(context: Context) {
         }
     }
 
-    private suspend fun indexPayload(payload: JSONObject, state: String) {
+    private suspend fun indexPayload(
+        payload: JSONObject,
+        state: String,
+        newlyDiscovered: MutableList<JSONObject>? = null
+    ) {
         val storeId = payload.optString("storeId", "trendyol")
         val items = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: JSONArray()
         for (i in 0 until items.length()) {
             val item = items.optJSONObject(i) ?: continue
-            upsertProduct(storeId, item, state, "")
+            upsertProduct(storeId, item, state, "")?.let { newlyDiscovered?.add(it) }
         }
     }
 
-    private suspend fun upsertProduct(storeId: String, item: JSONObject, state: String, rejectionReason: String) {
+    private suspend fun upsertProduct(storeId: String, item: JSONObject, state: String, rejectionReason: String): JSONObject? {
         val listingId = item.optString("listingId").ifBlank { item.optString("listingKey") }
-        if (listingId.isBlank()) return
+        if (listingId.isBlank()) return null
         val observedAt = parseTimestampValue(item.opt("observedAt")).takeIf { it > 0L } ?: now()
         val currentPrice = item.optLong("currentPriceMinor", item.optLong("latestPriceMinor", 0L))
         val referencePrice = item.optLong("referencePriceMinor", item.optLong("originalPriceMinor", 0L))
@@ -1008,6 +1014,10 @@ internal class RoomLocalDataStore(context: Context) {
                 )
             )
         }
+        return if (previous == null && state == "pending") {
+            JSONObject().put("listingKey", listingKey).put("title", row.title)
+                .put("currentPriceMinor", currentPrice).put("currency", row.currency)
+        } else null
     }
 
     private fun productToJson(row: LocalProductEntity): JSONObject = JSONObject()
