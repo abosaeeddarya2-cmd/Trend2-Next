@@ -931,7 +931,11 @@ test('visible-page Trendyol batch is bounded, validated and persisted before del
   const originalGet = repository.get.bind(repository);
   repository.get = (id) => {
     const store = originalGet(id);
-    if (store && id === 'trendyol') store.settings.enabled = true;
+    if (store && id === 'trendyol') {
+      store.settings.enabled = true;
+      // Images still belong in the personal library even when the optional scan-time gate is off.
+      store.settings.imageAfterMatch = false;
+    }
     return store;
   };
   const published = [];
@@ -942,7 +946,8 @@ test('visible-page Trendyol batch is bounded, validated and persisted before del
     items: [{
       listingId: '123456', productUrl: 'https://www.trendyol.com/sample-item-p-123456',
       title: 'Sample phone', currentPriceMinor: 10000, referencePriceMinor: 100000,
-      advertisedDiscountPercent: 90, currency: 'TRY', sellerKey: 'unknown', variantKey: 'default',
+      advertisedDiscountPercent: 90, imageUrl: 'https://cdn.dsmcdn.com/products/sample-phone.jpg',
+      currency: 'TRY', sellerKey: 'unknown', variantKey: 'default',
       condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW', priceContextText: '10.000 TL',
       observedAt: new Date().toISOString()
     }]
@@ -958,6 +963,8 @@ test('visible-page Trendyol batch is bounded, validated and persisted before del
   assert.equal(result.qualified, 1);
   assert.equal(result.enqueued, 1);
   assert.equal(repository.scannedRows.length, 1);
+  assert.equal(repository.scannedRows[0].imageUrl, 'https://cdn.dsmcdn.com/products/sample-phone.jpg');
+  assert.equal(repository.scannedRows[0].evidence.imageUrl, 'https://cdn.dsmcdn.com/products/sample-phone.jpg');
   assert.equal(repository.outbox.size, 1);
   assert.equal(published.length, 1);
   assert.equal(published[0].eventId, [...repository.outbox.keys()][0]);
