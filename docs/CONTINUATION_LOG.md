@@ -408,3 +408,5 @@
 
 - Final offline fallback audit: both initial pairing and retry pairing previously assigned all local Room active rows before server sync. Those two assignments now also pass through the strict New filter, so a failed server request cannot repopulate the New tab with the Active list.
 - Further New-tab view paths audited and corrected: load-more pagination, favorite changes, archive/restore actions, initial pairing and retry pairing. Every resulting list is filtered with the same persisted search epoch before it can replace the screen rows.
+
+- Android CI found three unit tests that used `JSONObject.put()` in the local JVM test process; the Android JSON stub throws `RuntimeException` when its methods are called outside an Android runtime. The price resolver was split into pure numeric functions plus thin JSONObject adapters. The New-list test now verifies the same timestamp predicate using primitive input values, and does not instantiate Android JSON objects. This preserves runtime UI behavior while making the tests deterministic.
