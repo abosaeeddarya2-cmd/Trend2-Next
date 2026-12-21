@@ -300,3 +300,22 @@
 - The merged PR #2 + PR #3 Android build exposed a Kotlin compile error in the legacy SharedPreferences cache import loop: `cacheRows` is a Map, but the code invoked `forEachIndexed` on the Map and destructured a pair, which prevented Kotlin from resolving lambda types. Its early-return label also targeted a non-existent `forEach` lambda.
 - Changed the loop to iterate explicitly over `cacheRows.entries`, reading `entry.key` and `entry.value`, and corrected the early return to `return@forEachIndexed`.
 - Added a static contract for the exact iteration and return-label pattern. Rebuild and the Room migration tests are still required; no APK is approved from this source fix alone.
+
+## 2026-12-21 — PR #2 + PR #3 integrated build verified
+
+- Repository: `abosaeeddarya2-cmd/Trend2-Next`.
+- PR #2 remains open against `main`: head `fix/saved-link-scan-retry-cycle` at `075792aedba3ae54c65446827cca71080b54ef8c`.
+- PR #3 remains open as Draft against the PR #2 branch: head `fix/2026-12-21-offers-history-images-notifications` at `b1f8b273fd37b988c25260da9f30f7431dbf6116`.
+- Compare confirmed PR #3 is not behind PR #2 (`behind_by=0`), and the merge base is exactly the PR #2 head. Neither PR has been merged into `main`.
+- GitHub Actions tested merge commit `2223c4159a6a6a8481c67da297b638718d175d61`; its parents are PR #2 head `075792aedba3ae54c65446827cca71080b54ef8c` and PR #3 head `b1f8b273fd37b988c25260da9f30f7431dbf6116`. Its tree `6858da0ab88e6ae5950e67d71d54b1af8a995c0c` equals the PR #3 head tree. This verifies the APK contains both development layers in the intended order.
+- Workflow run `50843491741` completed successfully: source/contract verification, Android debug APK build, and source/Cloudflare package creation all succeeded.
+- Tests: 116/116 Node tests passed (0 failed); SQLite migration verification passed (v7→v8→v9 plus related data/constraint checks); Android static contracts 190/190 passed; Control Center contracts 91/91 passed; ops/deployment configuration check passed.
+- Android Gradle task `:app:testDebugUnitTest :app:assembleDebug` completed with `BUILD SUCCESSFUL`. APK identity is `com.trend2.app`, versionName `0.2.2`, versionCode `4`. APK Signature Scheme v2 verification passed; SHA-256 file generated and uploaded.
+- APK artifact ID: `17456372025`; source artifact ID: `17457095101`; Worker/server artifact ID: `17455607519`.
+- APK SHA-256: `06e40780098acc29bc28e4efb759f932003c06fe5bf0e07651a33e7e846a2f53`.
+- Inner source archive SHA-256: `e1e703ead6fa700c506a3e5f7e401090006b3407ad5df522dc247ec33a81c3f5`.
+- Inner Worker package SHA-256: `983e4af8848a8bef0a5fddf3e8fe1c315634871573b9098f669107c9f7817aa6`.
+- The APK is a Debug build signed with the CI debug key, not a persistent production/release signature. It may not update an existing `com.trend2.app` install signed with a different key. Export the app's local data before uninstalling/reinstalling. The signed-release workflow requires the owner's persistent keystore and GitHub release secrets; no such secrets were supplied or used.
+- Physical handset interaction, live Trendyol DOM, battery/Doze/long-run behavior, Cloudflare Staging deployment and remote D1 migrations, and live Telegram webhook/delivery remain NOT RUN. The Worker remains a control-plane/API foundation; it does not browse stores or run 24/7 retailer scans. Android scanning is foreground/visible-page only; background WorkManager delivers already-extracted outbox batches.
+- Do not treat this build as a physical-device or production deployment PASS.
+
