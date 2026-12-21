@@ -126,48 +126,87 @@ private data class PersonalHistoryPage(val rows: List<JSONObject>, val nextCurso
 
 private fun JSONObject.productImageUrls(): List<String> {
     val candidates = linkedSetOf<String>()
-    val keys = listOf("imageUrl", "image_url", "imageURL", "image", "thumbnailUrl", "thumbnail",
-        "mainImageUrl", "pictureUrl", "productImageUrl")
+    val scalarKeys = listOf("imageUrl", "image_url", "imageURL", "image", "thumbnailUrl", "thumbnail",
+        "mainImageUrl", "pictureUrl", "productImageUrl", "originalImageUrl", "zoomImageUrl")
+    val nestedUrlKeys = listOf("url", "src", "imageUrl", "image_url", "org", "original", "zoom", "main_image", "preview")
+
+    fun add(value: String?) {
+        ProductImageSourcePolicy.normalize(value)?.let(candidates::add)
+    }
+
     fun collect(source: JSONObject?) {
         if (source == null) return
-        keys.forEach { key ->
-            val value = source.optString(key).trim()
-            if (value.isNotBlank() && value != "null") candidates.add(value)
+        scalarKeys.forEach { key ->
+            val raw = source.opt(key)
+            when (raw) {
+                is String -> add(raw)
+                is JSONObject -> nestedUrlKeys.forEach { nested -> add(raw.optString(nested)) }
+            }
+        }
+        listOf("imageUrls", "images", "productImages", "image_candidates").forEach { key ->
+            val array = source.optJSONArray(key) ?: return@forEach
+            for (index in 0 until array.length()) {
+                when (val candidate = array.opt(index)) {
+                    is String -> add(candidate)
+                    is JSONObject -> nestedUrlKeys.forEach { nested -> add(candidate.optString(nested)) }
+                }
+            }
         }
     }
+
     collect(this)
     listOf("evidence", "metadata", "product", "details", "listing").forEach { key ->
         collect(optJSONObject(key))
     }
-    return candidates.mapNotNull { raw ->
-        val value = raw.trim()
-        when {
-            value.startsWith("//") -> "https:$value"
-            value.startsWith("https://", ignoreCase = true) -> value
-            else -> null
-        }
-    }.distinct()
+    return ProductImageSourcePolicy.prioritize(candidates.toList())
 }
 
 @Composable
-private fun ProductThumbnail(url: String?, size: androidx.compose.ui.unit.Dp = 112.dp) =
-    ProductThumbnail(listOfNotNull(url), size)
+private fun ProductThumbnail(
+    url: String?,
+    size: androidx.compose.ui.unit.Dp = 112.dp,
+    onLoadFailure: ((String) -> Unit)? = null
+) = ProductThumbnail(listOfNotNull(url), size, onLoadFailure)
 
 @Composable
-private fun ProductThumbnail(urls: List<String>, size: androidx.compose.ui.unit.Dp = 112.dp) {
-    val imageKey = urls.joinToString("|")
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = imageKey) {
-        value = withContext(Dispatchers.IO) { Trend2ProductImages.loadFirst(urls) }
+private fun ProductThumbnail(
+    urls: List<String>,
+    size: androidx.compose.ui.unit.Dp = 112.dp,
+    onLoadFailure: ((String) -> Unit)? = null
+) {
+    val normalizedUrls = ProductImageSourcePolicy.prioritize(urls)
+    val imageKey = normalizedUrls.joinToString("|")
+    val loadResult by produceState(
+        initialValue = ProductImageLoadResult(null, "IMAGE_NOT_STARTED"),
+        key1 = imageKey
+    ) {
+        value = withContext(Dispatchers.IO) { Trend2ProductImages.loadFirstWithDiagnostics(normalizedUrls) }
+        if (value.bitmap == null && value.code != "NO_VALID_IMAGE_URL") {
+            val detail = listOfNotNull(
+                value.code,
+                value.sourceHost,
+                "sources=" + normalizedUrls.size,
+                "attempted=" + value.attemptedSources
+            ).joinToString(" · ")
+            onLoadFailure?.invoke(detail)
+        }
     }
+    val bitmap = loadResult.bitmap
     if (bitmap != null) {
-        Image(bitmap = bitmap!!.asImageBitmap(), contentDescription = "صورة المنتج",
+        Image(bitmap = bitmap.asImageBitmap(), contentDescription = "صورة المنتج",
             modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp)).background(Color.White),
             contentScale = ContentScale.Fit)
     } else {
         Box(modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp))
             .background(Color(0xFF243448)), contentAlignment = Alignment.Center) {
-            Text(if (urls.isEmpty()) "لا توجد صورة" else "تعذر تحميل الصورة",
-                color = Muted, style = MaterialTheme.typography.labelSmall)
+            Text(
+                when {
+                    normalizedUrls.isEmpty() -> "لا توجد صورة"
+                    loadResult.code == "IMAGE_NOT_STARTED" -> "جارٍ تحميل الصورة"
+                    else -> "تعذر تحميل الصورة"
+                },
+                color = Muted, style = MaterialTheme.typography.labelSmall
+            )
         }
     }
 }
@@ -188,7 +227,7 @@ private fun PersonalProductActivityEvent(event: JSONObject) {
                     val old = personalProductPreviousPriceMinor(item, current)
                     val discount = personalProductDiscountPercent(item, current)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ProductThumbnail(item.productImageUrls(), size = 88.dp)
+                        ProductThumbnail(item.productImageUrls(), size = 88.dp, onLoadFailure = { recordBrowserEvent("تعذر تحميل صورة المنتج: $it") })
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(item.optString("title", "منتج").take(72), color = Color.White,
                                 fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
@@ -368,10 +407,15 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     }
     fun ensureNewProductEpoch(): Long {
         productLibraryNewSinceMillis.takeIf { it > 0L }?.let { return it }
+        val preferences = context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
+        val persistedEpoch = preferences.getLong("new_since_millis", 0L)
+        if (persistedEpoch > 0L) {
+            productLibraryNewSinceMillis = persistedEpoch
+            return persistedEpoch
+        }
         val startedAt = System.currentTimeMillis()
         productLibraryNewSinceMillis = startedAt
-        context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
-            .edit().putLong("new_since_millis", startedAt).apply()
+        preferences.edit().putLong("new_since_millis", startedAt).apply()
         return startedAt
     }
     var dashboardSummary by remember { mutableStateOf<JSONObject?>(null) }
@@ -1947,9 +1991,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 val selected = personalProductsMode == mode
                                                 OutlinedButton(
                                                     onClick = {
-                                                        val newCutoff = if (mode == "new") ensureNewProductEpoch() else 0L
+                                                        val newCutoff = if (mode == "new") ensureNewProductEpoch() else productLibraryNewSinceMillis
                                                         personalProductsMode = mode
-                                                        productLibraryNewSinceMillis = newCutoff
+                                                        if (mode == "new") productLibraryNewSinceMillis = newCutoff
                                                         if (mode == "new") {
                                                             // Never leave the previous Active results visible while the New query is loading.
                                                             remoteListings = emptyList()
@@ -2118,7 +2162,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             BoxWithConstraints(Modifier.fillMaxWidth()) {
                                                 val thumbnailSize = (maxWidth * 0.48f).coerceAtMost(240.dp)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
-                                                ProductThumbnail(item.productImageUrls(), size = thumbnailSize)
+                                                ProductThumbnail(item.productImageUrls(), size = thumbnailSize, onLoadFailure = { recordBrowserEvent("تعذر تحميل صورة العرض: $it") })
                                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                     Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
                                                     if (visibleDiscount in 1.0..100.0) {
@@ -2310,7 +2354,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         text = {
                                             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 productHistoryListing?.let { selected ->
-                                                    ProductThumbnail(selected.productImageUrls(), size = 176.dp)
+                                                    ProductThumbnail(selected.productImageUrls(), size = 176.dp, onLoadFailure = { recordBrowserEvent("تعذر تحميل صورة سجل السعر: $it") })
                                                     Text(selected.optString("title", "المنتج"), fontWeight = FontWeight.Bold)
                                                 }
                                                 if (productHistoryRows.isEmpty()) Text("لا توجد ملاحظات أسعار محفوظة خلال الفترة المحددة.", color = Muted)
