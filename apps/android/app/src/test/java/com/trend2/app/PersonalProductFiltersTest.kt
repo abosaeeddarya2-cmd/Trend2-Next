@@ -24,6 +24,51 @@ class PersonalProductFiltersTest {
     }
 
     @Test
+    fun cachedServerAndRoomSourcesAreMergedBeforeTheNewOffersFilter() {
+        val latestSearchStart = Instant.parse("2026-12-22T00:30:00Z").toEpochMilli()
+        val cached = JSONObject()
+            .put("listingKey", "seller-a")
+            .put("firstSeenAt", "2026-12-22T00:31:00Z")
+            .put("imageUrl", "https://cdn.dsmcdn.com/mnresize/640/720/a.jpg")
+            .put("title", "Cached listing")
+        val server = JSONObject()
+            .put("listingKey", "seller-a")
+            .put("latestObservedAt", "2026-12-22T00:32:00Z")
+            .put("title", "Server listing")
+        val local = JSONObject()
+            .put("listingKey", "seller-b")
+            .put("firstSeenAt", "2026-12-22T00:33:00Z")
+            .put("title", "Room listing")
+        val oldCached = JSONObject()
+            .put("listingKey", "old")
+            .put("firstSeenAt", "2026-12-21T23:00:00Z")
+            .put("title", "Old listing")
+
+        val merged = mergePersonalProductSources(
+            cachedRows = listOf(cached, oldCached),
+            serverRows = listOf(server),
+            localRows = listOf(local)
+        )
+        val visibleNew = filterNewPersonalProducts(merged, latestSearchStart)
+
+        assertEquals(2, visibleNew.size)
+        assertEquals(setOf("seller-a", "seller-b"), visibleNew.map { it.optString("listingKey") }.toSet())
+        assertEquals("Server listing", visibleNew.first { it.optString("listingKey") == "seller-a" }.optString("title"))
+        assertEquals("https://cdn.dsmcdn.com/mnresize/640/720/a.jpg",
+            visibleNew.first { it.optString("listingKey") == "seller-a" }.optString("imageUrl"))
+    }
+
+    @Test
+    fun productImageExtractionReadsLegacyNestedSourcesFromRawRoomPayload() {
+        val item = JSONObject().put("rawProduct", JSONObject().put("evidence",
+            JSONObject().put("imageURL", "https://cdn.dsmcdn.com/mnresize/640/720/legacy.jpg")))
+        assertEquals(
+            listOf("https://cdn.dsmcdn.com/mnresize/640/720/legacy.jpg"),
+            item.productImageUrls()
+        )
+    }
+
+    @Test
     fun includesOnlyProductsDiscoveredInsideTheSelectedWindow() {
         assertTrue(isNewPersonalProduct("2026-12-21T18:00:00Z", "", cutoff))
         assertTrue(isNewPersonalProduct("2026-12-21T21:00:00+03:00", "", cutoff))
