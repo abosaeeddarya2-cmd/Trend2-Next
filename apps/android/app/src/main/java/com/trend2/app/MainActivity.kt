@@ -212,7 +212,7 @@ private fun ProductThumbnail(
 }
 
 @Composable
-private fun PersonalProductActivityEvent(event: JSONObject) {
+private fun PersonalProductActivityEvent(event: JSONObject, onImageLoadFailure: ((String) -> Unit)? = null) {
     val details = event.optJSONObject("details") ?: JSONObject()
     val products = details.optJSONArray("products")
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)), modifier = Modifier.fillMaxWidth()) {
@@ -227,7 +227,7 @@ private fun PersonalProductActivityEvent(event: JSONObject) {
                     val old = personalProductPreviousPriceMinor(item, current)
                     val discount = personalProductDiscountPercent(item, current)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ProductThumbnail(item.productImageUrls(), size = 88.dp, onLoadFailure = { recordBrowserEvent("تعذر تحميل صورة المنتج: $it") })
+                        ProductThumbnail(item.productImageUrls(), size = 88.dp, onLoadFailure = onImageLoadFailure)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(item.optString("title", "منتج").take(72), color = Color.White,
                                 fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
@@ -2444,7 +2444,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 }
                                 Text("آخر أحداث الخادم", color = Color.White, fontWeight = FontWeight.Bold)
                                 if (serverEvents.isEmpty()) Text("لا توجد أحداث مسجلة بعد.", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                serverEvents.take(30).forEach { event -> PersonalProductActivityEvent(event) }
+                                serverEvents.take(30).forEach { event ->
+                                    PersonalProductActivityEvent(event) { detail ->
+                                        recordBrowserEvent("تعذر تحميل صورة النشاط: $detail")
+                                    }
+                                }
                             }
                             "more" -> {
                                 Text("مظهر لوحة التحكم", color = Color.White, fontWeight = FontWeight.Bold)
@@ -2614,7 +2618,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         Text("خطوات التطبيق ($appStepCount)")
                                     }
                                 }
-                                serverEvents.take(15).forEach { event -> PersonalProductActivityEvent(event) }
+                                serverEvents.take(15).forEach { event ->
+                                    PersonalProductActivityEvent(event) { detail ->
+                                        recordBrowserEvent("تعذر تحميل صورة النشاط: $detail")
+                                    }
+                                }
                             }
                             "backup" -> {
                                 Text("النسخ الاحتياطي المشفر والاستعادة", color = Color.White, fontWeight = FontWeight.Bold)
