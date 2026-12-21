@@ -64,20 +64,17 @@ internal class PersonalProductNotificationWorker(
                         alertCycleNumber = item.optInt("latestAlertCycleNumber", 0),
                         latestAlertAt = item.optString("latestAlertAt"),
                         latestAlertType = item.optString("latestAlertType"),
-                        alreadyNotifiedLocally = item.optString("listingKey") in locallyNotified
+                        alreadyNotifiedLocally = item.optString("listingKey") in locallyNotified,
+                        personalFirstSeenAt = item.optString("personalFirstSeenAt")
                     )
                     if (notificationDue) {
                         updatedCount += 1
                         val currentPrice = item.optLong("latestPriceMinor", 0L)
                         val notificationItem = JSONObject(item.toString())
                             .put("currentPriceMinor", currentPrice)
-                            .put("previousPriceMinor", item.optLong("previousPriceMinor", 0L))
+                            .put("previousPriceMinor", personalProductPreviousPriceMinor(item, currentPrice))
                             .put("referencePriceMinor", item.optLong("referencePriceMinor", 0L))
-                            .put("discountPercent", when {
-                                item.optDouble("calculatedDiscountPercent", -1.0) in 1.0..100.0 -> item.optDouble("calculatedDiscountPercent")
-                                item.optDouble("advertisedDiscountPercent", -1.0) in 1.0..100.0 -> item.optDouble("advertisedDiscountPercent")
-                                else -> -1.0
-                            })
+                            .put("discountPercent", personalProductDiscountPercent(item, currentPrice))
                         notificationProducts.put(notificationItem)
                     }
                 }
