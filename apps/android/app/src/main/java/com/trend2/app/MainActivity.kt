@@ -2734,7 +2734,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 }
                                 if (selectedPanelTab == "offers") {
                                     val localListingsNow = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
-                                    remoteListings = localListingsNow
+                                    remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(localListingsNow, productLibraryNewSinceMillis) else localListingsNow
                                     try {
                                         val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
                                         ?.let { java.time.Instant.ofEpochMilli(it).toString() }
@@ -2790,7 +2790,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             }
                             if (selectedPanelTab == "offers") {
                                 val localListingsNow = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
-                                remoteListings = localListingsNow
+                                remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(localListingsNow, productLibraryNewSinceMillis) else localListingsNow
                                 try {
                                     val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
                                         ?.let { java.time.Instant.ofEpochMilli(it).toString() }
