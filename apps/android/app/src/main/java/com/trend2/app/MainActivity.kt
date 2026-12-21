@@ -142,7 +142,8 @@ private fun loadSafeProductThumbnail(rawUrl: String?): Bitmap? {
         connection.setRequestProperty("User-Agent", "Trend2-Next-Android")
         if (connection.responseCode !in 200..299) return null
         val contentType = connection.contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-        if (!contentType.startsWith("image/") || connection.contentLengthLong > 2L * 1024L * 1024L) return null
+        if (contentType !in setOf("image/jpeg", "image/png", "image/webp", "image/avif") ||
+            connection.contentLengthLong > 2L * 1024L * 1024L) return null
         val output = ByteArrayOutputStream()
         connection.inputStream.use { input ->
             val buffer = ByteArray(8 * 1024)
@@ -156,7 +157,19 @@ private fun loadSafeProductThumbnail(rawUrl: String?): Bitmap? {
             }
         }
         val bytes = output.toByteArray()
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = 1
+            inPreferredConfig = Bitmap.Config.RGB_565
+            while (bounds.outWidth / inSampleSize > 640 ||
+                bounds.outHeight / inSampleSize > 640 ||
+                (bounds.outWidth.toLong() / inSampleSize) * (bounds.outHeight.toLong() / inSampleSize) > 512_000L) {
+                inSampleSize *= 2
+            }
+        }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
         ProductThumbnailMemoryCache.put(normalized, bitmap)
         bitmap
     } catch (_: Exception) {

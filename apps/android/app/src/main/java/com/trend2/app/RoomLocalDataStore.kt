@@ -858,7 +858,8 @@ internal class RoomLocalDataStore(context: Context) {
         item.optString("listingKey").takeIf { it.isNotBlank() }?.let { return it }
         val listingId = item.optString("listingId")
         val parts = listOf(storeId, listingId, item.optString("sellerKey"), item.optString("variantKey"),
-            item.optString("condition"), item.optString("currency"), item.optString("priceBasis"))
+            item.optString("condition").ifBlank { item.optString("conditionKey") },
+            item.optString("currency"), item.optString("priceBasis"))
         if (parts.all { it.isNotBlank() }) {
             val names = listOf("storeId", "listingId", "sellerKey", "variantKey", "condition", "currency", "priceBasis")
             return names.zip(parts).joinToString("&") { pair -> pair.first + "=" + encodeComponent(pair.second) }
