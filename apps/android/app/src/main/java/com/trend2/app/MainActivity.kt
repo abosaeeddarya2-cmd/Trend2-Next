@@ -409,14 +409,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         productLibraryNewSinceMillis.takeIf { it > 0L }?.let { return it }
         val preferences = context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
         val persistedEpoch = preferences.getLong("new_since_millis", 0L)
-        if (persistedEpoch > 0L) {
-            productLibraryNewSinceMillis = persistedEpoch
-            return persistedEpoch
-        }
-        val startedAt = System.currentTimeMillis()
-        productLibraryNewSinceMillis = startedAt
-        preferences.edit().putLong("new_since_millis", startedAt).apply()
-        return startedAt
+        val resolvedEpoch = resolveNewProductEpoch(productLibraryNewSinceMillis, persistedEpoch, System.currentTimeMillis())
+        productLibraryNewSinceMillis = resolvedEpoch
+        if (persistedEpoch != resolvedEpoch) preferences.edit().putLong("new_since_millis", resolvedEpoch).apply()
+        return resolvedEpoch
     }
     var dashboardSummary by remember { mutableStateOf<JSONObject?>(null) }
     var serverEvents by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
