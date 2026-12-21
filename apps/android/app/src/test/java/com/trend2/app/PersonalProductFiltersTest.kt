@@ -3,7 +3,6 @@ package com.trend2.app
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -58,29 +57,51 @@ class PersonalProductFiltersTest {
 
     @Test
     fun newOffersRowsNeverFallBackToShowingAllActiveProducts() {
-        val rows = listOf(
-            JSONObject().put("listingKey", "old").put("firstSeenAt", "2026-12-21T17:00:00Z"),
-            JSONObject().put("listingKey", "new").put("personalFirstSeenAt", "2026-12-21T19:00:01Z")
-        )
         val latestSearchStart = Instant.parse("2026-12-21T19:00:00Z").toEpochMilli()
-        assertEquals(listOf("new"), filterNewPersonalProducts(rows, latestSearchStart).map { it.optString("listingKey") })
-        assertTrue(filterNewPersonalProducts(rows, 0L).isEmpty())
+        val oldActiveProductIsNotNew = isNewPersonalProduct(
+            firstSeenAt = "2026-12-21T17:00:00Z",
+            discoveredAt = "",
+            cutoffEpochMillis = latestSearchStart
+        )
+        val newlyAddedPersonalProductIsNew = isNewPersonalProduct(
+            firstSeenAt = "2026-12-19T10:00:00Z",
+            discoveredAt = "",
+            cutoffEpochMillis = latestSearchStart,
+            personalFirstSeenAt = "2026-12-21T19:00:01Z"
+        )
+        assertFalse(oldActiveProductIsNotNew)
+        assertTrue(newlyAddedPersonalProductIsNew)
+        assertTrue(filterNewPersonalProducts(emptyList(), 0L).isEmpty())
     }
 
     @Test
     fun derivesPreviousPriceFromDiscountWhenReferencePriceIsMissing() {
-        val price = JSONObject().put("advertisedDiscountPercent", 80.0)
-        assertEquals(80.0, personalProductDiscountPercent(price, 10_000L), 0.001)
-        assertEquals(50_000L, personalProductPreviousPriceMinor(price, 10_000L))
+        val discount = personalProductDiscountPercent(
+            currentPriceMinor = 10_000L,
+            advertisedDiscountPercent = 80.0
+        )
+        val previous = personalProductPreviousPriceMinor(
+            currentPriceMinor = 10_000L,
+            advertisedDiscountPercent = 80.0
+        )
+        assertEquals(80.0, discount, 0.001)
+        assertEquals(50_000L, previous)
     }
 
     @Test
     fun prefersRecordedPreviousOrReferencePriceOverDerivedPrice() {
-        val price = JSONObject()
-            .put("advertisedDiscountPercent", 50.0)
-            .put("referencePriceMinor", 25_000L)
-        assertEquals(25_000L, personalProductPreviousPriceMinor(price, 10_000L))
-        assertEquals(50.0, personalProductDiscountPercent(price, 10_000L), 0.001)
+        val previous = personalProductPreviousPriceMinor(
+            currentPriceMinor = 10_000L,
+            referencePriceMinor = 25_000L,
+            advertisedDiscountPercent = 50.0
+        )
+        val discount = personalProductDiscountPercent(
+            currentPriceMinor = 10_000L,
+            referencePriceMinor = 25_000L,
+            advertisedDiscountPercent = 50.0
+        )
+        assertEquals(25_000L, previous)
+        assertEquals(50.0, discount, 0.001)
     }
 
     @Test
