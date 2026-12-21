@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 internal object ScanOutboxScheduler {
     private const val PERIODIC_NAME = "trend2-scan-outbox-periodic"
     private const val ONE_TIME_NAME = "trend2-scan-outbox-drain"
+    private const val NOTIFICATION_ONE_TIME_NAME = "trend2-personal-product-notification-check"
 
     private fun networkConstraints() = Constraints.Builder()
         .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -34,6 +35,16 @@ internal object ScanOutboxScheduler {
             .build()
         WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
             "trend2-personal-product-notifications", ExistingPeriodicWorkPolicy.KEEP, request
+        )
+    }
+
+    fun enqueueNotificationCheckNow(context: Context) {
+        val request = OneTimeWorkRequestBuilder<PersonalProductNotificationWorker>()
+            .setConstraints(networkConstraints())
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            NOTIFICATION_ONE_TIME_NAME, ExistingWorkPolicy.KEEP, request
         )
     }
 
