@@ -26,7 +26,7 @@ checks = {
     "scanner_busy_is_set_before_auto_scan_batches_can_arrive": ANDROID.index("scannerBusy = true", ANDROID.index("override fun onPageFinished")) < ANDROID.index("Trend2TrendyolScanner.start(JSON.parse(", ANDROID.index("override fun onPageFinished")),
     "auto_scan_state_is_cleared_on_navigation_errors": "autoScanStartInFlight = false" in ANDROID and "MAIN_FRAME_LOAD_ERROR" in ANDROID,
     "scheduled_readiness_does_not_claim_to_block_manual_scan": "هذه الحالة لا تمنع الفحص اليدوي" in ANDROID,
-    "saved_link_advance_waits_for_clean_scan_completion": "mayAdvanceSavedLink" in ANDROID and 'event.optInt("pendingRetry",0) == 0' in ANDROID and "uploadMiss == 0" in ANDROID,
+    "saved_link_advance_requires_confirmed_page_end_and_no_pending_work": 'val mayAdvanceSavedLink = finishReason == "PAGE_END_CONFIRMED"' in ANDROID and "finishReason in setOf(" not in ANDROID and 'event.optInt("pendingRetry",0) == 0' in ANDROID and "uploadMiss == 0" in ANDROID,
     "scanner_emits_per_product_discount_and_price_evidence": "event('product-extracted'" in SCANNER and "referencePriceMinor" in SCANNER and "advertisedDiscountPercent" in SCANNER and "calculatedDiscountPercent" in SCANNER,
     "android_progress_distinguishes_unconfirmed_reference_price": "خصم/سعر مرجعي غير مكتمل" in ANDROID and 'event.optInt("discountUnknown")' in ANDROID,
     "server_rejection_reasons_are_kept_in_structured_batch_diagnostics": 'put("rejectionSummary", rejectionSummary)' in ANDROID and "rejectionSummary:String(outcome.rejectionSummary" in SCANNER,
