@@ -207,6 +207,7 @@ private fun Trend2Browser() {
     var showImagesSheet by remember { mutableStateOf(false) }
     var showLogsSheet by remember { mutableStateOf(false) }
     var browserLogs by remember { mutableStateOf(loadBrowserLogs(context)) }
+    var scannerDiagnosticLogs by remember { mutableStateOf(loadScannerDiagnosticLogs(context)) }
     val density = LocalDensity.current
     var stores by remember { mutableStateOf(loadStoreProfiles(context)) }
     var syncConflictIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -229,6 +230,9 @@ private fun Trend2Browser() {
     val pendingScannerUploads = remember { AtomicInteger(0) }
     fun recordBrowserEvent(message: String) {
         browserLogs = saveBrowserLog(context, browserLogs, message)
+    }
+    fun recordScannerDiagnostic(event: JSONObject) {
+        scannerDiagnosticLogs = saveScannerDiagnosticLog(context, scannerDiagnosticLogs, event, webView?.url ?: currentUrl)
     }
     fun armAutoScanWatchdog() {
         autoScanGeneration += 1
@@ -325,6 +329,24 @@ private fun Trend2Browser() {
                 backupStatus = "تم حفظ النسخة المشفرة بنجاح. احتفظ بكلمة المرور لاستعادتها."
                 recordBrowserEvent("تم إنشاء نسخة إعدادات مشفرة")
             } catch (error: Exception) { backupStatus = "فشل حفظ النسخة: ${error.message}" }
+        }
+    }
+    val diagnosticExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) {
+            recordBrowserEvent("أُلغي تنزيل تقرير التشخيص؛ لم يُنشأ ملف.")
+        } else scope.launch {
+            try {
+                val report = buildDiagnosticExport(browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl)
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(report.toByteArray(Charsets.UTF_8)) }
+                        ?: error("DIAGNOSTIC_EXPORT_DESTINATION_UNAVAILABLE")
+                }
+                recordBrowserEvent("تم تنزيل تقرير التشخيص الكامل.")
+            } catch (error: Exception) {
+                recordBrowserEvent("فشل تنزيل تقرير التشخيص: " + (error.message ?: "خطأ غير معروف"))
+            }
         }
     }
     val importBackupLauncher = rememberLauncherForActivityResult(
@@ -664,6 +686,7 @@ private fun Trend2Browser() {
                 scope.launch {
                     try {
                         val event = JSONObject(rawEvent)
+                        recordScannerDiagnostic(event)
                         when (event.optString("type")) {
                             "started" -> {
                                 autoScanStartInFlight = false
@@ -1736,7 +1759,9 @@ private fun Trend2Browser() {
                                     catch (error: Exception) { updateMessage = "تعذر التثبيت: " + error.message }
                                 }, modifier = Modifier.fillMaxWidth()) { Text("تثبيت التحديث") }
                                 Text(updateMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
-                                OutlinedButton(onClick = { showLogsSheet = true }, modifier = Modifier.fillMaxWidth()) { Text("سجل المتصفح المحلي (" + browserLogs.size + ")") }
+                                OutlinedButton(onClick = { showLogsSheet = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("سجل الأخطاء وخطوات الفحص (" + (browserLogs.size + scannerDiagnosticLogs.size) + ")")
+                                }
                                 serverEvents.take(15).forEach { event -> Text(event.optString("createdAt") + " · " + event.optString("eventType"), color = Muted, style = MaterialTheme.typography.labelSmall) }
                             }
                             "backup" -> {
@@ -1935,9 +1960,21 @@ private fun Trend2Browser() {
             ModalBottomSheet(onDismissRequest = { showLogsSheet = false }, containerColor = Panel) {
                 BrowserLogsSheet(
                     logs = browserLogs,
+                    scannerEvents = scannerDiagnosticLogs,
+                    onCopy = {
+                        val report = buildDiagnosticExport(browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl)
+                        runCatching {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Trend2-Next diagnostics", report))
+                        }.onSuccess { recordBrowserEvent("تم نسخ تقرير التشخيص إلى الحافظة.") }
+                            .onFailure { recordBrowserEvent("تعذر نسخ تقرير التشخيص: " + (it.message ?: "خطأ")) }
+                    },
+                    onExport = { diagnosticExportLauncher.launch("trend2-next-diagnostics.json") },
                     onClear = {
                         browserLogs = emptyList()
                         saveBrowserLog(context, emptyList(), null)
+                        scannerDiagnosticLogs = emptyList()
+                        clearScannerDiagnosticLogs(context)
                     },
                     onDismiss = { showLogsSheet = false }
                 )
@@ -2139,6 +2176,65 @@ private fun saveBrowserLog(context: Context, current: List<String>, message: Str
     return next
 }
 
+private fun loadScannerDiagnosticLogs(context: Context): List<String> = try {
+    val raw = context.getSharedPreferences("trend2_browser_state", 0)
+        .getString("scanner_diagnostic_events", "[]") ?: "[]"
+    val array = org.json.JSONArray(raw)
+    (0 until array.length()).mapNotNull { array.optString(it).takeIf { value -> value.isNotBlank() } }.takeLast(300)
+} catch (_: Exception) { emptyList() }
+
+private fun saveScannerDiagnosticLog(
+    context: Context,
+    current: List<String>,
+    event: JSONObject,
+    pageUrl: String
+): List<String> {
+    val row = JSONObject(event.toString())
+    val timestamp = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", java.util.Locale.US)
+        .format(java.util.Date())
+    row.put("recordedAt", timestamp)
+    row.put("pageUrl", pageUrl.take(500))
+    val encoded = row.toString()
+    val next = (current + encoded).takeLast(300).toMutableList()
+    var totalChars = next.sumOf { it.length }
+    while (next.isNotEmpty() && totalChars > 480_000) {
+        totalChars -= next.removeAt(0).length
+    }
+    context.getSharedPreferences("trend2_browser_state", 0).edit()
+        .putString("scanner_diagnostic_events", org.json.JSONArray(next).toString())
+        .apply()
+    return next
+}
+
+private fun clearScannerDiagnosticLogs(context: Context) {
+    context.getSharedPreferences("trend2_browser_state", 0).edit()
+        .putString("scanner_diagnostic_events", "[]")
+        .apply()
+}
+
+private fun buildDiagnosticExport(browserLogs: List<String>, scannerEvents: List<String>, pageUrl: String): String {
+    val generatedAt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US)
+        .format(java.util.Date())
+    return buildString {
+        appendLine("Trend2-Next — Diagnostic report")
+        appendLine("Generated: $generatedAt")
+        appendLine("Current page: \${pageUrl.take(500)}")
+        appendLine("App package: com.trend2.app")
+        appendLine("Browser/application events: \${browserLogs.size}")
+        appendLine("Scanner events: \${scannerEvents.size}")
+        appendLine()
+        appendLine("=== BROWSER / APPLICATION EVENTS (oldest to newest) ===")
+        browserLogs.forEach { appendLine(it) }
+        appendLine()
+        appendLine("=== SCANNER EVENTS (structured JSON, oldest to newest) ===")
+        scannerEvents.forEachIndexed { index, raw ->
+            appendLine("--- Event \${index + 1} ---")
+            val formatted = runCatching { JSONObject(raw).toString(2) }.getOrDefault(raw)
+            appendLine(formatted)
+        }
+    }
+}
+
 @Composable
 private fun StoreListSheet(
     stores: List<StoreProfile>,
@@ -2185,21 +2281,45 @@ private fun ImagesGallerySheet(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun BrowserLogsSheet(logs: List<String>, onClear: () -> Unit, onDismiss: () -> Unit) {
+private fun BrowserLogsSheet(
+    logs: List<String>,
+    scannerEvents: List<String>,
+    onCopy: () -> Unit,
+    onExport: () -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit
+) {
     Column(
-        Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(18.dp),
+        Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("سجل المتصفح", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("هذا سجل محلي لتحميل الصفحات وأخطاء التنقل وتغييرات وضع العرض، وليس سجل فحص المنتجات.", color = Muted, style = MaterialTheme.typography.bodySmall)
-        if (logs.isEmpty()) {
-            Text("لا توجد أحداث مسجلة حتى الآن.", color = Muted, style = MaterialTheme.typography.bodyMedium)
-        } else {
-            logs.asReversed().forEach { line ->
-                Text(line, color = Color.White, style = MaterialTheme.typography.bodySmall)
-                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-            }
+        Text("سجل الأخطاء وخطوات التطبيق", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(
+            "يحفظ أحداث المتصفح والتطبيق وماسح Trendyol: بدء الفحص، التمرير، إعادة المحاولة، سبب رفض كل بطاقة، بيانات تشخيص DOM، حفظ الدفعات وأخطاء الخادم. التقرير محلي على الهاتف.",
+            color = Muted, style = MaterialTheme.typography.bodySmall
+        )
+        Text("أحداث التطبيق والمتصفح: \${logs.size} · أحداث الماسح: \${scannerEvents.size}", color = Orange, style = MaterialTheme.typography.labelSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = onCopy, modifier = Modifier.weight(1f)) { Text("نسخ التقرير") }
+            OutlinedButton(onClick = onExport, modifier = Modifier.weight(1f)) { Text("تحميل JSON") }
         }
+        Text("أحدث أحداث التطبيق والمتصفح", color = Color.White, fontWeight = FontWeight.Bold)
+        if (logs.isEmpty()) Text("لا توجد أحداث تطبيق مسجلة.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        logs.asReversed().take(50).forEach { line ->
+            Text(line, color = Color.White, style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+        }
+        Text("تفاصيل الماسح (الأحدث أولًا)", color = Color.White, fontWeight = FontWeight.Bold)
+        if (scannerEvents.isEmpty()) Text("لم يبدأ ماسح المنتجات بعد.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        scannerEvents.asReversed().take(100).forEach { raw ->
+            val formatted = runCatching { JSONObject(raw).toString(2) }.getOrDefault(raw)
+            Text(formatted, color = Color.White, style = MaterialTheme.typography.labelSmall)
+            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+        }
+        Text(
+            "يُحتفظ بآخر 300 حدث للماسح وبحجم تخزين محدود. النسخ والتنزيل يتضمنان السجل المخزن كاملًا، وليس العناصر المعروضة فقط.",
+            color = Muted, style = MaterialTheme.typography.labelSmall
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = onClear, modifier = Modifier.weight(1f)) { Text("مسح السجل") }
             Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("إغلاق") }
