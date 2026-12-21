@@ -68,6 +68,43 @@ class PersonalProductFiltersTest {
     }
 
     @Test
+    fun derivesPreviousPriceFromDiscountWhenReferencePriceIsMissing() {
+        val price = JSONObject().put("advertisedDiscountPercent", 80.0)
+        assertEquals(80.0, personalProductDiscountPercent(price, 10_000L), 0.001)
+        assertEquals(50_000L, personalProductPreviousPriceMinor(price, 10_000L))
+    }
+
+    @Test
+    fun prefersRecordedPreviousOrReferencePriceOverDerivedPrice() {
+        val price = JSONObject()
+            .put("advertisedDiscountPercent", 50.0)
+            .put("referencePriceMinor", 25_000L)
+        assertEquals(25_000L, personalProductPreviousPriceMinor(price, 10_000L))
+        assertEquals(50.0, personalProductDiscountPercent(price, 10_000L), 0.001)
+    }
+
+    @Test
+    fun backgroundNewDiscoveryUsesOwnerFirstSeenTimestamp() {
+        val checkedAt = Instant.parse("2026-12-21T19:00:00Z").toEpochMilli()
+        assertTrue(isPersonalProductNotificationDue(
+            firstSeenAt = "2026-12-19T09:00:00Z",
+            lastCheckedAt = checkedAt,
+            alertCycleNumber = 0,
+            latestAlertAt = "",
+            latestAlertType = "",
+            personalFirstSeenAt = "2026-12-21T19:00:01Z"
+        ))
+        assertFalse(isPersonalProductNotificationDue(
+            firstSeenAt = "2026-12-19T09:00:00Z",
+            lastCheckedAt = checkedAt,
+            alertCycleNumber = 0,
+            latestAlertAt = "",
+            latestAlertType = "",
+            personalFirstSeenAt = "2026-12-21T18:59:59Z"
+        ))
+    }
+
+    @Test
     fun supportsLegacyEpochSecondsAndMilliseconds() {
         val expected = cutoff
         assertTrue(isNewPersonalProduct((expected / 1000L).toString(), "", cutoff))
