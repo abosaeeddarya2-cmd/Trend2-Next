@@ -205,7 +205,6 @@ private fun ProductThumbnail(url: String?) {
 
 private const val PERSONAL_PRODUCT_NEW_WINDOW_MILLIS = 24L * 60L * 60L * 1000L
 
-private const val PERSONAL_PRODUCT_NEW_WINDOW_MILLIS = 24L * 60L * 60L * 1000L
 
 private enum class PanelResizeCorner(val left: Boolean, val top: Boolean) {
     TOP_START(true, true),
