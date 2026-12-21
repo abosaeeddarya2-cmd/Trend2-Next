@@ -19,6 +19,7 @@ launcher_foreground = Path("apps/android/app/src/main/res/drawable/trend2_next_i
 launcher_background = Path("apps/android/app/src/main/res/drawable/trend2_next_icon_background.xml").read_text(encoding="utf-8")
 build = Path("apps/android/app/build.gradle.kts").read_text(encoding="utf-8")
 widget = Path("apps/android/app/src/main/java/com/trend2/app/Trend2ProductsWidget.kt").read_text(encoding="utf-8")
+product_images = Path("apps/android/app/src/main/java/com/trend2/app/Trend2ProductImages.kt").read_text(encoding="utf-8")
 home_actions = Path("apps/android/app/src/main/java/com/trend2/app/Trend2HomeActions.kt").read_text(encoding="utf-8")
 product_cache = Path("apps/android/app/src/main/java/com/trend2/app/PersonalProductsCache.kt").read_text(encoding="utf-8")
 personal_product_filters = Path("apps/android/app/src/main/java/com/trend2/app/PersonalProductFilters.kt").read_text(encoding="utf-8")
@@ -172,7 +173,7 @@ checks = {
     "android_monitor_tab_reads_dashboard_and_events": "fetchDashboardSummary" in source and "fetchServerEvents" in source,
     "android_backup_saf_export_and_import_are_present": "ActivityResultContracts.CreateDocument" in source and "ActivityResultContracts.OpenDocument" in source,
     "android_backup_crypto_uses_tested_module_in_real_ui_path": "BackupCrypto.encrypt" in source and "BackupCrypto.decrypt" in source and "PBKDF2WithHmacSHA256" in backup_crypto and "ITERATIONS = 310_000" in backup_crypto and 'Cipher.getInstance("AES/GCM/NoPadding")' in backup_crypto,
-    "android_backup_checks_file_size_and_schema": "BACKUP_FILE_TOO_LARGE" in source and "BACKUP_DATA_INVALID" in source and "8 * 1024 * 1024" in source,
+    "android_backup_checks_file_size_and_schema": "BACKUP_FILE_TOO_LARGE" in source and "BACKUP_DATA_INVALID" in source and "MAX_BACKUP_PLAINTEXT_BYTES = 64 * 1024 * 1024" in source and "readBoundedBackupBytes" in source,
     "android_tab_selection_is_persisted": 'putString("activeTab", selectedPanelTab)' in source,
     "android_tab_data_comes_from_shared_worker": '"/api/v1/dashboard/summary"' in source and '"/api/v1/events?limit=' in source and '"/api/v1/stores/$storeId/links"' in source,
     "website_night_mode_is_persisted_and_applied": 'putBoolean("website_night_mode", websiteNightMode)' in source and "WebSettings.FORCE_DARK_OFF" in source and "WebsiteNightModeScript.build(websiteNightMode)" in source,
@@ -193,11 +194,11 @@ checks = {
     "remote_panel_position_reset_is_applied_once": "resetPanelPositionAt" in source and "lastRemotePanelResetAt" in source and "panelLeftDp = 12f" in source,
     "remote_panel_dimensions_can_be_explicitly_pulled_without_overwriting_local_resize": "forcePanelDimensions" in source and "panelDimensionsCustomized" in source,
     "android_personal_products_uses_owner_scoped_api_and_offline_cache": '"/api/v1/my-products?storeId=' in source and "loadPersonalProductsCache" in source and "savePersonalProductsCache" in source,
-    "android_personal_products_displays_current_previous_reference_and_dates": all(value in source for value in ("السعر الحالي:", "السعر السابق:", "السعر الأصلي:", "تاريخ الاكتشاف:", "آخر تحديث للسعر:")),
+    "android_personal_products_displays_current_previous_reference_and_dates": all(value in source for value in ("السعر الجديد:", "السعر السابق:", "السعر الأصلي:", "تاريخ الاكتشاف:", "آخر تحديث للسعر:")),
     "android_personal_products_supports_favorite_archive_restore_and_alert_toggle": all(value in source for value in ("favorite", "إزالة إلى الأرشيف", "استعادة", "alertsEnabled", "إيقاف تنبيه هذا المنتج", "تفعيل تنبيه هذا المنتج")),
     "android_personal_product_history_reads_owner_history_endpoint": "fetchPersonalPriceHistory" in source and '"/api/v1/my-products/$encodedKey/history' in source and "productHistoryRows" in source,
     "android_widget_uses_glance_and_has_receiver": "GlanceAppWidgetReceiver" in widget and "class Trend2ProductsWidget" in widget and "refreshTrend2ProductsWidget" in widget,
-    "android_widget_shows_only_active_confirmed_bounded_snapshot": 'it.optString("status", "active") == "active"' in widget and 'it.optBoolean("latestConfirmed", false)' in widget and ".take(3)" in widget,
+    "android_widget_shows_active_local_and_synced_rows_with_bounded_snapshot": 'it.optString("status", "active") == "active"' in widget and 'it.optBoolean("latestConfirmed", false)' not in widget and 'item.optString("imageUrl")' in widget and ".take(3)" in widget,
     "android_widget_is_declared_as_home_screen_widget": "Trend2ProductsWidgetReceiver" in manifest and 'android:resource="@xml/trend2_products_widget_info"' in manifest and 'android:widgetCategory="home_screen"' in widget_info,
     "android_widget_refresh_is_foreground_triggered_not_claimed_as_scanner": "updatePeriodMillis=\"0\"" in widget_info and "updateAll(context)" in widget,
     "android_widget_and_product_cache_use_room_without_a_total_row_ceiling": "androidx.glance:glance-appwidget:1.1.1" in build and "androidx.room:room-runtime:2.8.5" in build and "RoomLocalDataStore" in product_cache and "MAX_ROWS" not in product_cache,
@@ -237,11 +238,16 @@ checks = {
     "android_offer_filter_buttons_reflow_into_two_tappable_rows": "offerModes.take(3)" in source and "offerModes.drop(3)" in source and "defaultMinSize(minWidth = 0.dp, minHeight = 42.dp)" in source and "contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)" in source,
     "android_offer_card_actions_fit_compact_width_without_overlapping": source.count("defaultMinSize(minWidth = 0.dp, minHeight = 46.dp)") >= 2 and "fontSize = 10.sp" in source and "maxLines = 2, overflow = TextOverflow.Ellipsis" in source,
     "android_price_history_supports_cursor_pages": "fetchPersonalPriceHistoryPage" in source and "productHistoryNextCursor" in source and "تحميل المزيد من السجل" in source,
-    "android_product_images_are_host_allowlisted_bounded_and_downsampled": "loadSafeProductThumbnail" in source and "instanceFollowRedirects = false" in source and "2 * 1024 * 1024" in source and "inSampleSize *= 2" in source and "LruCache<String, Bitmap>(8 * 1024 * 1024)" in source,
+    "android_product_images_are_host_allowlisted_redirect_safe_bounded_and_downsampled": "Trend2ProductImages.load" in source and "instanceFollowRedirects = false" in product_images and "MAX_REDIRECTS = 3" in product_images and "status in setOf(301, 302, 303, 307, 308)" in product_images and "MAX_BYTES = 2 * 1024 * 1024" in product_images and "inSampleSize *= 2" in product_images and "LruCache<String, Bitmap>(8 * 1024 * 1024)" in product_images,
     "android_personal_notifications_use_permission_and_periodic_work": "POST_NOTIFICATIONS" in manifest and "ensureNotificationChecks(this)" in source and "PersonalProductNotificationWorker" in notification_worker and "15, TimeUnit.MINUTES" in outbox_scheduler,
     "android_notifications_only_trigger_on_new_discovery_or_confirmed_repeat_drop": "latestAlertAt" in notification_worker and "latestAlertCycleNumber" in notification_worker and 'latestAlertType = item.optString("latestAlertType")' in notification_worker and "latestPriceChangedAt" not in notification_worker,
     "android_newly_inserted_products_notify_immediately_after_room_commit": "newProducts" in room_store and "previous == null && state == \"pending\"" in room_store and "notifyDiscovered(context, local.optJSONArray(\"newProducts\"))" in source,
-    "android_new_product_notifications_queue_until_permission_is_available": "pending_new_products_json" in new_product_notifications and "flushPending(context)" in new_product_notifications and "POST_NOTIFICATIONS" in new_product_notifications and "NotificationManagerCompat.from(context).notify" in new_product_notifications,
+    "android_new_product_notifications_queue_until_permission_is_available": "pending_new_products_json" in new_product_notifications and "flushPending(context)" in new_product_notifications and "POST_NOTIFICATIONS" in new_product_notifications and "NotificationManagerCompat.from(appContext).notify" in new_product_notifications,
+    "android_discovery_notifications_show_product_image_discount_and_price_pair": "BigPictureStyle" in new_product_notifications and "Trend2ProductImages.load(imageUrl)" in new_product_notifications and "discountPercent" in new_product_notifications and "formatPricePair" in new_product_notifications,
+    "android_new_offers_reset_at_each_search_epoch": "fun beginNewProductScanEpoch()" in source and 'putLong("new_since_millis", startedAt)' in source and "beginNewProductScanEpoch()" in source and "new_since_millis" in source and "productLibraryNextCursor = null" in source,
+    "android_new_offers_refresh_from_local_room_before_server_sync": "remoteListings = mergeLocalPendingListings(" in source and "val localRows = withContext(Dispatchers.IO)" in source and "isNewPersonalProduct(" in source and 'selectedPanelTab == "offers"' in source,
+    "android_room_first_discovery_payload_contains_image_and_discount_data": 'put("imageUrl", row.imageUrl)' in room_store and 'put("previousPriceMinor", oldPriceMinor)' in room_store and 'put("discountPercent", visibleDiscount)' in room_store,
+    "android_widget_shows_product_image_large_discount_and_price_pair": "ImageProvider(bitmap)" in widget and 'item.optString("imageUrl")' in widget and '"previousPrice"' in widget and '"discount"' in widget and "size(70.dp)" in widget,
     "android_local_discovery_notifications_do_not_duplicate_server_poll_notifications": "recent_local_notified_listing_keys" in new_product_notifications and "alreadyNotifiedLocally" in notification_worker and "clearRecentlyNotifiedListingKeys" in notification_worker,
     "android_repeat_drop_check_runs_after_successful_scan_upload": "enqueueNotificationCheckNow(context)" in source and "NOTIFICATION_ONE_TIME_NAME" in outbox_scheduler,
 }

@@ -124,81 +124,19 @@ private data class PersonalListingsPage(val rows: List<JSONObject>, val nextCurs
 private data class PersonalHistoryPage(val rows: List<JSONObject>, val nextCursor: String?)
 
 
-private object ProductThumbnailMemoryCache {
-    private val cache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
-    }
-    fun get(key: String): Bitmap? = cache.get(key)
-    fun put(key: String, value: Bitmap) { cache.put(key, value) }
-}
-
-private fun loadSafeProductThumbnail(rawUrl: String?): Bitmap? {
-    if (rawUrl.isNullOrBlank() || rawUrl.length > 2048) return null
-    val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return null
-    val host = uri.host?.lowercase() ?: return null
-    val trusted = host == "cdn.dsmcdn.com" || host.endsWith(".dsmcdn.com") || host == "cdn.trendyol.com"
-    if (uri.scheme != "https" || !trusted || uri.userInfo != null || uri.port != -1) return null
-    val normalized = uri.toASCIIString()
-    ProductThumbnailMemoryCache.get(normalized)?.let { return it }
-    val connection = runCatching { URL(normalized).openConnection() as? HttpURLConnection }.getOrNull() ?: return null
-    return try {
-        connection.instanceFollowRedirects = false
-        connection.connectTimeout = 5_000
-        connection.readTimeout = 5_000
-        connection.setRequestProperty("Accept", "image/avif,image/webp,image/png,image/jpeg")
-        connection.setRequestProperty("User-Agent", "Trend2-Next-Android")
-        if (connection.responseCode !in 200..299) return null
-        val contentType = connection.contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-        if (contentType !in setOf("image/jpeg", "image/png", "image/webp", "image/avif") ||
-            connection.contentLengthLong > 2L * 1024L * 1024L) return null
-        val output = ByteArrayOutputStream()
-        connection.inputStream.use { input ->
-            val buffer = ByteArray(8 * 1024)
-            var total = 0
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                total += count
-                if (total > 2 * 1024 * 1024) return null
-                output.write(buffer, 0, count)
-            }
-        }
-        val bytes = output.toByteArray()
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = 1
-            inPreferredConfig = Bitmap.Config.RGB_565
-            while (bounds.outWidth / inSampleSize > 640 ||
-                bounds.outHeight / inSampleSize > 640 ||
-                (bounds.outWidth.toLong() / inSampleSize) * (bounds.outHeight.toLong() / inSampleSize) > 512_000L) {
-                inSampleSize *= 2
-            }
-        }
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
-        ProductThumbnailMemoryCache.put(normalized, bitmap)
-        bitmap
-    } catch (_: Exception) {
-        null
-    } finally {
-        connection.disconnect()
-    }
-}
-
 @Composable
-private fun ProductThumbnail(url: String?) {
+private fun ProductThumbnail(url: String?, size: androidx.compose.ui.unit.Dp = 112.dp) {
     val bitmap by produceState<Bitmap?>(initialValue = null, key1 = url) {
-        value = withContext(Dispatchers.IO) { loadSafeProductThumbnail(url) }
+        value = withContext(Dispatchers.IO) { Trend2ProductImages.load(url) }
     }
     if (bitmap != null) {
         Image(bitmap = bitmap!!.asImageBitmap(), contentDescription = "صورة المنتج",
-            modifier = Modifier.size(76.dp).clip(RoundedCornerShape(9.dp)),
-            contentScale = ContentScale.Crop)
+            modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp)),
+            contentScale = ContentScale.Fit)
     } else {
-        Box(modifier = Modifier.size(76.dp).clip(RoundedCornerShape(9.dp))
+        Box(modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp))
             .background(Color(0xFF243448)), contentAlignment = Alignment.Center) {
-            Text("صورة", color = Muted, style = MaterialTheme.typography.labelSmall)
+            Text("صورة المنتج", color = Muted, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -326,7 +264,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var remoteLinks by remember(context) { mutableStateOf(localFirstStore.listLinks("trendyol")) }
     var remoteListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var personalProductsMode by remember { mutableStateOf("active") }
-    var productLibraryNewSinceMillis by remember { mutableStateOf(0L) }
+    var productLibraryNewSinceMillis by remember {
+        mutableStateOf(context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
+            .getLong("new_since_millis", 0L))
+    }
     var productHistoryListing by remember { mutableStateOf<JSONObject?>(null) }
     var productHistoryRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var productHistoryNextCursor by remember { mutableStateOf<String?>(null) }
@@ -336,6 +277,17 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var productLibraryNextCursor by remember { mutableStateOf<String?>(null) }
     var productLibraryLocalOffset by remember { mutableIntStateOf(100) }
     var productLibraryHasMoreLocal by remember { mutableStateOf(false) }
+    fun beginNewProductScanEpoch() {
+        val startedAt = System.currentTimeMillis()
+        productLibraryNewSinceMillis = startedAt
+        context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
+            .edit().putLong("new_since_millis", startedAt).apply()
+        productLibraryNextCursor = null
+        if (personalProductsMode == "new") {
+            remoteListings = emptyList()
+            productLibraryMessage = "بدأ فحص جديد؛ ستظهر هنا المنتجات المكتشفة خلال هذا الفحص فقط، إضافة إلى انخفاض السعر المتكرر المؤكد."
+        }
+    }
     var dashboardSummary by remember { mutableStateOf<JSONObject?>(null) }
     var serverEvents by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var backupPassword by remember { mutableStateOf("") }
@@ -646,6 +598,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
 
     fun startSavedLinkCycle() {
         if (linkCursorBusy || scannerBusy || autoScanAfterNavigation || autoScanStartInFlight) return
+        beginNewProductScanEpoch()
         scope.launch {
             linkCursorBusy = true
             try {
@@ -781,6 +734,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         webView?.evaluateJavascript(js) { raw ->
             val result=runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
             if(result.optBoolean("ok",false)) {
+                if (action == "scan_start") beginNewProductScanEpoch()
                 if(action=="scan_pause") { scannerPaused=true; scannerMessage="أوقف Telegram الفحص مؤقتًا." }
                 if(action=="scan_resume") { scannerPaused=false; scannerMessage="استؤنف الفحص بأمر Telegram." }
                 acknowledgeRemoteCommand(commandId,"accepted",action)
@@ -815,6 +769,37 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             val local = withContext(Dispatchers.IO) { localFirstStore.enqueueScanBatch(rawPayload) }
                             // Notify once, immediately after the first durable local insertion of each product.
                             Trend2NewProductNotifications.notifyDiscovered(context, local.optJSONArray("newProducts"))
+                            if (selectedPanelTab == "offers" && personalProductsMode == "new" && productLibraryNewSinceMillis > 0L) {
+                                val cutoff = productLibraryNewSinceMillis
+                                val localRows = withContext(Dispatchers.IO) {
+                                    loadLocalPendingListings(context, "trendyol", 0)
+                                }.filter { item ->
+                                    isNewPersonalProduct(
+                                        item.optString("firstSeenAt"), item.optString("discoveredAt"), cutoff,
+                                        item.optInt("latestAlertCycleNumber", 0),
+                                        item.optString("latestAlertAt"), item.optString("latestAlertType")
+                                    )
+                                }
+                                remoteListings = mergeLocalPendingListings(
+                                    remoteListings.filter { item ->
+                                        isNewPersonalProduct(
+                                            item.optString("firstSeenAt"), item.optString("discoveredAt"), cutoff,
+                                            item.optInt("latestAlertCycleNumber", 0),
+                                            item.optString("latestAlertAt"), item.optString("latestAlertType")
+                                        )
+                                    },
+                                    localRows
+                                )
+                                productLibraryNextCursor = null
+                            }
+                            val activeCacheForWidget = withContext(Dispatchers.IO) {
+                                loadPersonalProductsCache(context, "trendyol", "active")
+                            }
+                            val localProductsForWidget = withContext(Dispatchers.IO) {
+                                loadLocalPendingListings(context, "trendyol", 0)
+                            }
+                            savePersonalWidgetSnapshot(context, mergeLocalPendingListings(activeCacheForWidget, localProductsForWidget))
+                            runCatching { refreshTrend2ProductsWidget(context) }
                             val storedLocal = local.optInt("stored", 0)
                             acknowledgement = JSONObject().put("ok", true).put("stored", storedLocal)
                                 .put("serverStored", 0).put("queuedLocal", true)
@@ -841,6 +826,19 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     }
                                     // Refresh remote price-cycle events as soon as this scan batch is accepted.
                                     ScanOutboxScheduler.enqueueNotificationCheckNow(context)
+                                    if (selectedPanelTab == "offers" && personalProductsMode == "new" && productLibraryNewSinceMillis > 0L) {
+                                        runCatching {
+                                            val discoveredAfter = java.time.Instant.ofEpochMilli(productLibraryNewSinceMillis).toString()
+                                            val page = withContext(Dispatchers.IO) {
+                                                fetchPersonalListingsPage(serverBase, deviceToken!!, "trendyol", "active", false,
+                                                    discoveredAfter = discoveredAfter)
+                                            }
+                                            val localNewRows = withContext(Dispatchers.IO) { loadLocalPendingListings(context, "trendyol", 0) }
+                                            remoteListings = mergeLocalPendingListings(page.rows, localNewRows)
+                                            productLibraryNextCursor = page.nextCursor
+                                            withContext(Dispatchers.IO) { savePersonalProductsCache(context, "trendyol", "new", page.rows) }
+                                        }
+                                    }
                                     scannerMessage = "حُفظ محليًا " + storedLocal + "؛ قبله الخادم " + serverStored +
                                         "؛ خصم مؤكد " + qualified + "؛ Telegram " + enqueued +
                                         (if (rejected > 0) "؛ رُفض " + rejected + " واحتُفظ بها محليًا للمراجعة" +
@@ -987,6 +985,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                         scannerMessage = "اكتملت دورة الروابط؛ استراحة " + interval + " دقيقة قبل الدورة التالية."
                                                         recordBrowserEvent(scannerMessage)
                                                         delay(interval * 60_000L)
+                                                        beginNewProductScanEpoch()
                                                     } else {
                                                         scannerMessage = "انتهى الرابط الحالي؛ الانتقال إلى " +
                                                             cursor.optInt("position") + " من " + cursor.optInt("total")
@@ -1137,7 +1136,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             val pending = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
             remoteListings = mergeLocalPendingListings(cached, pending)
             val activeCache = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, "active") }
-            savePersonalWidgetSnapshot(context, activeCache)
+            val activeLocal = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
+            savePersonalWidgetSnapshot(context, mergeLocalPendingListings(activeCache, activeLocal))
             scope.launch { runCatching { refreshTrend2ProductsWidget(context) } }
         }
         if (serverBase.isBlank() || deviceToken.isNullOrBlank() || deviceToken == pairingSyncToken) return@LaunchedEffect
@@ -1550,6 +1550,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                         if (!response.optBoolean("ok", false)) {
                                                             scannerBusy = false
                                                             scannerMessage = "تعذر بدء الماسح: " + response.optString("error", "الصفحة غير جاهزة")
+                                                        } else {
+                                                            beginNewProductScanEpoch()
                                                         }
                                                     }
                                                 }
@@ -1868,7 +1870,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 OutlinedButton(
                                                     onClick = {
                                                         val newCutoff = if (mode == "new") {
-                                                            System.currentTimeMillis() - PERSONAL_PRODUCT_NEW_WINDOW_MILLIS
+                                                            productLibraryNewSinceMillis.takeIf { it > 0L }
+                                                                ?: (System.currentTimeMillis() - PERSONAL_PRODUCT_NEW_WINDOW_MILLIS)
                                                         } else 0L
                                                         personalProductsMode = mode
                                                         productLibraryNewSinceMillis = newCutoff
@@ -1949,7 +1952,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 }
                                             }
                                             productLibraryMessage = if (cacheMode == "new") {
-                                                "تعرض المنتجات المكتشفة لأول مرة أو التي عاد انخفاض سعرها بعد ارتفاعه خلال آخر 24 ساعة."
+                                                "تعرض المنتجات المكتشفة لأول مرة أو التي عاد انخفاض سعرها بعد ارتفاعه منذ بداية آخر فحص."
                                             } else "تم تحديث منتجاتك. يمكنك إضافة أداة Trend2 من قائمة أدوات الشاشة الرئيسية في Android."
                                         } catch (error: Exception) {
                                             productLibraryMessage = "تعذر التحديث: " + (error.message ?: "خطأ اتصال")
@@ -1977,7 +1980,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 if (displayedPersonalListings.isEmpty()) Text(
                                     when (personalProductsMode) {
                                         "archived" -> "لا توجد منتجات مؤرشفة."
-                                        "new" -> "لا توجد منتجات جديدة أو عادت أسعارها للانخفاض خلال آخر 24 ساعة."
+                                        "new" -> "لا توجد منتجات اكتُشفت أو عادت أسعارها للانخفاض منذ بداية الفحص الأخير."
                                         else -> "لا توجد منتجات في هذه القائمة بعد. ستضاف المنتجات التي يكتشفها الماسح تلقائيًا."
                                     },
                                     color = Muted, style = MaterialTheme.typography.bodySmall
@@ -1994,16 +1997,35 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     }
                                     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)), modifier = Modifier.fillMaxWidth()) {
                                         Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
-                                                ProductThumbnail(item.optString("imageUrl").takeIf { it.isNotBlank() })
-                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            val oldPriceMinor = when {
+                                                previousMinor > currentMinor && currentMinor > 0 -> previousMinor
+                                                referenceMinor > currentMinor && currentMinor > 0 -> referenceMinor
+                                                else -> -1L
+                                            }
+                                            val visibleDiscount = if (discount > 0) discount else if (oldPriceMinor > currentMinor && oldPriceMinor > 0)
+                                                (oldPriceMinor - currentMinor).toDouble() * 100.0 / oldPriceMinor else -1.0
+                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+                                                ProductThumbnail(item.optString("imageUrl").takeIf { it.isNotBlank() }, size = 112.dp)
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                     Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
-                                                    Text(if (currentMinor > 0) String.format(java.util.Locale.US, "السعر الحالي: %.2f %s", currentMinor / 100.0, item.optString("currency", "TRY")) else "السعر غير متاح", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                                                    if (visibleDiscount in 1.0..100.0) {
+                                                        Surface(color = Color(0xFF14532D), shape = RoundedCornerShape(9.dp)) {
+                                                            Text("🏷 خصم ${String.format(java.util.Locale.US, "%.0f", visibleDiscount)}%",
+                                                                color = Color(0xFFBBF7D0), fontWeight = FontWeight.ExtraBold,
+                                                                style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
+                                                        }
+                                                    }
+                                                    Text(if (currentMinor > 0) String.format(java.util.Locale.US, "السعر الجديد: %.2f %s", currentMinor / 100.0, item.optString("currency", "TRY")) else "السعر غير متاح",
+                                                        color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                                    if (oldPriceMinor > currentMinor && oldPriceMinor > 0) {
+                                                        Text(String.format(java.util.Locale.US, "السعر السابق: %.2f %s", oldPriceMinor / 100.0, item.optString("currency", "TRY")),
+                                                            color = Muted, style = MaterialTheme.typography.bodyMedium)
+                                                    }
                                                 }
                                             }
-                                            if (previousMinor > 0) Text(String.format(java.util.Locale.US, "السعر السابق: %.2f %s", previousMinor / 100.0, item.optString("currency", "TRY")), color = Muted, style = MaterialTheme.typography.bodySmall)
-                                            if (referenceMinor > currentMinor && currentMinor > 0) Text(String.format(java.util.Locale.US, "السعر الأصلي: %.2f %s", referenceMinor / 100.0, item.optString("currency", "TRY")), color = Muted, style = MaterialTheme.typography.bodySmall)
-                                            if (discount > 0) Text("نسبة الخصم المؤكدة: " + String.format(java.util.Locale.US, "%.1f", discount) + "%", color = Color(0xFF4ADE80), style = MaterialTheme.typography.bodySmall)
+                                            if (referenceMinor > currentMinor && currentMinor > 0 && oldPriceMinor != referenceMinor) Text(
+                                                String.format(java.util.Locale.US, "السعر الأصلي: %.2f %s", referenceMinor / 100.0, item.optString("currency", "TRY")),
+                                                color = Muted, style = MaterialTheme.typography.bodySmall)
                                             val discovered = item.optString("firstSeenAt").replace('T', ' ').take(16)
                                             val lastObserved = item.optString("latestObservedAt").replace('T', ' ').take(16)
                                             Text("تاريخ الاكتشاف: " + if (discovered.isBlank()) "غير متاح" else discovered, color = Muted, style = MaterialTheme.typography.labelSmall)

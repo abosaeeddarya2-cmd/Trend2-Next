@@ -1015,8 +1015,29 @@ internal class RoomLocalDataStore(context: Context) {
             )
         }
         return if (previous == null && state == "pending") {
-            JSONObject().put("listingKey", listingKey).put("title", row.title)
-                .put("currentPriceMinor", currentPrice).put("currency", row.currency)
+            val oldPriceMinor = when {
+                row.referencePriceMinor > row.currentPriceMinor -> row.referencePriceMinor
+                else -> 0L
+            }
+            val advertisedDiscount = item.optDouble("advertisedDiscountPercent", -1.0)
+            val calculatedDiscount = item.optDouble("calculatedDiscountPercent", -1.0)
+            val derivedDiscount = if (oldPriceMinor > row.currentPriceMinor && oldPriceMinor > 0L) {
+                (oldPriceMinor - row.currentPriceMinor).toDouble() * 100.0 / oldPriceMinor
+            } else -1.0
+            val visibleDiscount = when {
+                calculatedDiscount in 1.0..100.0 -> calculatedDiscount
+                advertisedDiscount in 1.0..100.0 -> advertisedDiscount
+                derivedDiscount in 1.0..100.0 -> derivedDiscount
+                else -> -1.0
+            }
+            JSONObject().put("listingKey", listingKey).put("listingId", row.listingId)
+                .put("title", row.title).put("currentPriceMinor", row.currentPriceMinor)
+                .put("previousPriceMinor", oldPriceMinor).put("referencePriceMinor", row.referencePriceMinor)
+                .put("currency", row.currency).put("imageUrl", row.imageUrl).put("url", row.productUrl)
+                .put("advertisedDiscountPercent", advertisedDiscount)
+                .put("calculatedDiscountPercent", calculatedDiscount)
+                .put("discountPercent", visibleDiscount)
+                .put("firstSeenAt", Instant.ofEpochMilli(row.firstDiscoveredAt).toString())
         } else null
     }
 
