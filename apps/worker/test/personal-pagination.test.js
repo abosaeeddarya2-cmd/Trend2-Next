@@ -62,7 +62,7 @@ test('personal library applies the new-products cutoff in SQL before keyset pagi
     limit: 50,
   });
 
-  assert.match(capturedSql, /l\\.first_seen_at >= \\?/);
+  assert.match(capturedSql, /l\.first_seen_at >= \?/);
   assert.equal(capturedBinds[0], 'owner-7');
   assert.equal(capturedBinds[1], 'active');
   assert.equal(capturedBinds[2], 'trendyol');
