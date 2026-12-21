@@ -330,3 +330,17 @@
 - Added Node runtime coverage for matched-image deferral, release, CDN scope and markup rewriting, plus Android static contract checks.
 - CI for this exact integration head and Android Gradle/APK packaging has not yet been run. Device/WebView image behavior, legacy Room v4 import, backup/restore, live Worker/Telegram and other-retailer adapters remain unverified.
 - Do not archive/delete the old `trend2` repository or its branches until the legacy importer and phone acceptance gates in `docs/PROJECT_CONSOLIDATION.md` pass.
+
+
+## 2026-12-21 — Consolidation PR #7 merged into canonical main
+
+- Merged PR #7, `Consolidate Trend2 Next main with development #2/#3 and selected legacy ports`, into `main`.
+- Merge commit: `22f652d8d4adde4eefa9203e3bcd634ee5978199`; PR head: `843c5258a771928f7464708862aadabb845088d8`.
+- This mainline preserves the intended chain: visible-page scanner foundation → development #2 saved-link retry/cycle safety → development #3 Room products/offers/history/notifications/backup → selected legacy image-gate port.
+- Exact-head GitHub Actions run `50863521075` succeeded for all jobs: source/contract verification; Android Gradle unit tests + debug APK assembly + package/signature/checksum verification; source and Cloudflare Worker artifact packaging.
+- JavaScript suite: 120/120 passed. Android static contract checks passed. Dedicated matched-image-gate tests passed after fixing cross-test DOM prototype isolation and picture srcset restoration.
+- APK artifact `17465042115`; SHA-256 `32482844ce3b06b4c2012eb4a9c0d960318fb5daa0c0de106b0137e24bbd696a`.
+- Source artifact `17465815322`; Worker package artifact `17463129846`.
+- Old `Trendyol-Hunter` repository and `trend2` branch are retained. No source branch or data was deleted. Legacy Room v4 / `.thbackup` importer, physical-device UI/WebView tests, handset backup/restore, live Cloudflare staging and live Telegram E2E are still NOT RUN.
+- Debug APK signing is CI-debug only; no persistent release keystore was used. APK has not been installed on a physical phone as part of CI. Worker ZIP was built but production Worker/D1/Queue was not deployed.
+- Continue new work from `abosaeeddarya2-cmd/Trend2-Next` branch `main`. Do not resume feature development on the old repository; consult its `trend2` branch only for legacy behavior/data migration.
