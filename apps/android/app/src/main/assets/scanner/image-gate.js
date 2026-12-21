@@ -243,16 +243,13 @@
       adopt(image);
       var state = imageStates.get(image);
       if (!state || state.released) continue;
-      var parent = image.parentElement;
-      var picture = null;
-      while (parent && parent !== card) {
-        if (String(parent.tagName || '').toUpperCase() === 'PICTURE') { picture = parent; break; }
-        parent = parent.parentElement;
-      }
-      if (picture) {
-        var sources = [];
-        try { sources = Array.from(picture.querySelectorAll('source')); } catch (_) {}
-        for (var s = 0; s < sources.length; s++) releaseSource(sources[s]);
+      // A product card is already isolated by the scanner's product-ID resolver.
+      // Release its deferred <source srcset> candidates together with the selected image,
+      // without relying on a particular nesting shape for <picture> elements.
+      var sources = [];
+      try { sources = Array.from(card.querySelectorAll('source')); } catch (_) {}
+      for (var sourceIndex = 0; sourceIndex < sources.length && sourceIndex < 8; sourceIndex++) {
+        releaseSource(sources[sourceIndex]);
       }
       if (releaseImage(image)) released++;
     }
