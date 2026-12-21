@@ -249,7 +249,13 @@
       var sources = [];
       try { sources = Array.from(card.querySelectorAll('source')); } catch (_) {}
       for (var sourceIndex = 0; sourceIndex < sources.length && sourceIndex < 8; sourceIndex++) {
-        releaseSource(sources[sourceIndex]);
+        var sourceNode = sources[sourceIndex];
+        adopt(sourceNode);
+        var sourceState = sourceStates.get(sourceNode);
+        if (sourceState && !sourceState.released) {
+          sourceState.released = true;
+          if (sourceState.hasSrcset) nativeSetAttribute.call(sourceNode, 'srcset', sourceState.srcset);
+        }
       }
       if (releaseImage(image)) released++;
     }
