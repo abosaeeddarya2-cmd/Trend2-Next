@@ -269,6 +269,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     val notificationPrefs = remember(context) { context.getSharedPreferences("trend2_notification_state", Context.MODE_PRIVATE) }
     var notificationChecksEnabled by remember { mutableStateOf(notificationPrefs.getBoolean("enabled", true)) }
     var notificationPermissionMessage by remember { mutableStateOf("إشعارات الهاتف تعتمد على صلاحية Android وجدولة الخلفية.") }
+    var localDiagnostics by remember { mutableStateOf<JSONObject?>(null) }
+    var localDiagnosticsBusy by remember { mutableStateOf(false) }
+    var localDiagnosticsMessage by remember { mutableStateOf("لم يتم تحديث التشخيص بعد.") }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notificationPermissionMessage = if (granted) "تم السماح بإشعارات Trend2 على الهاتف." else "لم تُمنح صلاحية الإشعارات؛ يمكنك تفعيلها من إعدادات Android."
     }
@@ -2134,6 +2137,48 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     )
                                 }
                                 Text(notificationPermissionMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                Text("صحة التخزين والمزامنة", color = Color.White, fontWeight = FontWeight.Bold)
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            localDiagnosticsBusy = true
+                                            localDiagnosticsMessage = "جارٍ قراءة حالة قاعدة البيانات والانتظار…"
+                                            try {
+                                                localDiagnostics = withContext(Dispatchers.IO) { localFirstStore.storageDiagnostics() }
+                                                localDiagnosticsMessage = "تم تحديث مؤشرات التخزين المحلية."
+                                            } catch (error: Exception) {
+                                                localDiagnosticsMessage = "تعذر قراءة التشخيص: " + (error.message ?: "خطأ")
+                                            } finally { localDiagnosticsBusy = false }
+                                        }
+                                    },
+                                    enabled = !localDiagnosticsBusy,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(if (localDiagnosticsBusy) "جارٍ فحص التخزين…" else "تحديث تشخيص التخزين والانتظار") }
+                                if (localDiagnostics != null) {
+                                    val stats = localDiagnostics!!
+                                    val dbMb = stats.optLong("databaseAndWalBytes") / (1024.0 * 1024.0)
+                                    val freeMb = stats.optLong("availableDiskBytes") / (1024.0 * 1024.0)
+                                    val pendingAgeMinutes = stats.optLong("oldestPendingAgeMs") / 60_000L
+                                    val lastSync = stats.optLong("lastSuccessfulSyncAt")
+                                    Text("المنتجات المحلية: " + stats.optLong("localOfferCount") +
+                                        " · سجلات الأسعار: " + stats.optLong("localPriceObservationCount"),
+                                        color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                    Text("دفعات تنتظر الإرسال: " + stats.optInt("pendingOutboxBatches") +
+                                        " · أقدم دفعة: " + pendingAgeMinutes + " دقيقة",
+                                        color = if (stats.optInt("pendingOutboxBatches") > 0 && pendingAgeMinutes > 60) Color(0xFFFFB66D) else Muted,
+                                        style = MaterialTheme.typography.labelSmall)
+                                    Text("أرشيف الرفض: " + stats.optLong("rejectedArchiveBatches") +
+                                        " · ذاكرة قاعدة البيانات وWAL: " + String.format(java.util.Locale.US, "%.1f MB", dbMb),
+                                        color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    Text("المساحة الحرة: " + String.format(java.util.Locale.US, "%.0f MB", freeMb),
+                                        color = if (freeMb < 300) Color(0xFFFFB66D) else Muted,
+                                        style = MaterialTheme.typography.labelSmall)
+                                    Text(
+                                        "آخر مزامنة ناجحة: " + if (lastSync > 0L) java.time.Instant.ofEpochMilli(lastSync).toString() else "لم تسجل بعد",
+                                        color = Muted, style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                                Text(localDiagnosticsMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 Text("الاتصال والتشخيص", color = Color.White, fontWeight = FontWeight.Bold)
                                 OutlinedButton(onClick = { showPairing = true }, modifier = Modifier.fillMaxWidth()) { Text(if (deviceToken.isNullOrBlank()) "ربط الخادم" else "حالة ربط الخادم") }
                                 Text(syncMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
