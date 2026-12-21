@@ -491,7 +491,7 @@ internal class RoomLocalDataStore(context: Context) {
             for (i in 0 until items.length()) {
                 val item = items.optJSONObject(i) ?: continue
                 val listingId = item.optString("listingId")
-                if (listingId.isNotBlank()) db.products().markRejected(storeId, listingId, reason.take(500))
+                if (listingId.isNotBlank()) db.products().markRejected(storeId, localListingKey(storeId, item), reason.take(500))
             }
             val record = JSONObject()
                 .put("batchId", batchId)
@@ -517,7 +517,7 @@ internal class RoomLocalDataStore(context: Context) {
             for (i in 0 until items.length()) {
                 val item = items.optJSONObject(i) ?: continue
                 val id = item.optString("listingId")
-                if (id.isNotBlank()) db.products().markSynced(storeId, id)
+                if (id.isNotBlank()) db.products().markSynced(storeId, localListingKey(storeId, item))
             }
             db.pendingBatches().delete(batchId) > 0
         }
@@ -549,14 +549,14 @@ internal class RoomLocalDataStore(context: Context) {
                     rejectedItems.put(JSONObject(item.toString()).put("localRejectionReason", reason))
                     rejectedReasons.put(JSONObject(rejection.toString()))
                     val productId = item.optString("listingId")
-                    if (productId.isNotBlank()) db.products().markRejected(storeId, productId, reason)
+                    if (productId.isNotBlank()) db.products().markRejected(storeId, localListingKey(storeId, item), reason)
                 }
             }
             for (i in 0 until sourceItems.length()) {
                 if (i in rejectedIndexes) continue
                 val item = sourceItems.optJSONObject(i) ?: continue
                 val productId = item.optString("listingId")
-                if (productId.isNotBlank()) db.products().markSynced(storeId, productId)
+                if (productId.isNotBlank()) db.products().markSynced(storeId, localListingKey(storeId, item))
             }
             val archivedPayload = JSONObject(payload.toString()).apply {
                 remove("products")
@@ -582,18 +582,23 @@ internal class RoomLocalDataStore(context: Context) {
                 .put("localPending", row.syncState == "pending")
                 .put("localRejected", row.syncState == "rejected").put("rejectionReason", row.rejectionReason)
                 .put("url", row.productUrl).put("imageUrl", row.imageUrl)
-                .put("observedAt", raw.optString("observedAt")).put("discoveredAt", row.firstDiscoveredAt)
-                .put("lastSeenAt", row.lastSeenAt).put("lastUpdatedAt", row.lastUpdatedAt)
-                .put("listingKey", row.listingKey)
+                .put("observedAt", raw.optString("observedAt"))
+                .put("firstSeenAt", Instant.ofEpochMilli(row.firstDiscoveredAt).toString())
+                .put("discoveredAt", Instant.ofEpochMilli(row.firstDiscoveredAt).toString())
+                .put("lastSeenAt", Instant.ofEpochMilli(row.lastSeenAt).toString())
+                .put("latestObservedAt", Instant.ofEpochMilli(parseTimestampValue(raw.opt("observedAt")).takeIf { it > 0L } ?: row.lastSeenAt).toString())
+                .put("lastUpdatedAt", row.lastUpdatedAt).put("listingKey", row.listingKey)
+                .put("sellerKey", raw.optString("sellerKey")).put("variantKey", raw.optString("variantKey"))
+                .put("condition", raw.optString("condition")).put("priceBasis", raw.optString("priceBasis"))
         }
     }
 
-    suspend fun priceHistory(storeId: String, listingId: String, limit: Int = 100, offset: Int = 0): List<JSONObject> {
+    suspend fun priceHistory(storeId: String, listingKey: String, limit: Int = 100, offset: Int = 0): List<JSONObject> {
         ensureLegacyImported()
-        return db.priceHistory().page(storeId, listingId, limit.coerceAtLeast(1), offset.coerceAtLeast(0)).map { row ->
+        return db.priceHistory().page(storeId, listingKey, limit.coerceAtLeast(1), offset.coerceAtLeast(0)).map { row ->
             JSONObject().put("priceMinor", row.priceMinor).put("referencePriceMinor", row.referencePriceMinor)
-                .put("currency", row.currency).put("discountPercent", row.discountPercent)
-                .put("observedAt", row.observedAt).put("source", row.source)
+                .put("listingKey", row.listingKey).put("currency", row.currency)
+                .put("discountPercent", row.discountPercent).put("observedAt", row.observedAt).put("source", row.source)
         }
     }
 
@@ -605,7 +610,7 @@ internal class RoomLocalDataStore(context: Context) {
             val id = row.optString("listingId").ifBlank { row.optString("listingKey") }
             if (id.isBlank()) null else {
                 upsertProduct(storeId, row, "synced", "")
-                PersonalProductCacheEntity(storeId, mode, id, row.toString(), timestamp)
+                PersonalProductCacheEntity(storeId, mode, localListingKey(storeId, row), id, row.toString(), timestamp)
             }
         }
         if (entries.isNotEmpty()) db.personalCache().upsertAll(entries)
@@ -621,34 +626,66 @@ internal class RoomLocalDataStore(context: Context) {
     suspend fun buildSnapshot(metadata: JSONObject): JSONObject {
         ensureLegacyImported()
         val pending = JSONArray()
-        db.pendingBatches().all().forEach { row ->
-            val payload = runCatching { JSONObject(row.payloadJson) }.getOrNull()
-            if (payload == null) {
-                rejected.put(JSONObject().put("batchId", row.batchId).put("payloadRaw", row.payloadJson)
-                    .put("quarantineReason", "BACKUP_FOUND_MALFORMED_PENDING_PAYLOAD")
-                    .put("attempts", row.attempts).put("lastError", row.lastError)
-                    .put("createdAt", row.createdAt).put("archivedAt", now()))
-            } else {
-                pending.put(JSONObject().put("batchId", row.batchId).put("payload", payload)
-                    .put("productCount", row.productCount).put("createdAt", row.createdAt)
-                    .put("attempts", row.attempts).put("lastError", row.lastError))
-            }
-        }
         val rejected = JSONArray()
-        db.rejectedBatches().all().forEach { rejected.put(JSONObject(it.recordJson)) }
+        var pendingOffset = 0
+        while (true) {
+            val page = db.pendingBatches().pageAll(500, pendingOffset)
+            if (page.isEmpty()) break
+            page.forEach { row ->
+                val payload = runCatching { JSONObject(row.payloadJson) }.getOrNull()
+                if (payload == null) {
+                    rejected.put(JSONObject().put("batchId", row.batchId).put("payloadRaw", row.payloadJson)
+                        .put("quarantineReason", "BACKUP_FOUND_MALFORMED_PENDING_PAYLOAD")
+                        .put("attempts", row.attempts).put("lastError", row.lastError)
+                        .put("createdAt", row.createdAt).put("archivedAt", now()))
+                } else {
+                    pending.put(JSONObject().put("batchId", row.batchId).put("payload", payload)
+                        .put("productCount", row.productCount).put("createdAt", row.createdAt)
+                        .put("attempts", row.attempts).put("lastError", row.lastError))
+                }
+            }
+            pendingOffset += page.size
+        }
+        var rejectedOffset = 0
+        while (true) {
+            val page = db.rejectedBatches().page(500, rejectedOffset)
+            if (page.isEmpty()) break
+            page.forEach { rejected.put(JSONObject(it.recordJson)) }
+            rejectedOffset += page.size
+        }
         val products = JSONArray()
-        db.products().all().forEach { row -> products.put(productToJson(row)) }
+        var productOffset = 0
+        while (true) {
+            val page = db.products().pageAll(500, productOffset)
+            if (page.isEmpty()) break
+            page.forEach { products.put(productToJson(it)) }
+            productOffset += page.size
+        }
         val history = JSONArray()
-        db.priceHistory().all().forEach { row ->
-            history.put(JSONObject().put("storeId", row.storeId).put("listingId", row.listingId)
-                .put("priceMinor", row.priceMinor).put("referencePriceMinor", row.referencePriceMinor)
-                .put("currency", row.currency).put("discountPercent", row.discountPercent)
-                .put("observedAt", row.observedAt).put("source", row.source))
+        var historyOffset = 0
+        while (true) {
+            val page = db.priceHistory().pageAll(500, historyOffset)
+            if (page.isEmpty()) break
+            page.forEach { row ->
+                history.put(JSONObject().put("storeId", row.storeId).put("listingId", row.listingId)
+                    .put("listingKey", row.listingKey).put("priceMinor", row.priceMinor)
+                    .put("referencePriceMinor", row.referencePriceMinor).put("currency", row.currency)
+                    .put("discountPercent", row.discountPercent).put("observedAt", row.observedAt)
+                    .put("source", row.source))
+            }
+            historyOffset += page.size
         }
         val cache = JSONArray()
-        db.personalCache().all().forEach { row ->
-            cache.put(JSONObject().put("storeId", row.storeId).put("mode", row.mode)
-                .put("listingId", row.listingId).put("rawJson", row.rawJson).put("updatedAt", row.updatedAt))
+        var cacheOffset = 0
+        while (true) {
+            val page = db.personalCache().pageAll(500, cacheOffset)
+            if (page.isEmpty()) break
+            page.forEach { row ->
+                cache.put(JSONObject().put("storeId", row.storeId).put("mode", row.mode)
+                    .put("listingKey", row.listingKey).put("listingId", row.listingId)
+                    .put("rawJson", row.rawJson).put("updatedAt", row.updatedAt))
+            }
+            cacheOffset += page.size
         }
         return JSONObject(metadata.toString()).put("schemaVersion", 2)
             .put("pendingScanBatches", pending).put("rejectedScanBatches", rejected)
@@ -704,6 +741,7 @@ internal class RoomLocalDataStore(context: Context) {
                 val row = history.optJSONObject(i) ?: continue
                 importedHistory += LocalPriceHistoryEntity(
                     storeId = row.optString("storeId"), listingId = row.optString("listingId"),
+                    listingKey = row.optString("listingKey").ifBlank { localListingKey(row.optString("storeId"), row) },
                     priceMinor = row.optLong("priceMinor"), referencePriceMinor = row.optLong("referencePriceMinor"),
                     currency = row.optString("currency", "TRY"), discountPercent = row.optDouble("discountPercent", 0.0),
                     observedAt = row.optLong("observedAt", now()), source = row.optString("source", "backup")
@@ -715,8 +753,9 @@ internal class RoomLocalDataStore(context: Context) {
                 val row = cache.optJSONObject(i) ?: continue
                 if (row.optString("mode") !in CACHE_MODES) continue
                 importedCache += PersonalProductCacheEntity(
-                    row.optString("storeId"), row.optString("mode"), row.optString("listingId"),
-                    row.optString("rawJson"), row.optLong("updatedAt", now())
+                    row.optString("storeId"), row.optString("mode"),
+                    row.optString("listingKey").ifBlank { "legacy=" + row.optString("storeId") + "&cacheId=" + row.optString("listingId") },
+                    row.optString("listingId"), row.optString("rawJson"), row.optLong("updatedAt", now())
                 )
             }
             if (importedCache.isNotEmpty()) db.personalCache().upsertAll(importedCache)
@@ -738,7 +777,8 @@ internal class RoomLocalDataStore(context: Context) {
         val observedAt = parseTimestampValue(item.opt("observedAt")).takeIf { it > 0L } ?: now()
         val currentPrice = item.optLong("currentPriceMinor", item.optLong("latestPriceMinor", 0L))
         val referencePrice = item.optLong("referencePriceMinor", item.optLong("originalPriceMinor", 0L))
-        val previous = db.products().get(storeId, listingId)
+        val listingKey = localListingKey(storeId, item)
+        val previous = db.products().get(storeId, listingKey)
         val sourceFirstSeen = parseTimestampValue(item.opt("firstDiscoveredAt"))
             .takeIf { it > 0L } ?: parseTimestampValue(item.opt("discoveredAt")).takeIf { it > 0L } ?: observedAt
         val sourceLastSeen = parseTimestampValue(item.opt("lastSeenAt")).takeIf { it > 0L } ?: observedAt
@@ -762,7 +802,7 @@ internal class RoomLocalDataStore(context: Context) {
             firstDiscoveredAt = firstSeen, lastSeenAt = lastSeen, lastUpdatedAt = now(),
             syncState = if (state == "pending" && previous?.syncState == "synced") "synced" else state,
             rejectionReason = rejectionReason,
-            listingKey = item.optString("listingKey").ifBlank { previous?.listingKey.orEmpty() },
+            listingKey = listingKey,
             rawJson = merged.toString()
         )
         db.products().upsert(row)
@@ -770,7 +810,7 @@ internal class RoomLocalDataStore(context: Context) {
                 previous.referencePriceMinor != referencePrice)) {
             db.priceHistory().insert(
                 LocalPriceHistoryEntity(
-                    storeId = storeId, listingId = listingId, priceMinor = currentPrice,
+                    storeId = storeId, listingId = listingId, listingKey = listingKey, priceMinor = currentPrice,
                     referencePriceMinor = referencePrice, currency = row.currency,
                     discountPercent = item.optDouble("calculatedDiscountPercent", item.optDouble("advertisedDiscountPercent", 0.0)),
                     observedAt = observedAt, source = "visible_scan"
@@ -795,7 +835,8 @@ internal class RoomLocalDataStore(context: Context) {
         currency = row.optString("currency", "TRY"), firstDiscoveredAt = row.optLong("firstDiscoveredAt", now()),
         lastSeenAt = row.optLong("lastSeenAt", now()), lastUpdatedAt = row.optLong("lastUpdatedAt", now()),
         syncState = row.optString("syncState", "synced"), rejectionReason = row.optString("rejectionReason"),
-        listingKey = row.optString("listingKey"), rawJson = row.optString("rawJson").ifBlank { "{}" }
+        listingKey = row.optString("listingKey").ifBlank { localListingKey(row.optString("storeId"), row) },
+        rawJson = row.optString("rawJson").ifBlank { "{}" }
     )
 
     private fun parseTimestampValue(rawValue: Any?): Long {
@@ -808,7 +849,24 @@ internal class RoomLocalDataStore(context: Context) {
             .getOrElse { runCatching { Instant.parse(raw).toEpochMilli() }.getOrDefault(0L) }
     }
 
-    private fun parseArray(raw: String?): JSONArray = runCatching { JSONArray(raw ?: "[]") }.getOrDefault(JSONArray())
+    private fun parseArray(raw: String?): JSONArray? = try { JSONArray(raw ?: "[]") } catch (_: Exception) { null }
+
+    private fun localListingKey(storeId: String, item: JSONObject): String {
+        item.optString("listingKey").takeIf { it.isNotBlank() }?.let { return it }
+        val listingId = item.optString("listingId")
+        val parts = listOf(storeId, listingId, item.optString("sellerKey"), item.optString("variantKey"),
+            item.optString("condition"), item.optString("currency"), item.optString("priceBasis"))
+        if (parts.all { it.isNotBlank() }) {
+            val names = listOf("storeId", "listingId", "sellerKey", "variantKey", "condition", "currency", "priceBasis")
+            return names.zip(parts).joinToString("&") { pair -> pair.first + "=" + encodeComponent(pair.second) }
+        }
+        // Older records may lack offer identity. Keep them in a separate namespace, never merging sellers.
+        return "legacy=" + encodeComponent(storeId) + "&listingId=" + encodeComponent(listingId)
+    }
+
+    private fun encodeComponent(value: String): String = java.net.URLEncoder.encode(value, "UTF-8")
+        .replace("+", "%20").replace("%21", "!").replace("%27", "'").replace("%28", "(")
+        .replace("%29", ")").replace("%2A", "*").replace("%7E", "~")
     private fun now() = System.currentTimeMillis()
 
     companion object {
