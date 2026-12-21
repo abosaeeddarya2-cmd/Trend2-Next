@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
+import java.util.concurrent.Semaphore
 
 internal data class ProductImageLoadResult(
     val bitmap: Bitmap?,
@@ -22,6 +23,8 @@ internal object Trend2ProductImages {
     private const val MAX_BYTES = 8 * 1024 * 1024
     private const val MAX_REDIRECTS = 5
     private const val TARGET_MAX_DIMENSION = 640
+    private const val MAX_CONCURRENT_DOWNLOADS = 4
+    private val imageLoadPermits = Semaphore(MAX_CONCURRENT_DOWNLOADS, true)
     private val cache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
     }
@@ -41,13 +44,18 @@ internal object Trend2ProductImages {
     fun loadFirstWithDiagnostics(rawUrls: List<String>): ProductImageLoadResult {
         val candidates = ProductImageSourcePolicy.prioritize(rawUrls)
         if (candidates.isEmpty()) return ProductImageLoadResult(null, "NO_VALID_IMAGE_URL", attemptedSources = 0)
-        var last = ProductImageLoadResult(null, "IMAGE_LOAD_FAILED")
-        for (candidate in candidates) {
-            val result = loadSingle(candidate)
-            if (result.bitmap != null) return result.copy(attemptedSources = candidates.indexOf(candidate) + 1)
-            last = result
+        imageLoadPermits.acquireUninterruptibly()
+        try {
+            var last = ProductImageLoadResult(null, "IMAGE_LOAD_FAILED")
+            for (candidate in candidates) {
+                val result = loadSingle(candidate)
+                if (result.bitmap != null) return result.copy(attemptedSources = candidates.indexOf(candidate) + 1)
+                last = result
+            }
+            return last.copy(attemptedSources = candidates.size)
+        } finally {
+            imageLoadPermits.release()
         }
-        return last.copy(attemptedSources = candidates.size)
     }
 
     private fun loadSingle(rawUrl: String): ProductImageLoadResult {
