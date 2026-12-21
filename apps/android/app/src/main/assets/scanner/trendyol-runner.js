@@ -291,7 +291,7 @@
     var rows = [];
     var node = anchor;
     for (var depth = 0; node && node !== document.body && depth < 7; depth++, node = node.parentElement) {
-      if (isHidden(node)) continue;
+      var nodeHidden = isHidden(node);
       var cls = '';
       var testId = '';
       var text = '';
@@ -304,6 +304,7 @@
       var visibleIds = [];
       try { visibleIds = uniqueProductIds(node); links = visibleIds.length; } catch (_) {}
       rows.push({depth:depth,tag:String(node.tagName || '').toLowerCase(),className:cls,testId:testId,
+        hidden:nodeHidden,parentTag:String(node.parentElement && node.parentElement.tagName || '').toLowerCase(),
         visibleProductIds:links,hasTargetProduct:visibleIds.indexOf(expectedId) >= 0,
         images:images,textSample:text});
     }
