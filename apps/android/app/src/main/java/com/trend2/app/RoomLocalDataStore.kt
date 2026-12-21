@@ -112,6 +112,9 @@ internal interface PendingScanBatchDao {
     @Query("SELECT * FROM pending_scan_batches ORDER BY createdAt ASC")
     suspend fun all(): List<PendingScanBatchEntity>
 
+    @Query("SELECT * FROM pending_scan_batches ORDER BY createdAt ASC LIMIT :limit OFFSET :offset")
+    suspend fun pageAll(limit: Int, offset: Int): List<PendingScanBatchEntity>
+
     @Query("SELECT COUNT(*) FROM pending_scan_batches")
     suspend fun count(): Int
 
