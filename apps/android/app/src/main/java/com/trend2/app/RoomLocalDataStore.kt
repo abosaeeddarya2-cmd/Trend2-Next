@@ -680,7 +680,9 @@ internal class RoomLocalDataStore(context: Context) {
                 .put("latestConfirmed", row.syncState == "synced")
                 .put("localPending", row.syncState == "pending")
                 .put("localRejected", row.syncState == "rejected").put("rejectionReason", row.rejectionReason)
-                .put("url", row.productUrl).put("imageUrl", row.imageUrl)
+                .put("url", row.productUrl)
+                .put("imageUrl", row.imageUrl.ifBlank { raw.optString("image_url") })
+                .put("imageUrls", raw.optJSONArray("imageUrls") ?: raw.optJSONArray("images") ?: JSONArray())
                 .put("currentPriceMinor", row.currentPriceMinor)
                 .put("referencePriceMinor", row.referencePriceMinor)
                 .put("previousPriceMinor", if (row.referencePriceMinor > row.currentPriceMinor) row.referencePriceMinor else JSONObject.NULL)
@@ -999,7 +1001,13 @@ internal class RoomLocalDataStore(context: Context) {
             storeId = storeId, listingId = listingId,
             title = item.optString("title").ifBlank { previous?.title.orEmpty() },
             productUrl = item.optString("productUrl").ifBlank { item.optString("url", previous?.productUrl.orEmpty()) },
-            imageUrl = item.optString("imageUrl").ifBlank { previous?.imageUrl.orEmpty() },
+            imageUrl = item.optString("imageUrl").ifBlank {
+                item.optString("image_url").ifBlank {
+                    item.optJSONArray("imageUrls")?.optString(0)?.takeIf { it.isNotBlank() }
+                        ?: item.optJSONArray("images")?.optString(0)?.takeIf { it.isNotBlank() }
+                        ?: previous?.imageUrl.orEmpty()
+                }
+            },
             currentPriceMinor = if (currentPrice > 0L) currentPrice else previous?.currentPriceMinor ?: 0L,
             referencePriceMinor = if (referencePrice > 0L) referencePrice else previous?.referencePriceMinor ?: 0L,
             currency = item.optString("currency").ifBlank { previous?.currency ?: "TRY" },
@@ -1041,6 +1049,7 @@ internal class RoomLocalDataStore(context: Context) {
                 .put("title", row.title).put("currentPriceMinor", row.currentPriceMinor)
                 .put("previousPriceMinor", oldPriceMinor).put("referencePriceMinor", row.referencePriceMinor)
                 .put("currency", row.currency).put("imageUrl", row.imageUrl).put("url", row.productUrl)
+                .put("imageUrls", item.optJSONArray("imageUrls") ?: item.optJSONArray("images") ?: JSONArray())
                 .put("advertisedDiscountPercent", advertisedDiscount)
                 .put("calculatedDiscountPercent", calculatedDiscount)
                 .put("discountPercent", visibleDiscount)
