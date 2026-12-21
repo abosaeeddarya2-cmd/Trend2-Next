@@ -275,3 +275,9 @@
 - Scroll/time budget exits, hidden pages, challenges, manual/remote stops, host changes and upload failures now leave the saved-link cursor on the current link for a later retry.
 - Updated Android and focused scanner contract tests to prevent reintroducing budget-based advancement.
 - Physical-device navigation and retry behavior remain NOT RUN; CI must pass on this exact commit before the APK is considered verified.
+
+## 2026-12-21 — Feature integration validation path
+
+- Added the saved-link development branch to the GitHub Actions pull-request base filter so a draft integration PR can validate Room-backed offers/history/images/notifications against the canonical saved-link branch before any integration.
+- The feature branch remains separate and PR #3 remains a draft to main. The intended integration target is `fix/saved-link-scan-retry-cycle`; no merge to `main` is authorized by this work.
+- Integration stays draft until feature-branch CI, the Android Gradle test/APK build, and the target-branch PR checks complete successfully. Merge conflicts or overlapping scanner changes must be resolved and re-tested before any merge.
