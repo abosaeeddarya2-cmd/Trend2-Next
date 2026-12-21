@@ -462,6 +462,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             pendingBackupMetadata = null
             pendingBackupPassword = ""
         } else if (metadata != null && exportPassword.length >= 12) scope.launch {
+            if (backupBusy) return@launch
+            backupBusy = true
+            backupStatus = "جارٍ كتابة النسخة المشفرة إلى الملف…"
             try {
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { output ->
@@ -494,6 +497,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                 pendingBackupMetadata = null
                 pendingBackupPassword = ""
                 backupStatus = "فشل حفظ النسخة: " + (error.message ?: "خطأ")
+            } finally {
+                backupBusy = false
             }
         }
     }
