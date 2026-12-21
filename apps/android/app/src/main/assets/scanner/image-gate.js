@@ -231,7 +231,9 @@
   }
   function releaseCard(card, maxImages) {
     if (!card || typeof card.querySelectorAll !== 'function') return 0;
-    var limit = Math.max(0, Math.min(2, Number(maxImages) || 1));
+    var requestedLimit = maxImages == null ? 1 : Number(maxImages);
+    if (!Number.isFinite(requestedLimit)) requestedLimit = 1;
+    var limit = Math.max(0, Math.min(2, Math.floor(requestedLimit)));
     if (!limit) return 0;
     var images = [];
     try { images = Array.from(card.querySelectorAll('img')); } catch (_) {}
