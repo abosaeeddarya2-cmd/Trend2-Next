@@ -1,5 +1,6 @@
 import { BUILTIN_STORES, defaultSettingsFor, settingsSchemaFor } from '../../../packages/core/src/catalog.js';
 import { validateStoreSettings } from '../../../packages/core/src/settings.js';
+import { advanceAlertCycle, createSentAlertCycle } from '../../../packages/core/src/alert-cycles.js';
 
 function json(value) { return JSON.stringify(value); }
 function parse(value, fallback) { try { return JSON.parse(value); } catch { return fallback; } }
@@ -480,23 +481,28 @@ export class D1StoreRepository {
       priceMinor: Number(row.price_minor), observedAt: Date.parse(row.observed_at), confirmed: Boolean(row.confirmed),
     }));
   }
-  async persistScannedObservations(rows) {
+  async persistScannedObservations(rows, ownerTelegramId = null) {
     if (!Array.isArray(rows) || rows.length < 1 || rows.length > 10) return { ok: false, error: 'SCAN_BATCH_SIZE_INVALID' };
     const statements = [];
+    const observationStatementIndexes = [];
     for (const row of rows) {
       statements.push(this.db.prepare('INSERT INTO listings(listing_key,store_id,listing_id,seller_key,variant_key,condition_key,currency,price_basis,title,canonical_url,image_url,first_seen_at,last_seen_at,parser_version,evidence_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(listing_key) DO UPDATE SET title=excluded.title,canonical_url=excluded.canonical_url,image_url=COALESCE(excluded.image_url,listings.image_url),last_seen_at=MAX(listings.last_seen_at,excluded.last_seen_at),parser_version=excluded.parser_version,evidence_hash=excluded.evidence_hash')
         .bind(row.listingKey,row.storeId,row.listingId,row.sellerKey,row.variantKey,row.condition,row.currency,row.priceBasis,
           row.title,row.productUrl,row.imageUrl,row.observedAt,row.observedAt,row.parserVersion,row.evidenceHash));
       // Keep unchanged price snapshots sparse: record a repeated price at most once per six hours.
       // A changed price is still recorded immediately, preserving useful history while limiting D1 writes.
+      observationStatementIndexes.push(statements.length);
       statements.push(this.db.prepare('INSERT OR IGNORE INTO price_observations(observation_id,listing_key,observed_at,price_minor,currency,price_basis,confirmed,evidence_json,parser_version) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM price_observations WHERE listing_key=? AND price_minor=? AND currency=? AND price_basis=? AND julianday(observed_at)>=julianday(?)-0.25)')
         .bind(row.observationId,row.listingKey,row.observedAt,row.currentPriceMinor,row.currency,row.priceBasis,
           row.confirmed ? 1 : 0,json(row.evidence),row.parserVersion,
           row.listingKey,row.currentPriceMinor,row.currency,row.priceBasis,row.observedAt));
+      if (ownerTelegramId != null) {
+        statements.push(this.db.prepare(`INSERT OR IGNORE INTO personal_listing_state(owner_telegram_id,listing_key,status,is_favorite,alerts_enabled,created_at,updated_at)
+          VALUES(?,?,'active',0,1,?,?)`).bind(String(ownerTelegramId), row.listingKey, row.observedAt, row.observedAt));
+      }
     }
     const results = await this.db.batch(statements);
-    let inserted = 0;
-    for (let i = 1; i < results.length; i += 2) inserted += Number(results[i]?.meta?.changes ?? 0);
+    const inserted = observationStatementIndexes.reduce((total, index) => total + Number(results[index]?.meta?.changes ?? 0), 0);
     return { ok: true, listings: rows.length, observationsInserted: inserted };
   }
   async getLinks(storeId) {
@@ -640,6 +646,154 @@ export class D1StoreRepository {
       androidVisiblePageScanner: true,
       generatedAt: nowIso(),
     };
+  }
+
+  async observeAlertCycle({ ownerTelegramId, listingKey, priceMinor, observedAt, qualifying, rearmRisePercent = 2, repeatDropPercent = 2 }) {
+    if (!ownerTelegramId || !listingKey || !Number.isSafeInteger(priceMinor) || priceMinor <= 0) {
+      return { action: 'ignore', reason: 'ALERT_CYCLE_ARGUMENTS_INVALID' };
+    }
+    const preference = await this.db.prepare(`SELECT alerts_enabled FROM personal_listing_state WHERE owner_telegram_id=? AND listing_key=?`)
+      .bind(String(ownerTelegramId), listingKey).first();
+    const canAlert = qualifying && Number(preference?.alerts_enabled ?? 1) === 1;
+    const row = await this.db.prepare(`SELECT cycle_number,phase,last_sent_price_minor,peak_price_minor,last_sent_at,armed_at
+      FROM listing_alert_cycles WHERE owner_telegram_id=? AND listing_key=?`).bind(String(ownerTelegramId), listingKey).first();
+    if (!row && !qualifying) return { action: 'ignore', reason: 'NOT_QUALIFIED_YET', cycleNumber: 1 };
+    const state = row ? {
+      cycleNumber: Number(row.cycle_number), phase: row.phase,
+      lastSentPriceMinor: Number(row.last_sent_price_minor), peakPriceMinor: Number(row.peak_price_minor),
+      lastSentAt: row.last_sent_at, armedAt: row.armed_at,
+    } : null;
+    const decision = advanceAlertCycle(state, priceMinor, canAlert, {
+      rearmRisePercent, repeatDropPercent, observedAt,
+    });
+    if (decision.action === 'armed' || (decision.nextState && decision.action === 'ignore')) {
+      const next = decision.nextState;
+      await this.db.prepare(`UPDATE listing_alert_cycles SET phase=?,peak_price_minor=?,armed_at=?,updated_at=?
+        WHERE owner_telegram_id=? AND listing_key=? AND cycle_number=? AND phase=?`)
+        .bind(next.phase, next.peakPriceMinor, next.armedAt, nowIso(), String(ownerTelegramId), listingKey,
+          state.cycleNumber, state.phase).run();
+    }
+    return { ...decision, cycleNumber: decision.cycleNumber ?? state?.cycleNumber ?? 1 };
+  }
+
+  async commitAlertCycle({ ownerTelegramId, listingKey, priceMinor, cycleNumber, observedAt, alertType, referencePriceMinor = null }) {
+    if (!ownerTelegramId || !listingKey || !Number.isSafeInteger(priceMinor) || priceMinor <= 0 ||
+        !Number.isSafeInteger(cycleNumber) || cycleNumber < 1) return { ok: false, error: 'ALERT_CYCLE_ARGUMENTS_INVALID' };
+    const now = nowIso();
+    const sent = createSentAlertCycle(priceMinor, cycleNumber, observedAt);
+    if (cycleNumber === 1) {
+      await this.db.prepare(`INSERT OR IGNORE INTO listing_alert_cycles(owner_telegram_id,listing_key,cycle_number,phase,last_sent_price_minor,peak_price_minor,last_sent_at,armed_at,updated_at)
+        VALUES(?,?,1,'waiting_rise',?,?,?,NULL,?)`)
+        .bind(String(ownerTelegramId), listingKey, sent.lastSentPriceMinor, sent.peakPriceMinor, sent.lastSentAt, now).run();
+    } else {
+      const updated = await this.db.prepare(`UPDATE listing_alert_cycles SET cycle_number=?,phase='waiting_rise',last_sent_price_minor=?,peak_price_minor=?,last_sent_at=?,armed_at=NULL,updated_at=?
+        WHERE owner_telegram_id=? AND listing_key=? AND cycle_number=? AND phase='armed'`)
+        .bind(cycleNumber, sent.lastSentPriceMinor, sent.peakPriceMinor, sent.lastSentAt, now,
+          String(ownerTelegramId), listingKey, cycleNumber - 1).run();
+      if (Number(updated?.meta?.changes ?? 0) !== 1) {
+        const existing = await this.db.prepare(`SELECT cycle_number FROM listing_alert_cycles WHERE owner_telegram_id=? AND listing_key=?`)
+          .bind(String(ownerTelegramId), listingKey).first();
+        if (Number(existing?.cycle_number ?? 0) < cycleNumber) return { ok: false, error: 'ALERT_CYCLE_STATE_CONFLICT' };
+      }
+    }
+    await this.db.prepare(`INSERT OR IGNORE INTO listing_alert_history(alert_history_id,owner_telegram_id,listing_key,cycle_number,alert_type,sent_price_minor,reference_price_minor,observed_at,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(), String(ownerTelegramId), listingKey, cycleNumber,
+        String(alertType ?? 'PRICE_ALERT').slice(0, 40), priceMinor, referencePriceMinor, observedAt, now).run();
+    return { ok: true, cycleNumber };
+  }
+
+  async listPersonalListings(ownerTelegramId, { storeId = null, status = 'active', favorite = null, limit = 100 } = {}) {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 100)));
+    if (!['active','archived','all'].includes(status)) throw new Error('PERSONAL_LISTING_STATUS_INVALID');
+    const clauses = ['ps.owner_telegram_id=?'];
+    const binds = [String(ownerTelegramId)];
+    if (status !== 'all') { clauses.push('ps.status=?'); binds.push(status); }
+    if (storeId) { clauses.push('l.store_id=?'); binds.push(storeId); }
+    if (favorite != null) { clauses.push('ps.is_favorite=?'); binds.push(favorite ? 1 : 0); }
+    const sql = `SELECT l.listing_key,l.store_id,l.listing_id,l.seller_key,l.variant_key,l.condition_key,l.currency,l.price_basis,
+        l.title,l.canonical_url,l.image_url,l.first_seen_at,l.last_seen_at,ps.status,ps.is_favorite,ps.alerts_enabled,ps.archived_at,
+        (SELECT p.price_minor FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS latest_price_minor,
+        (SELECT p.observed_at FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS latest_observed_at,
+        (SELECT p.price_minor FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1
+          AND p.price_minor != (SELECT latest.price_minor FROM price_observations latest WHERE latest.listing_key=l.listing_key AND latest.confirmed=1 ORDER BY latest.observed_at DESC,latest.observation_id DESC LIMIT 1)
+          ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS previous_price_minor,
+        (SELECT json_extract(p.evidence_json,'$.referencePriceMinor') FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS reference_price_minor,
+        (SELECT json_extract(p.evidence_json,'$.advertisedDiscountPercent') FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS advertised_discount_percent,
+        (SELECT p.confirmed FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS latest_confirmed,
+        (SELECT c.cycle_number FROM listing_alert_cycles c WHERE c.owner_telegram_id=ps.owner_telegram_id AND c.listing_key=l.listing_key) AS alert_cycle_number,
+        (SELECT c.phase FROM listing_alert_cycles c WHERE c.owner_telegram_id=ps.owner_telegram_id AND c.listing_key=l.listing_key) AS alert_cycle_phase
+      FROM personal_listing_state ps JOIN listings l ON l.listing_key=ps.listing_key
+      WHERE ${clauses.join(' AND ')} ORDER BY ps.is_favorite DESC,l.last_seen_at DESC LIMIT ?`;
+    binds.push(safeLimit);
+    const result = await this.db.prepare(sql).bind(...binds).all();
+    return (result.results ?? []).map((row) => {
+      const current = row.latest_price_minor == null ? null : Number(row.latest_price_minor);
+      const previous = row.previous_price_minor == null ? null : Number(row.previous_price_minor);
+      const reference = row.reference_price_minor == null ? null : Number(row.reference_price_minor);
+      const discount = current != null && reference != null && reference > current
+        ? (reference - current) / reference * 100 : null;
+      return {
+        listingKey: row.listing_key, storeId: row.store_id, listingId: row.listing_id,
+        sellerKey: row.seller_key, variantKey: row.variant_key, conditionKey: row.condition_key,
+        currency: row.currency, priceBasis: row.price_basis, title: row.title,
+        url: row.canonical_url, imageUrl: row.image_url, firstSeenAt: row.first_seen_at,
+        lastSeenAt: row.last_seen_at, status: row.status, favorite: Boolean(row.is_favorite),
+        alertsEnabled: Boolean(row.alerts_enabled), archivedAt: row.archived_at ?? null,
+        latestPriceMinor: current, previousPriceMinor: previous, referencePriceMinor: reference,
+        advertisedDiscountPercent: row.advertised_discount_percent == null ? null : Number(row.advertised_discount_percent),
+        calculatedDiscountPercent: discount, latestObservedAt: row.latest_observed_at ?? null,
+        latestConfirmed: row.latest_confirmed == null ? null : Boolean(row.latest_confirmed),
+        alertCycleNumber: row.alert_cycle_number == null ? 0 : Number(row.alert_cycle_number),
+        alertCyclePhase: row.alert_cycle_phase ?? null,
+      };
+    });
+  }
+
+  async updatePersonalListing(ownerTelegramId, listingKey, patch) {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch) ||
+        Object.keys(patch).some((key) => !['status','favorite','alertsEnabled'].includes(key)) || Object.keys(patch).length === 0) {
+      return { ok: false, error: 'PERSONAL_LISTING_PATCH_INVALID' };
+    }
+    if (patch.status != null && !['active','archived'].includes(patch.status)) return { ok: false, error: 'PERSONAL_LISTING_STATUS_INVALID' };
+    if (patch.favorite != null && typeof patch.favorite !== 'boolean') return { ok: false, error: 'PERSONAL_LISTING_FAVORITE_INVALID' };
+    if (patch.alertsEnabled != null && typeof patch.alertsEnabled !== 'boolean') return { ok: false, error: 'PERSONAL_LISTING_ALERTS_INVALID' };
+    const current = await this.db.prepare('SELECT status,is_favorite,alerts_enabled FROM personal_listing_state WHERE owner_telegram_id=? AND listing_key=?')
+      .bind(String(ownerTelegramId), listingKey).first();
+    if (!current) return { ok: false, error: 'PERSONAL_LISTING_NOT_FOUND' };
+    const status = patch.status ?? current.status;
+    const favorite = patch.favorite == null ? Number(current.is_favorite) : (patch.favorite ? 1 : 0);
+    const alerts = status === 'archived'
+      ? 0
+      : (patch.alertsEnabled == null ? Number(current.alerts_enabled) : (patch.alertsEnabled ? 1 : 0));
+    const archivedAt = status === 'archived' ? (current.status === 'archived' ? undefined : nowIso()) : null;
+    const sql = archivedAt === undefined
+      ? `UPDATE personal_listing_state SET status=?,is_favorite=?,alerts_enabled=?,updated_at=? WHERE owner_telegram_id=? AND listing_key=?`
+      : `UPDATE personal_listing_state SET status=?,is_favorite=?,alerts_enabled=?,archived_at=?,updated_at=? WHERE owner_telegram_id=? AND listing_key=?`;
+    const args = archivedAt === undefined
+      ? [status,favorite,alerts,nowIso(),String(ownerTelegramId),listingKey]
+      : [status,favorite,alerts,archivedAt,nowIso(),String(ownerTelegramId),listingKey];
+    await this.db.prepare(sql).bind(...args).run();
+    return { ok: true, status, favorite: Boolean(favorite), alertsEnabled: Boolean(alerts), archivedAt };
+  }
+
+  async getPersonalPriceHistory(ownerTelegramId, listingKey, { days = 180, limit = 500 } = {}) {
+    const owned = await this.db.prepare('SELECT 1 AS owned FROM personal_listing_state WHERE owner_telegram_id=? AND listing_key=?')
+      .bind(String(ownerTelegramId), listingKey).first();
+    if (!owned) return null;
+    const safeDays = Math.max(1, Math.min(3650, Math.floor(Number(days) || 180)));
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(Number(limit) || 500)));
+    const since = new Date(Date.now() - safeDays * 86400000).toISOString();
+    const result = await this.db.prepare(`SELECT observation_id,observed_at,price_minor,currency,confirmed,
+      json_extract(evidence_json,'$.referencePriceMinor') AS reference_price_minor,
+      json_extract(evidence_json,'$.advertisedDiscountPercent') AS advertised_discount_percent
+      FROM price_observations WHERE listing_key=? AND observed_at>=? ORDER BY observed_at ASC,observation_id ASC LIMIT ?`)
+      .bind(listingKey,since,safeLimit).all();
+    return (result.results ?? []).map((row) => ({
+      observationId: row.observation_id, observedAt: row.observed_at, priceMinor: Number(row.price_minor),
+      currency: row.currency, confirmed: Boolean(row.confirmed),
+      referencePriceMinor: row.reference_price_minor == null ? null : Number(row.reference_price_minor),
+      advertisedDiscountPercent: row.advertised_discount_percent == null ? null : Number(row.advertised_discount_percent),
+    }));
   }
 
   async listListings({ storeId = null, limit = 60 } = {}) {

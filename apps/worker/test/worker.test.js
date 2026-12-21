@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createHandler, processDeliveryMessage, enqueueQualifiedAlert } from '../src/index.js';
 import { StoreProfileRepository } from '../../../packages/core/src/settings.js';
 import { BUILTIN_STORES } from '../../../packages/core/src/catalog.js';
+import { advanceAlertCycle, createSentAlertCycle } from '../../../packages/core/src/alert-cycles.js';
+import { D1StoreRepository } from '../src/repository.js';
 
 class FakeRepository extends StoreProfileRepository {
   constructor() { super(BUILTIN_STORES); this.links = new Map(); this.pairCodes = new Map(); this.devices = new Map(); this.telegramUpdates = new Map(); this.outbox = new Map(); this.linkCursors = new Map(); this.deviceCommands = new Map(); this.deviceScanStatuses = new Map(); }
@@ -338,6 +340,135 @@ test('store catalog endpoint lists all five independent stores', async () => {
   assert.equal(response.status, 200);
   assert.equal(body.stores.length, 5);
   assert.ok(body.stores.every((x) => x.settings && x.settingsSchema));
+});
+
+test('personal ingest counts observation statements correctly when owner-state writes are interleaved', async () => {
+  const db = {
+    prepare(sql) {
+      return { sql, bind(...values) { return { sql, values }; } };
+    },
+    async batch(statements) {
+      assert.equal(statements.length, 6, 'two rows each enqueue listing, price observation and owner-state writes');
+      return statements.map((statement) => ({ meta: { changes: statement.sql.startsWith('INSERT OR IGNORE INTO price_observations') ? 1 : 0 } }));
+    },
+  };
+  const repository = new D1StoreRepository(db);
+  const buildRow = (listingId) => ({ listingKey: `listing-${listingId}`, storeId: 'trendyol', listingId,
+    sellerKey: 'seller', variantKey: 'default', condition: 'NEW', currency: 'TRY', priceBasis: 'STANDARD_BUY_NOW',
+    title: 'Product', productUrl: `https://www.trendyol.com/item-p-${listingId}`, imageUrl: null,
+    observedAt: new Date().toISOString(), parserVersion: 'test', evidenceHash: `hash-${listingId}`,
+    observationId: `obs-${listingId}`, currentPriceMinor: 10000, confirmed: true, evidence: {} });
+  const result = await repository.persistScannedObservations([buildRow('one'), buildRow('two')], 'owner-1');
+  assert.equal(result.ok, true);
+  assert.equal(result.observationsInserted, 2);
+});
+
+test('personal archive always disables notifications and restore keeps them disabled until opted in', async () => {
+  let row = { status: 'active', is_favorite: 0, alerts_enabled: 1 };
+  const updates = [];
+  const db = {
+    prepare(sql) {
+      return { bind(...args) {
+        return {
+          async first() { return sql.startsWith('SELECT status,is_favorite,alerts_enabled') ? { ...row } : null; },
+          async run() {
+            updates.push({ sql, args });
+            if (sql.startsWith('UPDATE personal_listing_state')) {
+              row = { status: args[0], is_favorite: args[1], alerts_enabled: args[2] };
+            }
+            return { meta: { changes: 1 } };
+          },
+        };
+      } };
+    },
+  };
+  const repository = new D1StoreRepository(db);
+  const archived = await repository.updatePersonalListing('owner-1', 'listing-1', { status: 'archived', alertsEnabled: true });
+  assert.equal(archived.status, 'archived');
+  assert.equal(archived.alertsEnabled, false);
+  assert.equal(updates.at(-1).args[2], 0);
+  const restored = await repository.updatePersonalListing('owner-1', 'listing-1', { status: 'active' });
+  assert.equal(restored.status, 'active');
+  assert.equal(restored.alertsEnabled, false);
+  assert.equal(updates.at(-1).args[2], 0);
+});
+
+test('personal product library keeps owner state and price history when a product is archived', async () => {
+  const { repository, call } = setup();
+  let capturedOwner = '';
+  repository.listPersonalListings = async (owner, options) => {
+    capturedOwner = owner;
+    assert.deepEqual(options, { storeId: 'trendyol', status: 'archived', favorite: null, limit: '50' });
+    return [{ listingKey: 'storeId=trendyol&listingId=123', status: 'archived', favorite: true,
+      latestPriceMinor: 9000, previousPriceMinor: 10000, firstSeenAt: '2026-12-20T10:00:00.000Z' }];
+  };
+  repository.getPersonalPriceHistory = async (owner, key, options) => {
+    assert.equal(owner, '100'); assert.equal(key, 'storeId=trendyol&listingId=123');
+    assert.deepEqual(options, { days: '180', limit: '500' });
+    return [{ observedAt: '2026-12-21T10:00:00.000Z', priceMinor: 9000, confirmed: true }];
+  };
+  repository.updatePersonalListing = async (owner, key, patch) => {
+    assert.equal(owner, '100'); assert.equal(key, 'storeId=trendyol&listingId=123');
+    assert.deepEqual(patch, { status: 'archived' });
+    return { ok: true, status: 'archived', favorite: true, alertsEnabled: false };
+  };
+
+  const listingResponse = await call('/api/v1/my-products?storeId=trendyol&status=archived&limit=50');
+  assert.equal(listingResponse.status, 200);
+  const listingBody = await listingResponse.json();
+  assert.equal(capturedOwner, '100');
+  assert.equal(listingBody.listings[0].status, 'archived');
+  assert.equal(listingBody.listings[0].previousPriceMinor, 10000);
+
+  const key = encodeURIComponent('storeId=trendyol&listingId=123');
+  const historyResponse = await call(`/api/v1/my-products/${key}/history?days=180&limit=500`);
+  assert.equal(historyResponse.status, 200);
+  assert.equal((await historyResponse.json()).history.length, 1);
+
+  const updateResponse = await call(`/api/v1/my-products/${key}`, {
+    method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'archived' }),
+  });
+  assert.equal(updateResponse.status, 200);
+  assert.equal((await updateResponse.json()).status, 'archived');
+});
+
+test('personal product API validates the favorite filter and can disable one product alert', async () => {
+  const { repository, call } = setup();
+  repository.listPersonalListings = async (owner, options) => {
+    assert.equal(owner, '100');
+    assert.equal(options.favorite, true);
+    return [];
+  };
+  let patchSeen = null;
+  repository.updatePersonalListing = async (owner, key, patch) => {
+    assert.equal(owner, '100');
+    assert.equal(key, 'listing-one');
+    patchSeen = patch;
+    return { ok: true, status: 'active', favorite: false, alertsEnabled: false };
+  };
+  const invalidFilter = await call('/api/v1/my-products?favorite=yes');
+  assert.equal(invalidFilter.status, 400);
+  const filtered = await call('/api/v1/my-products?favorite=true');
+  assert.equal(filtered.status, 200);
+  const response = await call('/api/v1/my-products/listing-one', {
+    method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ alertsEnabled: false }),
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(patchSeen, { alertsEnabled: false });
+  assert.equal((await response.json()).alertsEnabled, false);
+});
+
+test('personal product API rejects invalid state and does not expose another owner\'s library', async () => {
+  const { repository, call } = setup();
+  repository.listPersonalListings = async (owner) => { assert.equal(owner, '100'); return []; };
+  repository.updatePersonalListing = async () => ({ ok: false, error: 'PERSONAL_LISTING_NOT_FOUND' });
+  const listingResponse = await call('/api/v1/my-products?status=deleted');
+  assert.equal(listingResponse.status, 400);
+  const key = encodeURIComponent('storeId=trendyol&listingId=404');
+  const response = await call(`/api/v1/my-products/${key}`, {
+    method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'archived' }),
+  });
+  assert.equal(response.status, 404);
 });
 
 test('dashboard summary, listings and event log are available only to authenticated owners', async () => {
@@ -793,6 +924,78 @@ test('visible-page Trendyol ingestion accepts and alerts a verified 100 percent 
   assert.match(repository.outbox.values().next().value.payload.text, /خصم مؤكد 100%/);
 });
 
+
+test('Telegram alerts are sent once per product cycle and require a confirmed rise then fall to repeat', async () => {
+  const { repository, handler } = setup();
+  const originalGet = repository.get.bind(repository);
+  repository.get = (id) => {
+    const store = originalGet(id);
+    if (store && id === 'trendyol') {
+      store.settings.monitorMode = 'advertised_discount';
+      store.settings.minimumDiscountPercent = 5;
+      store.settings.notificationsEnabled = true;
+      store.settings.discountEvidence = 'price_pair_and_badge';
+      store.settings.badgeTolerancePercent = 1;
+    }
+    return store;
+  };
+  const cycles = new Map();
+  const history = [];
+  const mapKey = (owner, listing) => String(owner) + '|' + listing;
+  repository.persistScannedObservations = async (rows, owner) => {
+    repository.scannedRows = [...(repository.scannedRows ?? []), ...structuredClone(rows)];
+    rows.forEach((row) => { repository.personalStates ??= new Map(); repository.personalStates.set(mapKey(owner, row.listingKey), { status: 'active', alertsEnabled: true }); });
+    return { ok: true, listings: rows.length, observationsInserted: rows.length };
+  };
+  repository.observeAlertCycle = async (args) => {
+    const key = mapKey(args.ownerTelegramId, args.listingKey);
+    const decision = advanceAlertCycle(cycles.get(key) ?? null, args.priceMinor, args.qualifying, { observedAt: args.observedAt });
+    if (decision.action === 'armed' || (decision.action === 'ignore' && decision.nextState)) cycles.set(key, decision.nextState);
+    return { ...decision, cycleNumber: decision.cycleNumber ?? cycles.get(key)?.cycleNumber ?? 1 };
+  };
+  repository.commitAlertCycle = async (args) => {
+    cycles.set(mapKey(args.ownerTelegramId, args.listingKey), createSentAlertCycle(args.priceMinor, args.cycleNumber, args.observedAt));
+    history.push({ ...args });
+    return { ok: true, cycleNumber: args.cycleNumber };
+  };
+  const published = [];
+  const env = { DELIVERY_QUEUE: { async send(message) { published.push(message); } } };
+  const prices = [
+    { current: 10000, reference: 20000 }, // first qualifying message
+    { current: 9000, reference: 18000 },  // lower again: no re-send without a rise
+    { current: 10300, reference: 20600 }, // confirmed rise arms cycle 2, but does not send
+    { current: 10000, reference: 20000 }, // falls from new peak: send cycle 2 once
+    { current: 9900, reference: 19800 },  // continued fall: still no third message
+  ];
+  for (let index = 0; index < prices.length; index += 1) {
+    const point = prices[index];
+    const observedAt = new Date(Date.now() + index * 1000).toISOString();
+    const payload = {
+      mode: 'visible_page_manual', pageVisible: true,
+      sessionId: `session-cycle-${String(index).padStart(2, '0')}`,
+      batchId: `batch-cycle-${String(index).padStart(2, '0')}`,
+      pageUrl: 'https://www.trendyol.com/sr',
+      items: [{ listingId: '123', productUrl: 'https://www.trendyol.com/sample-item-p-123', title: 'Cycle sample',
+        currentPriceMinor: point.current, referencePriceMinor: point.reference, advertisedDiscountPercent: 50,
+        currency: 'TRY', sellerKey: 'seller-cycle', variantKey: 'default', condition: 'NEW',
+        priceBasis: 'STANDARD_BUY_NOW', priceContextText: `${point.current / 100} TL`, observedAt }],
+    };
+    const response = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+      method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' }, body: JSON.stringify(payload),
+    }), env);
+    assert.equal(response.status, 200);
+    const responseBody = await response.json();
+    assert.equal(responseBody.qualified, 1, `price step ${index}: ${JSON.stringify(responseBody)}`);
+  }
+  assert.equal(repository.outbox.size, 2);
+  assert.equal(published.length, 2);
+  assert.equal(history.length, 2);
+  assert.deepEqual(history.map((item) => item.cycleNumber), [1, 2]);
+  const sentPayloads = [...repository.outbox.values()].map((item) => item.payload);
+  assert.equal(sentPayloads[0].alertCycleNumber, 1);
+  assert.equal(sentPayloads[1].alertCycleNumber, 2);
+  assert.match(sentPayloads[1].text, /عودة انخفاض السعر/);
+});
 
 test('visible manual Trendyol scan ignores scheduled enablement, normalizes legacy 700 threshold, and sanitizes shipping title', async () => {
   const { repository, handler } = setup();

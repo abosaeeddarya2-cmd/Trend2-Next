@@ -13,6 +13,9 @@ D1 schema is in `apps/worker/migrations/0001_initial.sql`.
 | `event_log` | Redacted audit and diagnostics | immutable event ID |
 | `devices` | Paired Android sessions | hashed token only; revocable, expiring |
 | `device_pair_codes` | One-time pairing | hashed high-entropy code, expiry, single use |
+| `personal_listing_state` | Per-owner product-library state | `(owner_telegram_id, listing_key)`; active/archive, favorite and alerts opt-in |
+| `listing_alert_cycles` | One active notification cycle per owner/listing | rise-then-fall state machine, cycle counter and price peak |
+| `listing_alert_history` | Immutable record of each notification cycle | unique `(owner_telegram_id, listing_key, cycle_number)` |
 
 ## Money
 
@@ -20,4 +23,4 @@ Store TRY values as integer kuruş (`price_minor`), with currency and `price_bas
 
 ## Retention
 
-Profile archive does not delete listings, observations or delivery history. Retention windows and data deletion policy remain deployment decisions and must be implemented as an explicit audited operation, never as a side effect of disabling a store.
+Profile and personal-product archive do not delete listings, observations or alert history. Personal product archive also disables further notifications until the owner explicitly re-enables them. Price observations are sparse: an unchanged price is recorded at most once per six hours, while a changed price is recorded immediately. The personal history API defaults to 180 days and is bounded to 500 rows per request. Retention windows and data deletion policy remain deployment decisions and must be implemented as an explicit audited operation, never as a side effect of disabling a store.

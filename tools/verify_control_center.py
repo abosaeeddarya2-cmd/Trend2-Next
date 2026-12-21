@@ -10,6 +10,8 @@ worker = Path("apps/worker/src/index.js").read_text(encoding="utf-8")
 repository = Path("apps/worker/src/repository.js").read_text(encoding="utf-8")
 migration = Path("apps/worker/migrations/0001_initial.sql").read_text(encoding="utf-8")
 device_preferences_migration = Path("apps/worker/migrations/0002_device_preferences.sql").read_text(encoding="utf-8")
+personal_products_migration = Path("apps/worker/migrations/0009_personal_products_and_alert_cycles.sql").read_text(encoding="utf-8")
+widget = Path("apps/android/app/src/main/java/com/trend2/app/Trend2ProductsWidget.kt").read_text(encoding="utf-8")
 
 tabs = {
     "control": "التحكم",
@@ -83,6 +85,13 @@ checks.update({
     "android_reads_device_preferences_from_worker": '"/api/v1/device/preferences"' in android and "fetchRemoteDevicePreferences" in android,
     "android_pushes_revisioned_device_preferences_to_worker": "updateRemoteDevicePreferences" in android and "devicePreferencesRevision" in android,
     "android_applies_remote_panel_and_display_settings": all(field in android for field in ("applyRemoteDevicePreferences", "panelExpanded", "panelWidthDp", "resetPanelPositionAt")),
+    "worker_has_owner_scoped_personal_product_library_and_history_routes": "'/api/v1/my-products'" in worker and "personalHistoryRoute" in worker and "personalProductRoute" in worker,
+    "worker_personal_products_filters_are_owner_scoped": "repository.listPersonalListings(actor.userId" in worker and "repository.getPersonalPriceHistory(actor.userId" in worker,
+    "worker_ingest_registers_personal_listing_for_scan_owner": "persistScannedObservations(rows, actor.userId)" in worker and "INSERT OR IGNORE INTO personal_listing_state" in repository,
+    "worker_archive_is_non_destructive_and_disables_alerts": "status === 'archived'" in repository and "? 0" in repository and "UPDATE personal_listing_state SET" in repository,
+    "worker_alert_cycle_uses_core_state_machine_and_cycle_idempotency": "advanceAlertCycle" in repository and "trend2-alert-cycle" in worker and "commitAlertCycle" in worker,
+    "worker_personal_product_schema_preserves_archive_and_alert_history": all(value in personal_products_migration for value in ("personal_listing_state", "listing_alert_cycles", "listing_alert_history", "UNIQUE(owner_telegram_id, listing_key, cycle_number)")),
+    "android_widget_and_worker_product_library_are_connected": "savePersonalWidgetSnapshot" in android and "fetchPersonalListings" in android and "latestConfirmed" in widget,
 })
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():

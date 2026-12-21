@@ -187,6 +187,11 @@ private fun Trend2Browser() {
     var linksBusy by remember { mutableStateOf(false) }
     var remoteLinks by remember(context) { mutableStateOf(localFirstStore.listLinks("trendyol")) }
     var remoteListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var personalProductsMode by remember { mutableStateOf("active") }
+    var productHistoryListing by remember { mutableStateOf<JSONObject?>(null) }
+    var productHistoryRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var productLibraryMessage by remember { mutableStateOf("قائمة المنتجات الشخصية وسجل الأسعار.") }
+    var productLibraryBusy by remember { mutableStateOf(false) }
     var dashboardSummary by remember { mutableStateOf<JSONObject?>(null) }
     var serverEvents by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var backupPassword by remember { mutableStateOf("") }
@@ -935,8 +940,14 @@ private fun Trend2Browser() {
                 localCursor.optInt("total") + " · الدورة " + localCursor.optLong("cycleCount")
         }
         if (selectedPanelTab == "offers") {
-            // Offline visible-page scans persist batches locally; surface those products before any server check.
-            remoteListings = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
+            // Offline-first: use cached personal products and pending scan results before any server request.
+            val status = if (personalProductsMode == "archived") "archived" else "active"
+            val cached = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, personalProductsMode) }
+            val pending = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
+            remoteListings = mergeLocalPendingListings(cached, pending)
+            val activeCache = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, "active") }
+            savePersonalWidgetSnapshot(context, activeCache)
+            scope.launch { runCatching { refreshTrend2ProductsWidget(context) } }
         }
         if (serverBase.isBlank() || deviceToken.isNullOrBlank() || deviceToken == pairingSyncToken) return@LaunchedEffect
         try {
@@ -960,9 +971,17 @@ private fun Trend2Browser() {
                         localCursor.optInt("total") + " · الدورة " + localCursor.optInt("cycleCount")
                 }
                 "offers" -> {
-                    val remote = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStoreId) }
+                    val status = if (personalProductsMode == "archived") "archived" else "active"
+                    val favorite = personalProductsMode == "favorites"
+                    val remote = withContext(Dispatchers.IO) {
+                        fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, status, favorite)
+                    }
                     val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
                     remoteListings = mergeLocalPendingListings(remote, local)
+                    savePersonalProductsCache(context, selectedStoreId, personalProductsMode, remote)
+                    savePersonalWidgetSnapshot(context, remote)
+                    productLibraryMessage = "تم تحديث مكتبة منتجاتك من سجل الأسعار المؤكد."
+                    scope.launch { runCatching { refreshTrend2ProductsWidget(context) } }
                 }
                 "monitor" -> {
                     val data = withContext(Dispatchers.IO) { fetchDashboardSummary(serverBase, deviceToken!!) }
@@ -1617,48 +1636,195 @@ private fun Trend2Browser() {
                                 }
                             }
                             "offers" -> {
-                                Text("العروض وصور المنتجات", color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("الفحص اليدوي المحلي على الهاتف متاح؛ لا يوجد ماسح سحابي أو عامل جلب صور منشور. النتائج المحلية تبقى ظاهرة حتى المزامنة.", color = Orange, style = MaterialTheme.typography.bodySmall)
-                                OutlinedButton(onClick = {
-                                    scope.launch {
-                                        try {
-                                            val localPending = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStore.id) }
-                                            remoteListings = localPending
-                                            if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
-                                                try {
-                                                    val remote = withContext(Dispatchers.IO) { fetchRemoteListings(serverBase, deviceToken!!, selectedStore.id) }
-                                                    remoteListings = mergeLocalPendingListings(remote, localPending)
-                                                } catch (remoteError: Exception) {
-                                                    updateMessage = "تعذر تحديث الخادم؛ بقيت النتائج المحلية ظاهرة: " + remoteError.message
+                                Text("منتجاتي · سجل الأسعار الشخصي", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("كل منتج محفوظ له سجل مستقل. إزالة المنتج تنقله إلى الأرشيف ولا تمسح الأسعار أو تاريخ التنبيهات.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                                    listOf("active" to "النشطة", "favorites" to "المفضلة", "archived" to "المؤرشفة").forEach { (mode, label) ->
+                                        val selected = personalProductsMode == mode
+                                        OutlinedButton(onClick = {
+                                            personalProductsMode = mode
+                                            scope.launch {
+                                                val cached = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, mode) }
+                                                val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
+                                                remoteListings = mergeLocalPendingListings(cached, local)
+                                                if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
+                                                    productLibraryBusy = true
+                                                    try {
+                                                        val remote = withContext(Dispatchers.IO) {
+                                                            fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
+                                                                if (mode == "archived") "archived" else "active", mode == "favorites")
+                                                        }
+                                                        remoteListings = mergeLocalPendingListings(remote, local)
+                                                        savePersonalWidgetSnapshot(context, remote)
+                                                        refreshTrend2ProductsWidget(context)
+                                                        productLibraryMessage = "تم تحديث قائمة " + label
+                                                    } catch (error: Exception) {
+                                                        productLibraryMessage = "تعذر تحديث المكتبة من الخادم؛ تظهر النسخة المحلية: " + (error.message ?: "خطأ")
+                                                    } finally { productLibraryBusy = false }
                                                 }
                                             }
-                                        } catch (error: Exception) { updateMessage = "تعذر تحديث النتائج: " + error.message }
-                                    }
-                                }, enabled = true, modifier = Modifier.fillMaxWidth()) { Text("تحديث النتائج المحلية / الخادم") }
-                                if (remoteListings.isEmpty()) Text("لا توجد نتائج محفوظة بعد. يمكنك الفحص محليًا دون ربط الخادم؛ ستظهر الدفعات هنا حتى تتم مزامنتها.", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                else if (remoteListings.any { it.optBoolean("localPending", false) }) {
-                                    Text("النتائج المحلية غير مؤكدة بعد؛ ستُرسل للخادم وتخضع للتحقق عند الإقران.", color = Orange, style = MaterialTheme.typography.labelSmall)
-                                }
-                                remoteListings.forEach { item ->
-                                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)), modifier = Modifier.fillMaxWidth()) {
-                                        Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
-                                            val minor = item.optLong("latestPriceMinor", -1L)
-                                            Text(if (minor > 0) (minor / 100.0).toString() + " " + item.optString("currency", "TRY") else "السعر غير متاح", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                            Text(
-                                                when {
-                                                    item.optBoolean("localRejected", false) -> "تم الاحتفاظ بالمنتج محليًا؛ رفض الخادم: " + item.optString("rejectionReason", "غير معروف")
-                                                    item.optBoolean("localPending", false) -> "نتيجة محلية محفوظة · بانتظار المزامنة والتحقق"
-                                                    item.optBoolean("latestConfirmed", false) -> "آخر سعر مؤكد"
-                                                    else -> "لا يوجد سعر مؤكد"
-                                                },
-                                                color = if (item.optBoolean("localPending", false) || item.optBoolean("localRejected", false)) Orange else Muted,
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                            TextButton(onClick = { loadAddress(webView, item.optString("url")) }) { Text("فتح صفحة المنتج") }
-                                            if (item.optString("imageUrl").startsWith("https://")) TextButton(onClick = { loadAddress(webView, item.optString("imageUrl")) }) { Text("فتح الصورة الأصلية") }
+                                        }, modifier = Modifier.weight(1f), colors = if (selected) ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF263B51)) else ButtonDefaults.outlinedButtonColors()) {
+                                            Text(label, style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
+                                }
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        productLibraryBusy = true
+                                        try {
+                                            val cacheMode = personalProductsMode
+                                            val cached = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, cacheMode) }
+                                            val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
+                                            remoteListings = mergeLocalPendingListings(cached, local)
+                                            if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
+                                                val remote = withContext(Dispatchers.IO) {
+                                                    fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
+                                                        if (personalProductsMode == "archived") "archived" else "active", personalProductsMode == "favorites")
+                                                }
+                                                remoteListings = mergeLocalPendingListings(remote, local)
+                                                savePersonalProductsCache(context, selectedStoreId, cacheMode, remote)
+                                                if (cacheMode == "active") {
+                                                    savePersonalWidgetSnapshot(context, remote)
+                                                    refreshTrend2ProductsWidget(context)
+                                                }
+                                            }
+                                            productLibraryMessage = "تم تحديث منتجاتك. يمكنك إضافة أداة Trend2 من قائمة أدوات الشاشة الرئيسية في Android."
+                                        } catch (error: Exception) {
+                                            productLibraryMessage = "تعذر التحديث: " + (error.message ?: "خطأ اتصال")
+                                        } finally { productLibraryBusy = false }
+                                    }
+                                }, enabled = true, modifier = Modifier.fillMaxWidth()) { Text("تحديث النتائج المحلية / الخادم") }
+                                Text(productLibraryMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                if (deviceToken.isNullOrBlank()) Text("اربط الجهاز بالخادم لمزامنة الأرشيف وسجل الأسعار بين الهاتف وتيليجرام. تبقى نتائج الفحص المحلي ظاهرة هنا.", color = Orange, style = MaterialTheme.typography.labelSmall)
+                                if (remoteListings.isEmpty()) Text(
+                                    if (personalProductsMode == "archived") "لا توجد منتجات مؤرشفة." else "لا توجد منتجات في هذه القائمة بعد. ستضاف المنتجات التي يكتشفها الماسح تلقائيًا.",
+                                    color = Muted, style = MaterialTheme.typography.bodySmall)
+                                remoteListings.forEach { item ->
+                                    val listingKey = item.optString("listingKey")
+                                    val currentMinor = item.optLong("latestPriceMinor", -1L)
+                                    val previousMinor = item.optLong("previousPriceMinor", -1L)
+                                    val referenceMinor = item.optLong("referencePriceMinor", -1L)
+                                    val discount = when {
+                                        item.optDouble("advertisedDiscountPercent", -1.0) in 1.0..100.0 -> item.optDouble("advertisedDiscountPercent")
+                                        item.optDouble("calculatedDiscountPercent", -1.0) in 1.0..100.0 -> item.optDouble("calculatedDiscountPercent")
+                                        else -> -1.0
+                                    }
+                                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)), modifier = Modifier.fillMaxWidth()) {
+                                        Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
+                                            Text(if (currentMinor > 0) String.format(java.util.Locale.US, "السعر الحالي: %.2f %s", currentMinor / 100.0, item.optString("currency", "TRY")) else "السعر غير متاح", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                                            if (previousMinor > 0) Text(String.format(java.util.Locale.US, "السعر السابق: %.2f %s", previousMinor / 100.0, item.optString("currency", "TRY")), color = Muted, style = MaterialTheme.typography.bodySmall)
+                                            if (referenceMinor > currentMinor && currentMinor > 0) Text(String.format(java.util.Locale.US, "السعر الأصلي: %.2f %s", referenceMinor / 100.0, item.optString("currency", "TRY")), color = Muted, style = MaterialTheme.typography.bodySmall)
+                                            if (discount > 0) Text("نسبة الخصم المؤكدة: " + String.format(java.util.Locale.US, "%.1f", discount) + "%", color = Color(0xFF4ADE80), style = MaterialTheme.typography.bodySmall)
+                                            val discovered = item.optString("firstSeenAt").replace('T', ' ').take(16)
+                                            val lastObserved = item.optString("latestObservedAt").replace('T', ' ').take(16)
+                                            Text("تاريخ الاكتشاف: " + if (discovered.isBlank()) "غير متاح" else discovered, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                            Text("آخر تحديث للسعر: " + if (lastObserved.isBlank()) item.optString("observedAt", "غير متاح") else lastObserved, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                            Text(when {
+                                                item.optBoolean("localRejected", false) -> "محفوظ محليًا · رفض الخادم: " + item.optString("rejectionReason", "غير معروف")
+                                                item.optBoolean("localPending", false) -> "نتيجة محلية بانتظار التحقق والمزامنة"
+                                                item.optBoolean("latestConfirmed", false) -> "سعر مؤكد · دورة تنبيه " + item.optInt("alertCycleNumber", 0) + " · " + item.optString("alertCyclePhase", "غير مسلحة")
+                                                else -> "السعر غير مؤكد؛ لا يُستخدم لإرسال تنبيه"
+                                            }, color = if (item.optBoolean("latestConfirmed", false)) Muted else Orange, style = MaterialTheme.typography.labelSmall)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                                TextButton(onClick = { loadAddress(webView, item.optString("url")) }, modifier = Modifier.weight(1f)) { Text("فتح المنتج", style = MaterialTheme.typography.labelSmall) }
+                                                TextButton(onClick = {
+                                                    scope.launch {
+                                                        if (listingKey.isBlank() || deviceToken.isNullOrBlank() || serverBase.isBlank()) {
+                                                            productLibraryMessage = "يجب إقران الجهاز لفتح سجل الأسعار المؤكد."
+                                                        } else try {
+                                                            val rows = withContext(Dispatchers.IO) { fetchPersonalPriceHistory(serverBase, deviceToken!!, listingKey, 180) }
+                                                            productHistoryListing = item
+                                                            productHistoryRows = rows
+                                                        } catch (error: Exception) { productLibraryMessage = "تعذر تحميل التاريخ: " + (error.message ?: "خطأ") }
+                                                    }
+                                                }, modifier = Modifier.weight(1f)) { Text("سجل الأسعار", style = MaterialTheme.typography.labelSmall) }
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                                if (listingKey.isNotBlank() && !deviceToken.isNullOrBlank() && !serverBase.isBlank()) {
+                                                    OutlinedButton(onClick = {
+                                                        scope.launch {
+                                                            try {
+                                                                val updated = withContext(Dispatchers.IO) { updatePersonalListing(serverBase, deviceToken!!, listingKey,
+                                                                    JSONObject().put("favorite", !item.optBoolean("favorite", false))) }
+                                                                productLibraryMessage = if (updated) "تم تحديث المفضلة." else "تعذر تحديث المفضلة."
+                                                                val latest = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
+                                                                    if (personalProductsMode == "archived") "archived" else "active", personalProductsMode == "favorites") }
+                                                                remoteListings = latest
+                                                                savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest)
+                                                                val activeRows = if (personalProductsMode == "active") latest else withContext(Dispatchers.IO) {
+                                                                    fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", false)
+                                                                }
+                                                                if (personalProductsMode != "active") savePersonalProductsCache(context, selectedStoreId, "active", activeRows)
+                                                                savePersonalWidgetSnapshot(context, activeRows)
+                                                                refreshTrend2ProductsWidget(context)
+                                                            } catch (error: Exception) { productLibraryMessage = "تعذر تحديث المفضلة: " + (error.message ?: "خطأ") }
+                                                        }
+                                                    }, modifier = Modifier.weight(1f)) { Text(if (item.optBoolean("favorite", false)) "إزالة المفضلة" else "إضافة للمفضلة", style = MaterialTheme.typography.labelSmall) }
+                                                    OutlinedButton(onClick = {
+                                                        scope.launch {
+                                                            try {
+                                                                val target = if (personalProductsMode == "archived") "active" else "archived"
+                                                                withContext(Dispatchers.IO) { updatePersonalListing(serverBase, deviceToken!!, listingKey, JSONObject().put("status", target)) }
+                                                                remoteListings = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, target, false) }
+                                                                savePersonalProductsCache(context, selectedStoreId, target, remoteListings)
+                                                                val activeRows = if (target == "active") remoteListings else withContext(Dispatchers.IO) {
+                                                                    fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", false)
+                                                                }
+                                                                if (target == "archived") savePersonalProductsCache(context, selectedStoreId, "active", activeRows)
+                                                                savePersonalWidgetSnapshot(context, activeRows)
+                                                                refreshTrend2ProductsWidget(context)
+                                                                productLibraryMessage = if (target == "archived") "نُقل المنتج إلى الأرشيف وأُوقفت تنبيهاته؛ تاريخه محفوظ." else "تمت استعادة المنتج إلى القائمة النشطة؛ التنبيهات تبقى متوقفة حتى تفعيلها يدويًا."
+                                                            } catch (error: Exception) { productLibraryMessage = "تعذر تغيير حالة المنتج: " + (error.message ?: "خطأ") }
+                                                        }
+                                                    }, modifier = Modifier.weight(1f)) { Text(if (personalProductsMode == "archived") "استعادة" else "إزالة إلى الأرشيف", style = MaterialTheme.typography.labelSmall) }
+                                                }
+                                            }
+                                            if (listingKey.isNotBlank() && !deviceToken.isNullOrBlank() && !serverBase.isBlank() && personalProductsMode != "archived") {
+                                                OutlinedButton(onClick = {
+                                                    scope.launch {
+                                                        try {
+                                                            val nextEnabled = !item.optBoolean("alertsEnabled", true)
+                                                            val updated = withContext(Dispatchers.IO) { updatePersonalListing(serverBase, deviceToken!!, listingKey,
+                                                                JSONObject().put("alertsEnabled", nextEnabled)) }
+                                                            if (!updated) error("PERSONAL_ALERT_SETTING_NOT_SAVED")
+                                                            val latest = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", personalProductsMode == "favorites") }
+                                                            remoteListings = latest
+                                                            savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest)
+                                                            if (personalProductsMode == "active") {
+                                                                savePersonalWidgetSnapshot(context, latest)
+                                                                refreshTrend2ProductsWidget(context)
+                                                            }
+                                                            productLibraryMessage = if (nextEnabled) "تم تفعيل تنبيه هذا المنتج." else "تم إيقاف تنبيه هذا المنتج؛ سجل الأسعار محفوظ."
+                                                        } catch (error: Exception) {
+                                                            productLibraryMessage = "تعذر تغيير التنبيه: " + (error.message ?: "خطأ")
+                                                        }
+                                                    }
+                                                }, modifier = Modifier.fillMaxWidth()) {
+                                                    Text(if (item.optBoolean("alertsEnabled", true)) "إيقاف تنبيه هذا المنتج" else "تفعيل تنبيه هذا المنتج", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (productHistoryListing != null) {
+                                    AlertDialog(
+                                        onDismissRequest = { productHistoryListing = null; productHistoryRows = emptyList() },
+                                        title = { Text("سجل أسعار المنتج") },
+                                        text = {
+                                            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                Text(productHistoryListing?.optString("title", "المنتج") ?: "المنتج", fontWeight = FontWeight.Bold)
+                                                if (productHistoryRows.isEmpty()) Text("لا توجد ملاحظات أسعار محفوظة خلال الفترة المحددة.", color = Muted)
+                                                productHistoryRows.asReversed().forEach { observation ->
+                                                    val amount = observation.optLong("priceMinor", 0L) / 100.0
+                                                    Text(String.format(java.util.Locale.US, "%.2f %s", amount, observation.optString("currency", "TRY")), color = if (observation.optBoolean("confirmed", false)) Color(0xFF4ADE80) else Orange)
+                                                    Text(observation.optString("observedAt").replace('T', ' ').take(16) + if (observation.optBoolean("confirmed", false)) " · مؤكد" else " · غير مؤكد", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                                    HorizontalDivider(color = Color(0xFF34445A))
+                                                }
+                                            }
+                                        },
+                                        confirmButton = { TextButton(onClick = { productHistoryListing = null; productHistoryRows = emptyList() }) { Text("إغلاق") } }
+                                    )
                                 }
                             }
                             "monitor" -> {
@@ -2721,6 +2887,27 @@ private fun fetchRemoteListings(base: String, token: String, storeId: String): L
     val response = apiRequest(base, "/api/v1/listings?storeId=$encodedStore&limit=100", "GET", token)
     val array = response.optJSONArray("listings") ?: return emptyList()
     return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+}
+
+private fun fetchPersonalListings(base: String, token: String, storeId: String, status: String, favorite: Boolean): List<JSONObject> {
+    val encodedStore = java.net.URLEncoder.encode(storeId, "UTF-8")
+    val safeStatus = if (status in setOf("active", "archived", "all")) status else "active"
+    val suffix = if (favorite) "&favorite=true" else ""
+    val response = apiRequest(base, "/api/v1/my-products?storeId=$encodedStore&status=$safeStatus&limit=100$suffix", "GET", token)
+    val array = response.optJSONArray("listings") ?: return emptyList()
+    return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+}
+
+private fun fetchPersonalPriceHistory(base: String, token: String, listingKey: String, days: Int): List<JSONObject> {
+    val encodedKey = java.net.URLEncoder.encode(listingKey, "UTF-8").replace("+", "%20")
+    val response = apiRequest(base, "/api/v1/my-products/$encodedKey/history?days=${days.coerceIn(1,3650)}&limit=500", "GET", token)
+    val array = response.optJSONArray("history") ?: return emptyList()
+    return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+}
+
+private fun updatePersonalListing(base: String, token: String, listingKey: String, patch: JSONObject): Boolean {
+    val encodedKey = java.net.URLEncoder.encode(listingKey, "UTF-8").replace("+", "%20")
+    return apiRequest(base, "/api/v1/my-products/$encodedKey", "PATCH", token, patch).optBoolean("ok", false)
 }
 
 private fun fetchDashboardSummary(base: String, token: String): JSONObject =

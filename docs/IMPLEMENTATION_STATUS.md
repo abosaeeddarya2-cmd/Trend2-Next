@@ -1,6 +1,6 @@
 # Trend2 Next — implementation and verification status
 
-Updated: 2026-12-20 — manual Trendyol scanner hardening, structured diagnostics, and compact UI/icon work in progress; live-device and scheduled operation remain pending
+Updated: 2026-12-21 — personal product library, archive-preserving price history, repeat-alert cycles and Android home-screen widget added to source; CI and device verification pending
 
 This status separates source implementation, automated checks, build artifacts, deployment, and physical-device verification. A source-level PASS does not prove a live production service.
 
@@ -26,7 +26,7 @@ This status separates source implementation, automated checks, build artifacts, 
 | Trendyol scanner | PARTIAL — MANUAL VISIBLE-PAGE ANDROID / NOT PRODUCTION-READY | Deduplicated product anchors, multi-level card fallback, currency-bearing price fallback, bounded late-card retries, extraction failure samples, local-first acknowledged batches, Worker rejection events and per-device diagnostics are implemented in source. Live Trendyol DOM/device verification remains NOT RUN. It is not a server-side or scheduled runner. |
 | Amazon TR / Hepsiburada / Teknosa / MediaMarkt scanners | NOT IMPLEMENTED / NOT READY | Source approval and dedicated adapters/fixtures/live checks are absent. |
 | Production product image worker | NOT IMPLEMENTED | UI shows real stored image URLs if present; no server image-fetch worker exists. |
-| Price-history drop alerts | PARTIAL — TRENDYOL MANUAL FLOW | Confirmed same-offer price history is compared with latest/highest baseline, bounded to at most two D1 history rows per listing; no scheduled cycle or all-store alerts. |
+| Price-history drop alerts | PARTIAL — TRENDYOL MANUAL FLOW | Confirmed same-offer price history is compared with latest/highest baseline; unchanged snapshots are sparse (at most one every six hours) and changed prices are retained. Personal history returns up to 500 observations for a requested window. No scheduled cycle or all-store alerts. |
 | Saved-link once/continuous rotation | IMPLEMENTED IN SOURCE / NOT DEVICE-TESTED | On confirmed end-of-page, Android can advance from the current URL, open the next enabled saved link and restart the visible scanner. Once stops at wrap; continuous waits scanIntervalMinutes between cycles. |
 | Server-side scheduler / background / 24×7 runner | NOT IMPLEMENTED | No SCAN_QUEUE server runner or Android foreground service is enabled; cycles stop when the app/page is hidden or the process is stopped. |
 | Physical-device, battery, Doze and long-run tests | NOT RUN | Requires deployed Cloudflare environment and physical Android device. |
@@ -92,3 +92,13 @@ No store can become SCAN_READY merely by changing a UI setting. A reviewed adapt
 - The source, Worker/server package, Android JVM unit tests, APK build, and v2 signature checks all passed.
 - Outstanding external verification: physical handset/UI and WebView behavior; Android file-picker backup/restore; Cloudflare staging + remote D1; live Telegram bot/webhook. Do not mark these PASS until actually performed.
 - Signing caveat: this debug APK was signed with a different ephemeral debug certificate than the earlier debug APK, so it cannot update that previous installation in place. Do not ask the user to uninstall before data export. A stable release signing keystore must be configured before release distribution.
+
+
+## 2026-12-21 — Personal products and home-screen widget
+
+- Added D1 migration `0009_personal_products_and_alert_cycles.sql` for owner-scoped product state, one active alert-cycle state per owner/listing, and immutable alert history per cycle.
+- Added authenticated `/api/v1/my-products`, `/api/v1/my-products/{listingKey}/history`, and PATCH `/api/v1/my-products/{listingKey}` routes. Archiving is non-destructive and disables notifications; restore leaves them disabled until the owner opts in again.
+- Added core alert-cycle logic: first qualifying notification once; re-arm after a confirmed rise (default 2%); repeat only after a later qualifying drop of at least 2% from the post-rise peak. Per-cycle outbox idempotency prevents repeat notifications from duplicate batches.
+- Android Offers section now exposes personal active, favorite and archived lists, detailed price evidence, discovery and observation timestamps, price history, favorites, archive/restore and per-product notification controls.
+- Added Glance Android home-screen widget with a bounded local snapshot of up to three active, confirmed products. It refreshes from app activity/list refresh; it does not scan a retailer or promise background/24×7 updates.
+- Verification before GitHub CI: Node/Worker suite, SQLite migrations, Android source contracts and control-center contracts are run locally. Android Gradle compilation and artifact signature are pending GitHub Actions; physical device and live Cloudflare/Telegram checks remain external gates.

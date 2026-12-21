@@ -17,6 +17,9 @@ launcher_icon = Path("apps/android/app/src/main/res/mipmap-anydpi-v26/ic_launche
 launcher_foreground = Path("apps/android/app/src/main/res/drawable/trend2_next_icon_foreground.xml").read_text(encoding="utf-8")
 launcher_background = Path("apps/android/app/src/main/res/drawable/trend2_next_icon_background.xml").read_text(encoding="utf-8")
 build = Path("apps/android/app/build.gradle.kts").read_text(encoding="utf-8")
+widget = Path("apps/android/app/src/main/java/com/trend2/app/Trend2ProductsWidget.kt").read_text(encoding="utf-8")
+product_cache = Path("apps/android/app/src/main/java/com/trend2/app/PersonalProductsCache.kt").read_text(encoding="utf-8")
+widget_info = Path("apps/android/app/src/main/res/xml/trend2_products_widget_info.xml").read_text(encoding="utf-8")
 wrangler = Path("apps/worker/wrangler.toml").read_text(encoding="utf-8")
 checks = {
     "remote_settings_are_parsed_without_local_override": "profileFromJson(array.getJSONObject(i), null)" in source,
@@ -172,6 +175,15 @@ checks = {
 
     "remote_panel_position_reset_is_applied_once": "resetPanelPositionAt" in source and "lastRemotePanelResetAt" in source and "panelLeftDp = 12f" in source,
     "remote_panel_dimensions_can_be_explicitly_pulled_without_overwriting_local_resize": "forcePanelDimensions" in source and "panelDimensionsCustomized" in source,
+    "android_personal_products_uses_owner_scoped_api_and_offline_cache": '"/api/v1/my-products?storeId=' in source and "loadPersonalProductsCache" in source and "savePersonalProductsCache" in source,
+    "android_personal_products_displays_current_previous_reference_and_dates": all(value in source for value in ("السعر الحالي:", "السعر السابق:", "السعر الأصلي:", "تاريخ الاكتشاف:", "آخر تحديث للسعر:")),
+    "android_personal_products_supports_favorite_archive_restore_and_alert_toggle": all(value in source for value in ("favorite", "إزالة إلى الأرشيف", "استعادة", "alertsEnabled", "إيقاف تنبيه هذا المنتج", "تفعيل تنبيه هذا المنتج")),
+    "android_personal_product_history_reads_owner_history_endpoint": "fetchPersonalPriceHistory" in source and '"/api/v1/my-products/$encodedKey/history' in source and "productHistoryRows" in source,
+    "android_widget_uses_glance_and_has_receiver": "GlanceAppWidgetReceiver" in widget and "class Trend2ProductsWidget" in widget and "refreshTrend2ProductsWidget" in widget,
+    "android_widget_shows_only_active_confirmed_bounded_snapshot": 'it.optString("status", "active") == "active"' in widget and 'it.optBoolean("latestConfirmed", false)' in widget and ".take(3)" in widget,
+    "android_widget_is_declared_as_home_screen_widget": "Trend2ProductsWidgetReceiver" in manifest and 'android:resource="@xml/trend2_products_widget_info"' in manifest and 'android:widgetCategory="home_screen"' in widget_info,
+    "android_widget_refresh_is_foreground_triggered_not_claimed_as_scanner": "updatePeriodMillis=\"0\"" in widget_info and "updateAll(context)" in widget,
+    "android_widget_dependency_and_product_cache_are_bounded": "androidx.glance:glance-appwidget:1.1.1" in build and "MAX_ROWS = 200" in product_cache,
 
 }
 failed = [name for name, ok in checks.items() if not ok]

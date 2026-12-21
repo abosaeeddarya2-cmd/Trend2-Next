@@ -285,36 +285,65 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
         stored: 0, qualified: 0, rejected: rejected.slice(0, 25), parseDiagnostics } });
     return response({ ok: true, received: body.items.length, stored: 0, qualified: 0, enqueued: 0, rejected, parseDiagnostics });
   }
-  const persisted = await repository.persistScannedObservations(rows);
+  const persisted = await repository.persistScannedObservations(rows, actor.userId);
   if (!persisted.ok) return response({ ok: false, error: persisted.error || 'SCAN_PERSIST_FAILED' }, 500);
-  const quiet = isQuietHours(store.settings); let enqueued = 0; let queuePending = 0; let suppressed = 0;
+  const quiet = isQuietHours(store.settings); let enqueued = 0; let queuePending = 0; let suppressed = 0; let cycleSuppressed = 0;
+  const dealByListingKey = new Map(deals.map((deal) => [deal.listingKey, deal]));
+  const cycleDecisions = new Map();
+  const supportsAlertCycles = typeof repository.observeAlertCycle === 'function';
+  for (const row of rows) {
+    const candidate = dealByListingKey.get(row.listingKey);
+    const notificationsEnabled = store.settings.notificationsEnabled !== false && !quiet;
+    const decision = supportsAlertCycles
+      ? await repository.observeAlertCycle({
+          ownerTelegramId: actor.userId,
+          listingKey: row.listingKey,
+          priceMinor: row.currentPriceMinor,
+          observedAt: row.observedAt,
+          qualifying: Boolean(candidate && notificationsEnabled),
+          rearmRisePercent: Number(store.settings.alertRearmRisePercent ?? 2),
+          repeatDropPercent: Number(store.settings.alertRepeatDropPercent ?? 2),
+        })
+      : { action: candidate && notificationsEnabled ? 'send' : 'ignore', cycleNumber: 1 };
+    cycleDecisions.set(row.listingKey, decision);
+  }
   if (store.settings.notificationsEnabled !== false) {
     for (const deal of deals) {
+      const decision = cycleDecisions.get(deal.listingKey);
       if (quiet) { suppressed++; continue; }
+      if (decision?.action !== 'send') { cycleSuppressed++; continue; }
       const evidence = deal.evidence;
       const isPriceDrop = deal.alertType === 'PRICE_DROP';
       const percent = Math.floor(isPriceDrop ? deal.qualification.percentDrop : (deal.qualification.thresholdPercent ?? deal.qualification.calculatedDiscountPercent));
       const referencePriceMinor = isPriceDrop ? deal.qualification.baselinePriceMinor : evidence.referencePriceMinor;
-      const fingerprint = await sha256Hex(['trendyol-visible-deal', deal.alertType, deal.listingKey, evidence.currentPriceMinor, referencePriceMinor, percent].join('|'));
+      const cycleNumber = decision.cycleNumber ?? 1;
+      const fingerprint = await sha256Hex(['trend2-alert-cycle', actor.userId, deal.listingKey, cycleNumber].join('|'));
       const chatId = String(env.TELEGRAM_CHAT_ID || actor.userId || '');
       const payload = { chatId, title: evidence.title, storeName: 'Trendyol',
-        alertType: deal.alertType,
+        alertType: deal.alertType, alertCycleNumber: cycleNumber,
         currentPrice: formatTryMinor(evidence.currentPriceMinor), previousPrice: formatTryMinor(referencePriceMinor),
         discountPercent: isPriceDrop ? null : percent,
-        priceDropPercent: isPriceDrop ? percent : null,
+        dropPercent: isPriceDrop ? percent : null,
         productUrl: evidence.productUrl,
-        text: (isPriceDrop ? '📉 Trendyol — هبوط سعر مؤكد ' : '🔥 Trendyol — خصم مؤكد ') + percent + '%\n' + evidence.title +
+        text: (cycleNumber > 1 ? '🔁 Trendyol — عودة انخفاض السعر ' : (isPriceDrop ? '📉 Trendyol — هبوط سعر مؤكد ' : '🔥 Trendyol — خصم مؤكد ')) + percent + '%\n' + evidence.title +
           '\nالسعر الحالي: ' + formatTryMinor(evidence.currentPriceMinor) +
-          '\nالسعر المرجعي: ' + formatTryMinor(referencePriceMinor) + '\n' + evidence.productUrl };
+          '\nالسعر المرجعي: ' + formatTryMinor(referencePriceMinor) + '\nتاريخ الاكتشاف: ' + evidence.observedAt + '\n' + evidence.productUrl };
       const queued = await enqueueQualifiedAlert(repository, env.DELIVERY_QUEUE, { eventId: 'trendyol_' + fingerprint,
         idempotencyKey: 'trendyol_' + fingerprint, listingKey: deal.listingKey, payload });
+      if (queued.persisted && supportsAlertCycles && typeof repository.commitAlertCycle === 'function') {
+        const committed = await repository.commitAlertCycle({ ownerTelegramId: actor.userId, listingKey: deal.listingKey,
+          priceMinor: evidence.currentPriceMinor, cycleNumber, observedAt: evidence.observedAt,
+          alertType: deal.alertType, referencePriceMinor });
+        if (!committed.ok && typeof repository.recordEvent === 'function') await repository.recordEvent({ actorId: actor.userId, component: 'alerts', severity: 'error',
+          eventType: 'alert.cycle.commit_failed', details: { listingKey: deal.listingKey, cycleNumber, error: committed.error } });
+      }
       if (queued.queued) enqueued++; else if (queued.persisted) queuePending++;
     }
   } else suppressed = deals.length;
   await repository.recordEvent({ actorId: actor.userId, component: 'scanner', eventType: 'trendyol.visible_batch.persisted',
     details: { sessionId: body.sessionId, received: body.items.length, extractedCount: Number(body.extractedCount) || 0,
       stored: rows.length, observationsInserted: persisted.observationsInserted, qualified: deals.length, enqueued, queuePending,
-      quietHoursSuppressed: suppressed, rejected: rejected.slice(0, 25), rejectedCount: rejected.length, parseDiagnostics } });
+      quietHoursSuppressed: suppressed, alertCycleSuppressed: cycleSuppressed, rejected: rejected.slice(0, 25), rejectedCount: rejected.length, parseDiagnostics } });
   const completed = await repository.markVisibleScanBatchCompleted({ sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, payloadHash });
   if (!completed.ok) return response({ ok: false, error: completed.error }, 500);
   return response({ ok: true, sessionId: body.sessionId, received: body.items.length, stored: rows.length,
@@ -557,6 +586,39 @@ export function createHandler({ repository, authorize }) {
       }
       if (url.pathname === '/api/v1/dashboard/summary' && request.method === 'GET') {
         return response({ ok: true, summary: await repository.dashboardSummary() });
+      }
+      if (url.pathname === '/api/v1/my-products' && request.method === 'GET') {
+        const storeId = url.searchParams.get('storeId');
+        if (storeId && !/^[a-z][a-z0-9_]{2,39}$/.test(storeId)) return response({ ok: false, error: 'INVALID_STORE_ID' }, 400);
+        const status = url.searchParams.get('status') || 'active';
+        if (!['active','archived','all'].includes(status)) return response({ ok: false, error: 'PERSONAL_LISTING_STATUS_INVALID' }, 400);
+        const favoriteRaw = url.searchParams.get('favorite');
+        if (favoriteRaw != null && !['true','false'].includes(favoriteRaw)) return response({ ok: false, error: 'PERSONAL_LISTING_FAVORITE_INVALID' }, 400);
+        const favorite = favoriteRaw == null ? null : favoriteRaw === 'true';
+        const listings = await repository.listPersonalListings(actor.userId, { storeId, status, favorite, limit: url.searchParams.get('limit') });
+        return response({ ok: true, listings, generatedAt: new Date().toISOString() });
+      }
+      const personalHistoryRoute = url.pathname.match(/^\/api\/v1\/my-products\/([^/]+)\/history$/);
+      if (personalHistoryRoute && request.method === 'GET') {
+        let listingKey;
+        try { listingKey = decodeURIComponent(personalHistoryRoute[1]); } catch { return response({ ok: false, error: 'LISTING_KEY_INVALID' }, 400); }
+        if (listingKey.length > 1024) return response({ ok: false, error: 'LISTING_KEY_INVALID' }, 400);
+        const history = await repository.getPersonalPriceHistory(actor.userId, listingKey, {
+          days: url.searchParams.get('days'), limit: url.searchParams.get('limit'),
+        });
+        return history == null ? response({ ok: false, error: 'PERSONAL_LISTING_NOT_FOUND' }, 404) : response({ ok: true, history });
+      }
+      const personalProductRoute = url.pathname.match(/^\/api\/v1\/my-products\/([^/]+)$/);
+      if (personalProductRoute && request.method === 'PATCH') {
+        let listingKey;
+        try { listingKey = decodeURIComponent(personalProductRoute[1]); } catch { return response({ ok: false, error: 'LISTING_KEY_INVALID' }, 400); }
+        if (listingKey.length > 1024) return response({ ok: false, error: 'LISTING_KEY_INVALID' }, 400);
+        const body = await readJson(request, 4096);
+        const result = await repository.updatePersonalListing(actor.userId, listingKey, body);
+        if (!result.ok) return response(result, result.error === 'PERSONAL_LISTING_NOT_FOUND' ? 404 : 400);
+        await repository.recordEvent({ actorId: actor.userId, component: 'personal-products', eventType: 'personal_listing.updated',
+          details: { listingKey, patch: Object.keys(body) } });
+        return response(result);
       }
       if (url.pathname === '/api/v1/listings' && request.method === 'GET') {
         const storeId = url.searchParams.get('storeId');
