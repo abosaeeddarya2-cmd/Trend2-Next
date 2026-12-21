@@ -294,3 +294,9 @@
 
 - The first Gradle/KSP run exposed a pre-existing unmatched block-comment terminator (`*/`) at the end of the local listing merge helper. The file contained no corresponding block-comment opening.
 - Removed the stray terminator on the integration branch. This is a source syntax fix, not yet a successful compile; the integration PR CI must verify KSP, unit tests and APK assembly on the exact resulting commit.
+
+## 2026-12-21 — Room legacy cache migration Kotlin compile fix
+
+- The merged PR #2 + PR #3 Android build exposed a Kotlin compile error in the legacy SharedPreferences cache import loop: `cacheRows` is a Map, but the code invoked `forEachIndexed` on the Map and destructured a pair, which prevented Kotlin from resolving lambda types. Its early-return label also targeted a non-existent `forEach` lambda.
+- Changed the loop to iterate explicitly over `cacheRows.entries`, reading `entry.key` and `entry.value`, and corrected the early return to `return@forEachIndexed`.
+- Added a static contract for the exact iteration and return-label pattern. Rebuild and the Room migration tests are still required; no APK is approved from this source fix alone.
