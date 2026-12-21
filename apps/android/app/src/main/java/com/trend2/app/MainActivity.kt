@@ -2866,6 +2866,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         saveBrowserLog(context, emptyList(), null)
                         scannerDiagnosticLogs = emptyList()
                         clearScannerDiagnosticLogs(context)
+                        imageLoadLogs = emptyList()
+                        clearImageLoadDiagnostics(context)
                     },
                     onDismiss = { showLogsSheet = false }
                 )
@@ -3201,6 +3203,12 @@ private fun saveImageLoadDiagnostic(context: Context, current: List<String>, det
         .putString("image_load_diagnostics", org.json.JSONArray(next).toString())
         .apply()
     return next
+}
+
+private fun clearImageLoadDiagnostics(context: Context) {
+    context.getSharedPreferences("trend2_browser_state", 0).edit()
+        .putString("image_load_diagnostics", "[]")
+        .apply()
 }
 
 private fun buildDiagnosticExport(
