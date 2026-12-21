@@ -7,10 +7,15 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -21,6 +26,8 @@ internal object Trend2NewProductNotifications {
     private const val PENDING_KEY = "pending_new_products_json"
     private const val RECENTLY_NOTIFIED_KEY = "recent_local_notified_listing_keys"
     private const val CHANNEL_ID = "trend2_personal_product_updates"
+    private const val SUMMARY_NOTIFICATION_ID = 22010
+    private const val NOTIFICATION_GROUP = "trend2_discovered_products"
     private const val MAX_PENDING = 40
     private const val MAX_SUMMARIES = 5
 
@@ -58,57 +65,156 @@ internal object Trend2NewProductNotifications {
 
     /** Keeps unsent discoveries until Android grants permission and the channel is not blocked. */
     fun flushPending(context: Context): Boolean {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val appContext = context.applicationContext
+        val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!prefs.getBoolean("enabled", true)) return false
         val pending = runCatching { JSONArray(prefs.getString(PENDING_KEY, "[]")) }.getOrNull() ?: JSONArray()
         if (pending.length() == 0) return true
 
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "تنبيهات المنتجات والأسعار", NotificationManager.IMPORTANCE_DEFAULT)
             )
             if (manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         }
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) return false
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(
-                context, Manifest.permission.POST_NOTIFICATIONS
+                appContext, Manifest.permission.POST_NOTIFICATIONS
             ) != PackageManager.PERMISSION_GRANTED) return false
 
-        val summaries = ArrayList<String>(MAX_SUMMARIES)
-        for (index in 0 until minOf(pending.length(), MAX_SUMMARIES)) {
-            val item = pending.optJSONObject(index) ?: continue
-            val title = item.optString("title").ifBlank { "منتج جديد" }.take(80)
-            val priceMinor = item.optLong("currentPriceMinor", 0L)
-            val currency = item.optString("currency", "TRY")
-            val price = if (priceMinor > 0L) String.format(Locale.US, "%.2f %s", priceMinor / 100.0, currency)
-                else "السعر غير متاح"
-            summaries += "• $title — $price"
+        val items = (0 until pending.length()).mapNotNull { pending.optJSONObject(it) }
+        if (items.isEmpty()) {
+            prefs.edit().remove(PENDING_KEY).commit()
+            return true
         }
-        val count = pending.length()
-        val intent = Intent(context, MainActivity::class.java).apply {
+        val intent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingIntent = PendingIntent.getActivity(
-            context, 22010, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            appContext, SUMMARY_NOTIFICATION_ID, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
-            .setContentTitle("Trend2: تم العثور على منتجات جديدة")
-            .setContentText("تم اكتشاف $count منتج جديد أثناء الفحص")
-            .setStyle(NotificationCompat.BigTextStyle().bigText(summaries.joinToString("\n")))
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
-        return try {
-            NotificationManagerCompat.from(context).notify(
-                (System.currentTimeMillis() % 100_000L).toInt() + 22_000, notification
+        val summaryLines = items.take(MAX_SUMMARIES).map(::formatProductSummary)
+        val summaryStyle = NotificationCompat.InboxStyle()
+        summaryLines.forEach { summaryStyle.addLine(it) }
+        summaryStyle.setSummaryText("Trend2 · ${items.size} منتجًا جديدًا")
+        try {
+            NotificationManagerCompat.from(appContext).notify(
+                SUMMARY_NOTIFICATION_ID,
+                NotificationCompat.Builder(appContext, CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+                    .setContentTitle("Trend2: تم العثور على ${items.size} منتجات جديدة")
+                    .setContentText("افتح الإشعارات لعرض صورة وسعر كل منتج")
+                    .setStyle(summaryStyle)
+                    .setGroup(NOTIFICATION_GROUP)
+                    .setGroupSummary(true)
+                    .setContentIntent(pendingIntent)
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setOnlyAlertOnce(true)
+                    .build()
             )
+            items.forEach { item ->
+                val listingKey = item.optString("listingKey")
+                val title = item.optString("title").ifBlank { "منتج جديد" }.take(64)
+                val content = formatProductContent(item)
+                val notificationId = notificationIdFor(listingKey)
+                val child = NotificationCompat.Builder(appContext, CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+                    .setContentTitle("Trend2 · $title")
+                    .setContentText(content)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(formatProductSummary(item)))
+                    .setGroup(NOTIFICATION_GROUP)
+                    .setContentIntent(pendingIntent)
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setOnlyAlertOnce(true)
+                    .build()
+                NotificationManagerCompat.from(appContext).notify(notificationId, child)
+                val imageUrl = item.optString("imageUrl").takeIf { it.isNotBlank() }
+                if (imageUrl != null) {
+                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                        val bitmap = Trend2ProductImages.load(imageUrl) ?: return@launch
+                        val imageNotification = buildPictureNotification(
+                            appContext, pendingIntent, title, content, formatProductSummary(item), bitmap
+                        )
+                        runCatching { NotificationManagerCompat.from(appContext).notify(notificationId, imageNotification) }
+                    }
+                }
+            }
             prefs.edit().remove(PENDING_KEY).commit()
         } catch (_: SecurityException) {
-            false
+            return false
         }
+        return true
+    }
+
+    private fun notificationIdFor(listingKey: String): Int {
+        val stableHash = (listingKey.ifBlank { "trend2-new-product" }).hashCode() and 0x7fffffff
+        return 30_000 + (stableHash % 100_000_000)
+    }
+
+    private fun buildPictureNotification(
+        context: Context,
+        pendingIntent: PendingIntent,
+        title: String,
+        content: String,
+        summary: String,
+        bitmap: Bitmap
+    ) = NotificationCompat.Builder(context, CHANNEL_ID)
+        .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+        .setContentTitle("Trend2 · $title")
+        .setContentText(content)
+        .setLargeIcon(bitmap)
+        .setStyle(NotificationCompat.BigPictureStyle()
+            .bigPicture(bitmap)
+            .bigLargeIcon(bitmap)
+            .setBigContentTitle("Trend2 · $title")
+            .setSummaryText(summary))
+        .setContentIntent(pendingIntent)
+        .setAutoCancel(true)
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .setGroup(NOTIFICATION_GROUP)
+        .setOnlyAlertOnce(true)
+        .build()
+
+    private fun visibleDiscount(item: JSONObject): Double {
+        val direct = item.optDouble("discountPercent", -1.0)
+        if (direct in 1.0..100.0) return direct
+        val calculated = item.optDouble("calculatedDiscountPercent", -1.0)
+        if (calculated in 1.0..100.0) return calculated
+        val advertised = item.optDouble("advertisedDiscountPercent", -1.0)
+        if (advertised in 1.0..100.0) return advertised
+        val current = item.optLong("currentPriceMinor", 0L)
+        val old = maxOf(item.optLong("previousPriceMinor", 0L), item.optLong("referencePriceMinor", 0L))
+        return if (old > current && current > 0L) (old - current).toDouble() * 100.0 / old else -1.0
+    }
+
+    private fun currencyLabel(item: JSONObject): String = when (item.optString("currency", "TRY")) {
+        "TRY" -> "₺"
+        else -> item.optString("currency", "TRY")
+    }
+
+    private fun formatPricePair(item: JSONObject): String {
+        val current = item.optLong("currentPriceMinor", 0L)
+        val old = maxOf(item.optLong("previousPriceMinor", 0L), item.optLong("referencePriceMinor", 0L))
+        val currency = currencyLabel(item)
+        val newText = if (current > 0L) String.format(Locale.US, "%.2f %s", current / 100.0, currency) else "السعر غير متاح"
+        val oldText = if (old > current && current > 0L) String.format(Locale.US, "%.2f %s", old / 100.0, currency) else ""
+        return if (oldText.isNotBlank()) "$oldText ← $newText" else newText
+    }
+
+    private fun formatProductContent(item: JSONObject): String {
+        val discount = visibleDiscount(item)
+        val badge = if (discount in 1.0..100.0) "🏷 خصم ${String.format(Locale.US, "%.0f", discount)}% · " else ""
+        return badge + formatPricePair(item)
+    }
+
+    private fun formatProductSummary(item: JSONObject): String {
+        val title = item.optString("title").ifBlank { "منتج جديد" }.take(80)
+        val discount = visibleDiscount(item)
+        val badge = if (discount in 1.0..100.0) "🏷 خصم ${String.format(Locale.US, "%.0f", discount)}% · " else ""
+        return "• $title\n  $badge${formatPricePair(item)}"
     }
 
     fun recentlyNotifiedListingKeys(context: Context): Set<String> {
