@@ -3306,7 +3306,20 @@ private fun mergeLocalPendingListings(
         val key = identity(item)
         if (key.isNotBlank() && key != "||||||") {
             val previous = merged[key]
-            if (previous == null || observedAt(item) >= observedAt(previous)) merged[key] = item
+            if (previous == null) {
+                merged[key] = JSONObject(item.toString())
+            } else {
+                val newer = if (observedAt(item) >= observedAt(previous)) item else previous
+                val older = if (newer === item) previous else item
+                // Preserve server-only alert-cycle fields when a newer local cache row wins.
+                merged[key] = JSONObject(older.toString()).apply {
+                    val keys = newer.keys()
+                    while (keys.hasNext()) {
+                        val field = keys.next()
+                        put(field, newer.opt(field))
+                    }
+                }
+            }
         }
     }
     return merged.values.sortedWith(
