@@ -114,6 +114,7 @@ private val Orange = Color(0xFFFF8A36)
 private val Muted = Color(0xFFACB9C9)
 
 private data class PersonalListingsPage(val rows: List<JSONObject>, val nextCursor: String?)
+private data class PersonalHistoryPage(val rows: List<JSONObject>, val nextCursor: String?)
 
 
 private object ProductThumbnailMemoryCache {
@@ -297,6 +298,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var personalProductsMode by remember { mutableStateOf("active") }
     var productHistoryListing by remember { mutableStateOf<JSONObject?>(null) }
     var productHistoryRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var productHistoryNextCursor by remember { mutableStateOf<String?>(null) }
+    var productHistoryBusy by remember { mutableStateOf(false) }
     var productLibraryMessage by remember { mutableStateOf("قائمة المنتجات الشخصية وسجل الأسعار.") }
     var productLibraryBusy by remember { mutableStateOf(false) }
     var productLibraryNextCursor by remember { mutableStateOf<String?>(null) }
@@ -1884,9 +1887,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                         if (listingKey.isBlank() || deviceToken.isNullOrBlank() || serverBase.isBlank()) {
                                                             productLibraryMessage = "يجب إقران الجهاز لفتح سجل الأسعار المؤكد."
                                                         } else try {
-                                                            val rows = withContext(Dispatchers.IO) { fetchPersonalPriceHistory(serverBase, deviceToken!!, listingKey, 180) }
+                                                            val page = withContext(Dispatchers.IO) { fetchPersonalPriceHistoryPage(serverBase, deviceToken!!, listingKey, 180) }
                                                             productHistoryListing = item
-                                                            productHistoryRows = rows
+                                                            productHistoryRows = page.rows
+                                                            productHistoryNextCursor = page.nextCursor
                                                         } catch (error: Exception) { productLibraryMessage = "تعذر تحميل التاريخ: " + (error.message ?: "خطأ") }
                                                     }
                                                 }, modifier = Modifier.weight(1f)) { Text("سجل الأسعار", style = MaterialTheme.typography.labelSmall) }
@@ -1986,7 +1990,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 }
                                 if (productHistoryListing != null) {
                                     AlertDialog(
-                                        onDismissRequest = { productHistoryListing = null; productHistoryRows = emptyList() },
+                                        onDismissRequest = { productHistoryListing = null; productHistoryRows = emptyList(); productHistoryNextCursor = null },
                                         title = { Text("سجل أسعار المنتج") },
                                         text = {
                                             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -2000,7 +2004,29 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 }
                                             }
                                         },
-                                        confirmButton = { TextButton(onClick = { productHistoryListing = null; productHistoryRows = emptyList() }) { Text("إغلاق") } }
+                                        confirmButton = { TextButton(onClick = { productHistoryListing = null; productHistoryRows = emptyList(); productHistoryNextCursor = null }) { Text("إغلاق") } },
+                                        dismissButton = {
+                                            if (productHistoryNextCursor != null) TextButton(
+                                                enabled = !productHistoryBusy,
+                                                onClick = {
+                                                    val selected = productHistoryListing ?: return@TextButton
+                                                    val key = selected.optString("listingKey")
+                                                    val cursor = productHistoryNextCursor ?: return@TextButton
+                                                    scope.launch {
+                                                        productHistoryBusy = true
+                                                        try {
+                                                            val page = withContext(Dispatchers.IO) {
+                                                                fetchPersonalPriceHistoryPage(serverBase, deviceToken!!, key, 180, cursor)
+                                                            }
+                                                            productHistoryRows = productHistoryRows + page.rows
+                                                            productHistoryNextCursor = page.nextCursor
+                                                        } catch (error: Exception) {
+                                                            productLibraryMessage = "تعذر تحميل المزيد من سجل الأسعار: " + (error.message ?: "خطأ")
+                                                        } finally { productHistoryBusy = false }
+                                                    }
+                                                }
+                                            ) { Text(if (productHistoryBusy) "جارٍ التحميل…" else "تحميل المزيد من السجل") }
+                                        }
                                     )
                                 }
                             }
@@ -3135,11 +3161,14 @@ private fun fetchPersonalListingsPage(base: String, token: String, storeId: Stri
 private fun fetchPersonalListings(base: String, token: String, storeId: String, status: String, favorite: Boolean): List<JSONObject> =
     fetchPersonalListingsPage(base, token, storeId, status, favorite).rows
 
-private fun fetchPersonalPriceHistory(base: String, token: String, listingKey: String, days: Int): List<JSONObject> {
+private fun fetchPersonalPriceHistoryPage(base: String, token: String, listingKey: String, days: Int, cursor: String? = null): PersonalHistoryPage {
     val encodedKey = java.net.URLEncoder.encode(listingKey, "UTF-8").replace("+", "%20")
-    val response = apiRequest(base, "/api/v1/my-products/$encodedKey/history?days=${days.coerceIn(1,3650)}&limit=500", "GET", token)
-    val array = response.optJSONArray("history") ?: return emptyList()
-    return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+    val cursorSuffix = if (cursor.isNullOrBlank()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")
+    val response = apiRequest(base, "/api/v1/my-products/$encodedKey/history?days=${days.coerceIn(1,3650)}&limit=500$cursorSuffix", "GET", token)
+    val array = response.optJSONArray("history") ?: JSONArray()
+    val rows = (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+    val next = if (response.isNull("nextCursor")) null else response.optString("nextCursor").takeIf { it.isNotBlank() && it != "null" }
+    return PersonalHistoryPage(rows, next)
 }
 
 private fun updatePersonalListing(base: String, token: String, listingKey: String, patch: JSONObject): Boolean {
