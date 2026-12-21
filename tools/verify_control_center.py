@@ -90,6 +90,7 @@ checks.update({
     "worker_ingest_registers_personal_listing_for_scan_owner": "persistScannedObservations(rows, actor.userId)" in worker and "INSERT OR IGNORE INTO personal_listing_state" in repository,
     "worker_archive_is_non_destructive_and_disables_alerts": "status === 'archived'" in repository and "? 0" in repository and "UPDATE personal_listing_state SET" in repository,
     "worker_alert_cycle_uses_core_state_machine_and_cycle_idempotency": "advanceAlertCycle" in repository and "trend2-alert-cycle" in worker and "commitAlertCycle" in worker,
+    "worker_accepts_only_single_matching_item_for_product_detail_page": "PRODUCT_DETAIL_PAGE_REQUIRES_EXACTLY_ITS_OWN_PRODUCT" in worker and "PRODUCT_DETAIL_PAGE_ID_MISMATCH" in worker and "productIdFromPath" in worker,
     "worker_personal_product_schema_preserves_archive_and_alert_history": all(value in personal_products_migration for value in ("personal_listing_state", "listing_alert_cycles", "listing_alert_history", "UNIQUE(owner_telegram_id, listing_key, cycle_number)")),
     "android_widget_and_worker_product_library_are_connected": "savePersonalWidgetSnapshot" in android and "fetchPersonalListings" in android and "latestConfirmed" in widget,
 })
