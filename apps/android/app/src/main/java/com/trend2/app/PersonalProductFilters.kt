@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import org.json.JSONObject
 
 /** Parses discovery timestamps from API ISO values, legacy ISO-offset values, or epoch seconds/millis. */
 internal fun parsePersonalProductTimestampMillis(value: String): Long? {
@@ -36,14 +37,36 @@ internal fun isNewPersonalProduct(
     cutoffEpochMillis: Long,
     alertCycleNumber: Int = 0,
     latestAlertAt: String = "",
-    latestAlertType: String = ""
+    latestAlertType: String = "",
+    personalFirstSeenAt: String = ""
 ): Boolean {
-    val firstSeen = parsePersonalProductTimestampMillis(firstSeenAt.ifBlank { discoveredAt })
+    // The owner-scoped creation time is authoritative: a listing may have existed globally
+    // before this user first added it to their personal product library.
+    val firstSeen = parsePersonalProductTimestampMillis(
+        personalFirstSeenAt.ifBlank { firstSeenAt.ifBlank { discoveredAt } }
+    )
     val newlyDiscovered = firstSeen != null && firstSeen >= cutoffEpochMillis
     val repeatedDropAt = parsePersonalProductTimestampMillis(latestAlertAt)
     val repeatedDrop = alertCycleNumber >= 2 && latestAlertType == "PRICE_DROP" &&
         repeatedDropAt != null && repeatedDropAt >= cutoffEpochMillis
     return newlyDiscovered || repeatedDrop
+}
+
+/** Stable row-level predicate shared by every New Offers loading path. */
+internal fun isNewPersonalProductRow(item: JSONObject, cutoffEpochMillis: Long): Boolean =
+    isNewPersonalProduct(
+        firstSeenAt = item.optString("firstSeenAt"),
+        discoveredAt = item.optString("discoveredAt"),
+        cutoffEpochMillis = cutoffEpochMillis,
+        alertCycleNumber = item.optInt("latestAlertCycleNumber", 0),
+        latestAlertAt = item.optString("latestAlertAt"),
+        latestAlertType = item.optString("latestAlertType"),
+        personalFirstSeenAt = item.optString("personalFirstSeenAt")
+    )
+
+internal fun filterNewPersonalProducts(rows: List<JSONObject>, cutoffEpochMillis: Long): List<JSONObject> {
+    if (cutoffEpochMillis <= 0L) return emptyList()
+    return rows.filter { isNewPersonalProductRow(it, cutoffEpochMillis) }
 }
 
 /** Only a first discovery or a confirmed second-cycle PRICE_DROP may create a phone alert. */
