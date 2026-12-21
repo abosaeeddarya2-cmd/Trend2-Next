@@ -432,7 +432,8 @@
       priceContextText: priceContext.slice(0,240), imageUrl: image, observedAt: new Date().toISOString()
     },diagnostic:{
       cardClass:String(card.getAttribute('class') || '').slice(0,100),
-      badgeText:discount,percentageLines:percentageLines,badgeEvidence:badgeEvidence
+      badgeText:discount,percentageLines:percentageLines,badgeEvidence:badgeEvidence,
+      cardAncestors:describeCardAncestors(anchor,productId)
     },reason:null};
   }
   function delay(ms) { return new Promise(function (resolve) { setTimeout(resolve,ms); }); }
