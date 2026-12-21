@@ -176,6 +176,10 @@ function isQuietHours(settings, now = new Date()) {
   return start < end ? current >= start && current < end : current >= start || current < end;
 }
 
+function productIdFromPath(pathname) {
+  return String(pathname || '').match(/-p-(\d+)(?:$|\/)/i)?.[1] ?? '';
+}
+
 function isTrendyolHost(value) {
   try {
     const url = new URL(value);
@@ -191,13 +195,25 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
   if (body.mode !== 'visible_page_manual' || body.pageVisible !== true) return response({ ok: false, error: 'VISIBLE_PAGE_MANUAL_MODE_REQUIRED' }, 400);
   if (typeof body.sessionId !== 'string' || !/^[A-Za-z0-9-]{8,80}$/.test(body.sessionId)) return response({ ok: false, error: 'SCAN_SESSION_ID_INVALID' }, 400);
   if (typeof body.batchId !== 'string' || !/^[A-Za-z0-9-]{8,100}$/.test(body.batchId)) return response({ ok: false, error: 'SCAN_BATCH_ID_INVALID' }, 400);
-  if (!isTrendyolHost(body.pageUrl) || /-p-\d+/i.test(new URL(body.pageUrl).pathname)) return response({ ok: false, error: 'TRENDYOL_LISTING_PAGE_REQUIRED' }, 400);
+  if (!isTrendyolHost(body.pageUrl)) return response({ ok: false, error: 'TRENDYOL_PAGE_REQUIRED' }, 400);
   if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 10) return response({ ok: false, error: 'SCAN_BATCH_SIZE_INVALID' }, 400);
+  const parsedPageUrl = new URL(body.pageUrl);
+  const detailMatch = parsedPageUrl.pathname.match(/-p-(\d+)(?:$|\/)/i);
+  if (detailMatch) {
+    const detailId = detailMatch[1];
+    const suppliedId = body.items.length === 1 ? String(body.items[0]?.listingId ?? '').trim() : '';
+    if (body.items.length !== 1 || suppliedId !== detailId) {
+      return response({ ok: false, error: 'PRODUCT_DETAIL_PAGE_REQUIRES_EXACTLY_ITS_OWN_PRODUCT' }, 400);
+    }
+    const itemUrl = typeof body.items[0]?.productUrl === 'string' ? new URL(body.items[0].productUrl) : null;
+    if (!itemUrl || productIdFromPath(itemUrl.pathname) !== detailId) {
+      return response({ ok: false, error: 'PRODUCT_DETAIL_PAGE_ID_MISMATCH' }, 400);
+    }
+  }
   const store = await repository.get('trendyol');
   if (!store) return response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
   // Explicit authenticated visible-page requests are manual actions, not scheduled scans.
   // Scheduled readiness and the store's scheduled-monitor toggle must not block manual ingestion.
-  const parsedPageUrl = new URL(body.pageUrl);
   const payloadHash = await sha256Hex(JSON.stringify(body.items));
   const budget = await repository.reserveVisibleScanBatch({
     sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, storeId: 'trendyol',
