@@ -5,6 +5,7 @@ import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import org.json.JSONObject
+import kotlin.math.roundToLong
 
 /** Parses discovery timestamps from API ISO values, legacy ISO-offset values, or epoch seconds/millis. */
 internal fun parsePersonalProductTimestampMillis(value: String): Long? {
@@ -50,6 +51,32 @@ internal fun isNewPersonalProduct(
     val repeatedDrop = alertCycleNumber >= 2 && latestAlertType == "PRICE_DROP" &&
         repeatedDropAt != null && repeatedDropAt >= cutoffEpochMillis
     return newlyDiscovered || repeatedDrop
+}
+
+/** Selects a reliable visible discount from confirmed data or calculates it from the old price. */
+internal fun personalProductDiscountPercent(item: JSONObject, currentPriceMinor: Long): Double {
+    if (currentPriceMinor <= 0L) return -1.0
+    val calculated = item.optDouble("calculatedDiscountPercent", -1.0)
+    if (calculated in 1.0..100.0) return calculated
+    val advertised = item.optDouble("advertisedDiscountPercent", -1.0)
+    if (advertised in 1.0..100.0) return advertised
+    val direct = item.optDouble("discountPercent", -1.0)
+    if (direct in 1.0..100.0) return direct
+    val old = maxOf(item.optLong("previousPriceMinor", 0L), item.optLong("referencePriceMinor", 0L))
+    return if (old > currentPriceMinor) (old - currentPriceMinor).toDouble() * 100.0 / old else -1.0
+}
+
+/** Returns an actual old price, deriving it from a trusted percentage when the source omitted it. */
+internal fun personalProductPreviousPriceMinor(item: JSONObject, currentPriceMinor: Long): Long {
+    if (currentPriceMinor <= 0L) return -1L
+    val recorded = maxOf(item.optLong("previousPriceMinor", 0L), item.optLong("referencePriceMinor", 0L))
+    if (recorded > currentPriceMinor) return recorded
+    val discount = personalProductDiscountPercent(item, currentPriceMinor)
+    if (discount in 1.0..99.0) {
+        val derived = (currentPriceMinor.toDouble() / (1.0 - discount / 100.0)).roundToLong()
+        return derived.takeIf { it > currentPriceMinor } ?: -1L
+    }
+    return -1L
 }
 
 /** Stable row-level predicate shared by every New Offers loading path. */
