@@ -428,7 +428,9 @@ internal class RoomLocalDataStore(context: Context) {
                         upsertProduct(payload.optString("storeId", "trendyol"), item, "rejected", reason)
                     }
                 }
-                cacheRows.forEachIndexed { cacheIndex, (key, value) ->
+                cacheRows.entries.forEachIndexed { cacheIndex, entry ->
+                    val key = entry.key
+                    val value = entry.value
                     val raw = value as? String
                     val separator = key.lastIndexOf(':')
                     if (raw == null || separator <= 0) {
@@ -454,7 +456,7 @@ internal class RoomLocalDataStore(context: Context) {
                         val record = JSONObject().put("batchId", id).put("payloadRaw", raw)
                             .put("quarantineReason", "LEGACY_PERSONAL_CACHE_ARRAY_MALFORMED").put("archivedAt", now())
                         db.rejectedBatches().insert(RejectedScanBatchEntity(id, record.toString(), now()))
-                        return@forEach
+                        return@forEachIndexed
                     }
                     for (i in 0 until rows.length()) {
                         val rawItem = rows.opt(i)
