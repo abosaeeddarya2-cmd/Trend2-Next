@@ -769,6 +769,29 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             val local = withContext(Dispatchers.IO) { localFirstStore.enqueueScanBatch(rawPayload) }
                             // Notify once, immediately after the first durable local insertion of each product.
                             Trend2NewProductNotifications.notifyDiscovered(context, local.optJSONArray("newProducts"))
+                            if (selectedPanelTab == "offers" && personalProductsMode == "new" && productLibraryNewSinceMillis > 0L) {
+                                val cutoff = productLibraryNewSinceMillis
+                                val localRows = withContext(Dispatchers.IO) {
+                                    loadLocalPendingListings(context, "trendyol", 0)
+                                }.filter { item ->
+                                    isNewPersonalProduct(
+                                        item.optString("firstSeenAt"), item.optString("discoveredAt"), cutoff,
+                                        item.optInt("latestAlertCycleNumber", 0),
+                                        item.optString("latestAlertAt"), item.optString("latestAlertType")
+                                    )
+                                }
+                                remoteListings = mergeLocalPendingListings(
+                                    remoteListings.filter { item ->
+                                        isNewPersonalProduct(
+                                            item.optString("firstSeenAt"), item.optString("discoveredAt"), cutoff,
+                                            item.optInt("latestAlertCycleNumber", 0),
+                                            item.optString("latestAlertAt"), item.optString("latestAlertType")
+                                        )
+                                    },
+                                    localRows
+                                )
+                                productLibraryNextCursor = null
+                            }
                             val activeCacheForWidget = withContext(Dispatchers.IO) {
                                 loadPersonalProductsCache(context, "trendyol", "active")
                             }
