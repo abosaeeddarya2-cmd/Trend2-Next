@@ -56,12 +56,13 @@ internal fun isNewPersonalProduct(
 /** Selects a reliable visible discount from confirmed data or calculates it from the old price. */
 internal fun personalProductDiscountPercent(item: JSONObject, currentPriceMinor: Long): Double {
     if (currentPriceMinor <= 0L) return -1.0
-    val calculated = item.optDouble("calculatedDiscountPercent", -1.0)
-    if (calculated in 1.0..100.0) return calculated
+    // Prefer the store-advertised badge; use the computed price-pair value when no badge exists.
     val advertised = item.optDouble("advertisedDiscountPercent", -1.0)
     if (advertised in 1.0..100.0) return advertised
     val direct = item.optDouble("discountPercent", -1.0)
     if (direct in 1.0..100.0) return direct
+    val calculated = item.optDouble("calculatedDiscountPercent", -1.0)
+    if (calculated in 1.0..100.0) return calculated
     val old = maxOf(item.optLong("previousPriceMinor", 0L), item.optLong("referencePriceMinor", 0L))
     return if (old > currentPriceMinor) (old - currentPriceMinor).toDouble() * 100.0 / old else -1.0
 }
