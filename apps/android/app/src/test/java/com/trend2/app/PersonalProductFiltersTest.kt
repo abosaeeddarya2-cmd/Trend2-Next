@@ -3,6 +3,8 @@ package com.trend2.app
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import java.time.Instant
 import java.time.OffsetDateTime
 
@@ -33,6 +35,36 @@ class PersonalProductFiltersTest {
         assertTrue(isNewPersonalProduct("2026-12-19T10:00:00Z", "", latestSearchStart,
             2, repeatDropInLatestSearch, "PRICE_DROP"))
         assertTrue(isNewPersonalProduct(productDiscoveredInLatestSearch, "", latestSearchStart))
+    }
+
+    @Test
+    fun ownerFirstSeenAtTakesPrecedenceOverGlobalListingFirstSeenAt() {
+        val latestSearchStart = Instant.parse("2026-12-21T19:00:00Z").toEpochMilli()
+        // The listing may already be known globally, but it was added to this owner's library
+        // during the latest scan, so it must appear in New Offers.
+        assertTrue(isNewPersonalProduct(
+            firstSeenAt = "2026-12-19T10:00:00Z",
+            discoveredAt = "",
+            cutoffEpochMillis = latestSearchStart,
+            personalFirstSeenAt = "2026-12-21T19:00:01Z"
+        ))
+        assertFalse(isNewPersonalProduct(
+            firstSeenAt = "2026-12-21T19:00:01Z",
+            discoveredAt = "",
+            cutoffEpochMillis = latestSearchStart,
+            personalFirstSeenAt = "2026-12-21T18:59:59Z"
+        ))
+    }
+
+    @Test
+    fun newOffersRowsNeverFallBackToShowingAllActiveProducts() {
+        val rows = listOf(
+            JSONObject().put("listingKey", "old").put("firstSeenAt", "2026-12-21T17:00:00Z"),
+            JSONObject().put("listingKey", "new").put("personalFirstSeenAt", "2026-12-21T19:00:01Z")
+        )
+        val latestSearchStart = Instant.parse("2026-12-21T19:00:00Z").toEpochMilli()
+        assertEquals(listOf("new"), filterNewPersonalProducts(rows, latestSearchStart).map { it.optString("listingKey") })
+        assertTrue(filterNewPersonalProducts(rows, 0L).isEmpty())
     }
 
     @Test
