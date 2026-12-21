@@ -155,9 +155,11 @@ internal fun JSONObject.productImageUrls(): List<String> {
     }
 
     collect(this)
-    collect(optJSONObject("rawProduct"))
+    val rawProduct = optJSONObject("rawProduct")
+    collect(rawProduct)
     listOf("evidence", "metadata", "product", "details", "listing").forEach { key ->
         collect(optJSONObject(key))
+        collect(rawProduct?.optJSONObject(key))
     }
     return ProductImageSourcePolicy.prioritize(candidates.toList())
 }
