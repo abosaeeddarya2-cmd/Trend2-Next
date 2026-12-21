@@ -2918,16 +2918,32 @@ private fun mergeLocalPendingListings(
     remote: List<JSONObject>,
     localPending: List<JSONObject>
 ): List<JSONObject> {
+    fun identity(item: JSONObject): String {
+        item.optString("listingKey").takeIf { it.isNotBlank() }?.let { return it }
+        return listOf(
+            item.optString("storeId"), item.optString("listingId"), item.optString("sellerKey"),
+            item.optString("variantKey"), item.optString("condition").ifBlank { item.optString("conditionKey") },
+            item.optString("currency"), item.optString("priceBasis")
+        ).joinToString("|")
+    }
+    fun observedAt(item: JSONObject): Long {
+        val raw = item.optString("latestObservedAt").ifBlank {
+            item.optString("lastSeenAt").ifBlank { item.optString("firstSeenAt").ifBlank { item.optString("discoveredAt") } }
+        }
+        return runCatching { java.time.Instant.parse(raw).toEpochMilli() }
+            .getOrElse { raw.toLongOrNull() ?: 0L }
+    }
     val merged = linkedMapOf<String, JSONObject>()
-    remote.forEach { item ->
-        val id = item.optString("listingId")
-        if (id.isNotBlank()) merged[id] = item
+    (remote + localPending).forEach { item ->
+        val key = identity(item)
+        if (key.isNotBlank() && key != "||||||") {
+            val previous = merged[key]
+            if (previous == null || observedAt(item) >= observedAt(previous)) merged[key] = item
+        }
     }
-    localPending.forEach { item ->
-        val id = item.optString("listingId")
-        if (id.isNotBlank() && !merged.containsKey(id)) merged[id] = item
-    }
-    return merged.values.toList()
+    return merged.values.sortedWith(
+        compareByDescending<JSONObject> { observedAt(it) }.thenBy { identity(it) }
+    )
 }
 
 private suspend fun loadLocalPendingListings(context: Context, storeId: String, offset: Int = 0): List<JSONObject> =

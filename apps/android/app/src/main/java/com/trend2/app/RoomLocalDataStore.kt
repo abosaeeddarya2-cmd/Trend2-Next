@@ -880,6 +880,6 @@ internal class RoomLocalDataStore(context: Context) {
         private const val LEGACY_MIGRATION = "legacy_shared_preferences_to_room_v1"
         private const val MAX_BATCH_BYTES = 32 * 1024
         private const val MAX_PRODUCTS_PER_BATCH = 10
-        private val CACHE_MODES = setOf("active", "favorites", "archived")
+        private val CACHE_MODES = setOf("active", "favorites", "archived", "new", "all")
     }
 }
