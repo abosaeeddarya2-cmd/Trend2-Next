@@ -203,6 +203,8 @@ private fun ProductThumbnail(url: String?) {
     }
 }
 
+private const val PERSONAL_PRODUCT_NEW_WINDOW_MILLIS = 24L * 60L * 60L * 1000L
+
 private enum class PanelResizeCorner(val left: Boolean, val top: Boolean) {
     TOP_START(true, true),
     TOP_END(false, true),
@@ -2001,7 +2003,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 else -> "السعر غير مؤكد؛ لا يُستخدم لإرسال تنبيه"
                                             }, color = if (item.optBoolean("latestConfirmed", false)) Muted else Orange, style = MaterialTheme.typography.labelSmall)
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                                                TextButton(onClick = { loadAddress(webView, item.optString("url")) }, modifier = Modifier.weight(1f)) { Text("فتح المنتج", style = MaterialTheme.typography.labelSmall) }
+                                                TextButton(
+                                                    onClick = { loadAddress(webView, item.optString("url")) },
+                                                    modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 42.dp),
+                                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
+                                                ) { Text("فتح المنتج", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
                                                 TextButton(onClick = {
                                                     scope.launch {
                                                         if (listingKey.isBlank() || deviceToken.isNullOrBlank() || serverBase.isBlank()) {
@@ -2013,7 +2019,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             productHistoryNextCursor = page.nextCursor
                                                         } catch (error: Exception) { productLibraryMessage = "تعذر تحميل التاريخ: " + (error.message ?: "خطأ") }
                                                     }
-                                                }, modifier = Modifier.weight(1f)) { Text("سجل الأسعار", style = MaterialTheme.typography.labelSmall) }
+                                                }, modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 42.dp),
+                                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
+                                                ) { Text("سجل الأسعار", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                                                 if (listingKey.isNotBlank() && !deviceToken.isNullOrBlank() && !serverBase.isBlank()) {
@@ -2038,7 +2046,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 refreshTrend2ProductsWidget(context)
                                                             } catch (error: Exception) { productLibraryMessage = "تعذر تحديث المفضلة: " + (error.message ?: "خطأ") }
                                                         }
-                                                    }, modifier = Modifier.weight(1f)) { Text(if (item.optBoolean("favorite", false)) "إزالة المفضلة" else "إضافة للمفضلة", style = MaterialTheme.typography.labelSmall) }
+                                                    }, modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 46.dp),
+                                                        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
+                                                    ) {
+                                                        Text(if (item.optBoolean("favorite", false)) "إزالة المفضلة" else "إضافة للمفضلة",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                    }
                                                     OutlinedButton(onClick = {
                                                         scope.launch {
                                                             try {
@@ -2060,7 +2074,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 productLibraryMessage = if (target == "archived") "نُقل المنتج إلى الأرشيف وأُوقفت تنبيهاته؛ تاريخه محفوظ." else "تمت استعادة المنتج إلى القائمة النشطة؛ التنبيهات تبقى متوقفة حتى تفعيلها يدويًا."
                                                             } catch (error: Exception) { productLibraryMessage = "تعذر تغيير حالة المنتج: " + (error.message ?: "خطأ") }
                                                         }
-                                                    }, modifier = Modifier.weight(1f)) { Text(if (personalProductsMode == "archived") "استعادة" else "إزالة إلى الأرشيف", style = MaterialTheme.typography.labelSmall) }
+                                                    }, modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 46.dp),
+                                                        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
+                                                    ) {
+                                                        Text(if (personalProductsMode == "archived") "استعادة" else "إزالة إلى الأرشيف",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                    }
                                                 }
                                             }
                                             if (listingKey.isNotBlank() && !deviceToken.isNullOrBlank() && !serverBase.isBlank() && personalProductsMode != "archived") {
