@@ -319,3 +319,14 @@
 - Physical handset interaction, live Trendyol DOM, battery/Doze/long-run behavior, Cloudflare Staging deployment and remote D1 migrations, and live Telegram webhook/delivery remain NOT RUN. The Worker remains a control-plane/API foundation; it does not browse stores or run 24/7 retailer scans. Android scanning is foreground/visible-page only; background WorkManager delivers already-extracted outbox batches.
 - Do not treat this build as a physical-device or production deployment PASS.
 
+
+
+## 2026-12-21 — Canonical consolidation branch and legacy image-gate port
+
+- Created `integration/parent-trend2-next-dev2-dev3-legacy-port-2026-12-21` from the latest PR #3 head `0fc4a3d46700bb51cb91d4db7b8d5c2a7b2d0647`. Since PR #3 is stacked on PR #2, this integration branch carries the #2 → #3 sequence and the earlier visible-page scanner foundation.
+- Kept the legacy repository/branch unchanged. `docs/PROJECT_CONSOLIDATION.md` now defines Trend2 Next as the target and records which old capabilities are retained, replaced, gated or still pending.
+- Ported a document-start Trendyol image gate to defer HTTPS product images from `dsmcdn.com` until a product passes the configured threshold. The Android runner releases one image per matched card; the gate has a 500-image per-page bound. Non-product hosts are left alone.
+- Wired the per-store `imageAfterMatch` setting into manual, auto-cycle and Telegram-started visible scans. If the setting is false, product images remain deferred. The personal-library server image worker remains a separate unpublished feature.
+- Added Node runtime coverage for matched-image deferral, release, CDN scope and markup rewriting, plus Android static contract checks.
+- CI for this exact integration head and Android Gradle/APK packaging has not yet been run. Device/WebView image behavior, legacy Room v4 import, backup/restore, live Worker/Telegram and other-retailer adapters remain unverified.
+- Do not archive/delete the old `trend2` repository or its branches until the legacy importer and phone acceptance gates in `docs/PROJECT_CONSOLIDATION.md` pass.
