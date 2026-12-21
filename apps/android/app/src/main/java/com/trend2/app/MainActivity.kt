@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import android.util.JsonWriter
 import android.view.WindowManager
 import android.content.Context
 import android.content.ContextWrapper
@@ -90,6 +91,10 @@ import java.net.URI
 import java.net.HttpURLConnection
 import java.net.URL
 import java.io.ByteArrayOutputStream
+import java.io.BufferedInputStream
+import java.io.OutputStreamWriter
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 
 private class Trend2NativeScannerBridge(
@@ -335,8 +340,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var autoScanGeneration by remember { mutableIntStateOf(0) }
     var linkCursorMessage by remember { mutableStateOf("مؤشر الروابط المحفوظة: لم يبدأ بعد.") }
     var linkCursorBusy by remember { mutableStateOf(false) }
-    var pendingBackupEnvelope by remember { mutableStateOf("") }
-    var backupLocalSnapshot by remember { mutableStateOf(false) }
+    var pendingBackupMetadata by remember { mutableStateOf<JSONObject?>(null) }
+    var pendingBackupPassword by remember { mutableStateOf("") }
     var showStoresSheet by remember { mutableStateOf(false) }
     var showImagesSheet by remember { mutableStateOf(false) }
     var showLogsSheet by remember { mutableStateOf(false) }
@@ -450,20 +455,46 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.trend2.backup")
     ) { uri ->
-        val envelope = pendingBackupEnvelope
+        val metadata = pendingBackupMetadata
+        val exportPassword = pendingBackupPassword
         if (uri == null) {
-            if (envelope.isNotBlank()) backupStatus = "تم إلغاء اختيار مكان حفظ النسخة؛ لم يتم إنشاء ملف."
-        } else if (envelope.isNotBlank()) scope.launch {
+            if (metadata != null) backupStatus = "تم إلغاء اختيار مكان حفظ النسخة؛ لم يتم إنشاء ملف."
+            pendingBackupMetadata = null
+            pendingBackupPassword = ""
+        } else if (metadata != null && exportPassword.length >= 12) scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(envelope.toByteArray(Charsets.UTF_8)) }
-                        ?: error("BACKUP_DESTINATION_UNAVAILABLE")
+                    context.contentResolver.openOutputStream(uri)?.use { output ->
+                        BackupCrypto.encryptStream(output, exportPassword.toCharArray()) { encrypted ->
+                            GZIPOutputStream(encrypted).use { compressed ->
+                                OutputStreamWriter(compressed, Charsets.UTF_8).use { textWriter ->
+                                    val writer = JsonWriter(textWriter)
+                                    writer.beginObject()
+                                    val keys = metadata.keys()
+                                    while (keys.hasNext()) {
+                                        val key = keys.next()
+                                        writer.name(key)
+                                        writeBackupJsonValue(writer, metadata.opt(key))
+                                    }
+                                    writer.name("localFirst")
+                                    localFirstStore.writeSnapshotJson(writer)
+                                    writer.endObject()
+                                    writer.flush()
+                                }
+                            }
+                        }
+                    } ?: error("BACKUP_DESTINATION_UNAVAILABLE")
                 }
-                pendingBackupEnvelope = ""
+                pendingBackupMetadata = null
+                pendingBackupPassword = ""
                 backupPassword = ""
-                backupStatus = "تم حفظ النسخة المشفرة بنجاح. احتفظ بكلمة المرور لاستعادتها."
-                recordBrowserEvent("تم إنشاء نسخة إعدادات مشفرة")
-            } catch (error: Exception) { backupStatus = "فشل حفظ النسخة: ${error.message}" }
+                backupStatus = "تم حفظ النسخة المشفرة المتدفقة بنجاح. احتفظ بكلمة المرور لاستعادتها."
+                recordBrowserEvent("تم إنشاء نسخة إعدادات مشفرة متدفقة")
+            } catch (error: Exception) {
+                pendingBackupMetadata = null
+                pendingBackupPassword = ""
+                backupStatus = "فشل حفظ النسخة: " + (error.message ?: "خطأ")
+            }
         }
     }
     val diagnosticExportLauncher = rememberLauncherForActivityResult(
@@ -491,11 +522,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             try {
                 if (backupPassword.length < 12) error("استخدم كلمة مرور لا تقل عن 12 حرفًا.")
                 backupStatus = "جارٍ قراءة الملف وفك التشفير…"
-                val raw = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: error("BACKUP_FILE_UNAVAILABLE")
-                }
-                val plaintext = withContext(Dispatchers.IO) { decryptBackupEnvelope(raw, backupPassword) }
+                val plaintext = decryptBackupFile(context, uri, backupPassword)
                 val backup = JSONObject(plaintext)
                 val localSnapshot = backup.optJSONObject("localFirst")
                 if (localSnapshot != null) {
@@ -2257,7 +2284,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         backupBusy = true
                                         try {
                                             backupStatus = "جارٍ تجهيز نسخة الجهاز المحلية وتشفيرها…"
-                                            val localSnapshot = withContext(Dispatchers.IO) { localFirstStore.exportSnapshot() }
+
                                             val settings = JSONArray()
                                             stores.forEach { profile ->
                                                 settings.put(JSONObject().put("storeId", profile.id)
@@ -2286,7 +2313,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 .put("format", "trend2-next-backup").put("schemaVersion", 1)
                                                 .put("scope", "local-device").put("createdAt", System.currentTimeMillis())
                                                 .put("selectedStoreId", selectedStoreId)
-                                                .put("localFirst", localSnapshot).put("storeSettings", settings)
+                                                .put("storeSettings", settings)
                                                 .put("panelPreferences", panelSnapshot)
                                                 .put("browserPreferences", browserSnapshot)
                                                 .put("browserLogs", JSONArray(browserLogs))
@@ -2298,13 +2325,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     if (export.has("backup")) backup.put("remoteBackup", export.getJSONObject("backup"))
                                                 } catch (_: Exception) { backup.put("remoteBackupPending", true) }
                                             } else backup.put("remoteBackupPending", true)
-                                            pendingBackupEnvelope = withContext(Dispatchers.IO) {
-                                                encryptBackupEnvelope(backup.toString(), backupPassword)
-                                            }
-                                            exportBackupLauncher.launch("Trend2-Next-Backup.trend2backup")
+                                            backup.put("schemaVersion", 2)
+                                            pendingBackupMetadata = backup
+                                            pendingBackupPassword = backupPassword
+                                            exportBackupLauncher.launch("Trend2-Next-Backup-v2.trend2backup")
                                             backupStatus = if (backup.optBoolean("remoteBackupPending", false))
-                                                "تم تجهيز النسخة المحلية المشفرة؛ نسخة D1 غير مرفقة لأن الخادم غير متصل. اختر مكان الحفظ."
-                                            else "تم تجهيز النسخة المحلية ونسخة D1 المشفرة. اختر مكان الحفظ."
+                                                "تم تجهيز النسخة المحلية المتدفقة المشفرة؛ نسخة D1 غير مرفقة لأن الخادم غير متصل. اختر مكان الحفظ."
+                                            else "تم تجهيز النسخة المحلية المتدفقة ونسخة D1 المشفرة. اختر مكان الحفظ."
                                         } catch (error: Exception) {
                                             backupStatus = "فشل إنشاء النسخة: " + (error.message ?: "خطأ غير معروف")
                                         } finally { backupBusy = false }
@@ -3268,8 +3295,83 @@ private fun encryptBackupEnvelope(plaintext: String, password: String): String {
         .toString()
 }
 
+
+private const val MAX_BACKUP_PLAINTEXT_BYTES = 64 * 1024 * 1024
+private const val MAX_LEGACY_BACKUP_ENVELOPE_BYTES = 96 * 1024 * 1024
+
+private fun writeBackupJsonValue(writer: JsonWriter, value: Any?) {
+    when (value) {
+        null, JSONObject.NULL -> writer.nullValue()
+        is JSONObject -> {
+            writer.beginObject()
+            val keys = value.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                writer.name(key)
+                writeBackupJsonValue(writer, value.opt(key))
+            }
+            writer.endObject()
+        }
+        is JSONArray -> {
+            writer.beginArray()
+            for (index in 0 until value.length()) writeBackupJsonValue(writer, value.opt(index))
+            writer.endArray()
+        }
+        is String -> writer.value(value)
+        is Boolean -> writer.value(value)
+        is Number -> writer.value(value)
+        else -> writer.value(value.toString())
+    }
+}
+
+private fun readBoundedBackupBytes(input: java.io.InputStream, maxBytes: Int): ByteArray {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(16 * 1024)
+    var total = 0
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        total += count
+        require(total <= maxBytes) { "BACKUP_FILE_TOO_LARGE" }
+        output.write(buffer, 0, count)
+    }
+    return output.toByteArray()
+}
+
+private suspend fun decryptBackupFile(context: Context, uri: Uri, password: String): String =
+    withContext(Dispatchers.IO) {
+        val input = context.contentResolver.openInputStream(uri) ?: error("BACKUP_FILE_UNAVAILABLE")
+        BufferedInputStream(input).use { buffered ->
+            buffered.mark(16)
+            val prefix = ByteArray(8)
+            val read = buffered.read(prefix)
+            buffered.reset()
+            if (read == prefix.size && BackupCrypto.isStreamingFormat(prefix)) {
+                var plaintext: ByteArray? = null
+                BackupCrypto.decryptStream(buffered, password.toCharArray()) { encrypted ->
+                    GZIPInputStream(encrypted).use { compressed ->
+                        plaintext = readBoundedBackupBytes(compressed, MAX_BACKUP_PLAINTEXT_BYTES)
+                    }
+                }
+                val bytes = plaintext ?: error("BACKUP_STREAM_EMPTY")
+                try {
+                    String(bytes, Charsets.UTF_8).also { json ->
+                        val root = JSONObject(json)
+                        require(root.optString("format") == "trend2-next-backup" &&
+                            root.optInt("schemaVersion", -1) == 2) { "BACKUP_DATA_INVALID" }
+                    }
+                } finally { bytes.fill(0) }
+            } else {
+                val envelopeBytes = readBoundedBackupBytes(buffered, MAX_LEGACY_BACKUP_ENVELOPE_BYTES)
+                try {
+                    decryptBackupEnvelope(String(envelopeBytes, Charsets.UTF_8), password)
+                } finally { envelopeBytes.fill(0) }
+            }
+        }
+    }
+
 private fun decryptBackupEnvelope(envelopeText: String, password: String): String {
-    require(envelopeText.toByteArray(Charsets.UTF_8).size <= 8 * 1024 * 1024) { "BACKUP_FILE_TOO_LARGE" }
+    require(envelopeText.toByteArray(Charsets.UTF_8).size <= MAX_LEGACY_BACKUP_ENVELOPE_BYTES) { "BACKUP_FILE_TOO_LARGE" }
     val envelope = JSONObject(envelopeText)
     require(envelope.optString("format") == "trend2-next-encrypted-backup" &&
         envelope.optInt("version", -1) == 1 &&
