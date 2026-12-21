@@ -3193,7 +3193,6 @@ private fun mergeLocalPendingListings(
 private suspend fun loadLocalPendingListings(context: Context, storeId: String, offset: Int = 0): List<JSONObject> =
     LocalFirstStore(context).localProducts(storeId, limit = 100, offset = offset)
 
-*/
 
 private suspend fun syncPendingScanBatches(context: Context, base: String, token: String, limit: Int = 2): Int {
     val local = LocalFirstStore(context)
