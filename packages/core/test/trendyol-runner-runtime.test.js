@@ -14,7 +14,8 @@ class N{
 }
 function match(n,s){const b=s.split(/\s+/).filter(Boolean);if(b.length>1){let c=n;if(!match(c,b.at(-1)))return false;for(let i=b.length-2;i>=0;i--){c=c.parentElement;while(c&&!match(c,b[i]))c=c.parentElement;if(!c)return false;}return true;}const q=b[0],tag=q.match(/^[a-z][a-z0-9-]*/i)?.[0];if(tag&&n.tagName!==tag.toLowerCase())return false;for(const x of q.matchAll(/\.([a-zA-Z0-9_-]+)/g))if(!String(n.className).split(/\s+/).includes(x[1]))return false;for(const x of q.matchAll(/\[([^\]=~*^$|]+)(?:([*^$~|]?=)["']?([^\]"']*)["']?)?\]/g)){const v=n.getAttribute(x[1].trim());if(v==null)return false;if(x[2]==='='&&v!==x[3])return false;if(x[2]==='*='&&!v.includes(x[3]))return false;if(x[2]==='^='&&!v.startsWith(x[3]))return false;if(x[2]==='$='&&!v.endsWith(x[3]))return false;}return true;}
 function card(id='123456789',price=true,badge=80,current=129990,original=649950){const w=new N('div',{class:'p-card-wrppr with-campaign-view'}),inner=w.append(new N('div',{class:'p-card-chldrn-cntnr card-border'})),a=inner.append(new N('a',{href:'https://www.trendyol.com/ornek-p-'+id}));a.append(new N('img',{src:'https://cdn.dsmcdn.com/product.jpg'}));a.append(new N('span',{class:'prdct-desc-cntnr-name hasRatings'},'Örnek ürün başlığı'));if(price){const p=a.append(new N('div',{class:'price-promotion-container'}));p.append(new N('div',{class:'prc-box-dscntd'},(current/100).toFixed(2).replace('.',',')+' TL'));p.append(new N('div',{class:'prc-box-orgnl'},(original/100).toFixed(2).replace('.',',')+' TL'));}if(badge!=null)w.append(new N('div',{class:'product-flash-badge'},'-%'+badge));return w;}
-function env(root,onScroll){let visibility='visible';const listeners=new Map(),events=[],batches=[];const doc={body:root,documentElement:{scrollHeight:5000},get visibilityState(){return visibility;},addEventListener(k,f){if(!listeners.has(k))listeners.set(k,new Set());listeners.get(k).add(f);},removeEventListener(k,f){listeners.get(k)?.delete(f);},dispatchEvent(k){for(const f of listeners.get(k)||[])f();},querySelectorAll(s){return root.querySelectorAll(s);},querySelector(){return null;}};const win={innerHeight:800,scrollY:0,pageYOffset:0,getComputedStyle(){return{display:'block',visibility:'visible',contentVisibility:'visible',opacity:'1'};},scrollBy({top}){this.scrollY+=top;this.pageYOffset=this.scrollY;onScroll?.();}};win.Trend2NativeScanner={onEvent(raw){events.push(JSON.parse(raw));},onBatch(raw){const b=JSON.parse(raw);batches.push(b);win.Trend2TrendyolScanner.ackBatch(b.batchId,{ok:true,stored:b.items.length,serverStored:0});return true;}};vm.runInNewContext(source,{window:win,document:doc,location:{hostname:'www.trendyol.com',pathname:'/sr?q=fixture',href:'https://www.trendyol.com/sr?q=fixture'},URL,Set,Map,Math,Date,Number,String,RegExp,Promise,Array,Object,JSON,Error,setTimeout,clearTimeout});return{window:win,events,batches,visibility(v){visibility=v;doc.dispatchEvent('visibilitychange');}};}
+function productDetail(id='1205987790',badge=80,current=129990,original=649950){const root=new N('body');const scope=root.append(new N('section',{class:'product-detail-container'}));scope.append(new N('h1',{},'Çizgili İp Tül Perde Kalın Gramajlı'));const price=scope.append(new N('div',{class:'product-price-container'}));price.append(new N('div',{class:'prc-box-dscntd'},(current/100).toFixed(2).replace('.',',')+' TL'));price.append(new N('div',{class:'prc-box-orgnl'},(original/100).toFixed(2).replace('.',',')+' TL'));scope.append(new N('span',{class:'product-discount-badge'},'-%'+badge));scope.append(new N('img',{src:'https://cdn.dsmcdn.com/product-detail.jpg',alt:'Çizgili İp Tül Perde'}));return root;}
+function env(root,onScroll,pageUrl='https://www.trendyol.com/sr?q=fixture'){let visibility='visible';const parsedUrl=new URL(pageUrl),listeners=new Map(),events=[],batches=[];const doc={body:root,documentElement:{scrollHeight:5000},get visibilityState(){return visibility;},addEventListener(k,f){if(!listeners.has(k))listeners.set(k,new Set());listeners.get(k).add(f);},removeEventListener(k,f){listeners.get(k)?.delete(f);},dispatchEvent(k){for(const f of listeners.get(k)||[])f();},querySelectorAll(s){return root.querySelectorAll(s);},querySelector(){return null;}};const win={innerHeight:800,scrollY:0,pageYOffset:0,getComputedStyle(){return{display:'block',visibility:'visible',contentVisibility:'visible',opacity:'1'};},scrollBy({top}){this.scrollY+=top;this.pageYOffset=this.scrollY;onScroll?.();}};win.Trend2NativeScanner={onEvent(raw){events.push(JSON.parse(raw));},onBatch(raw){const b=JSON.parse(raw);batches.push(b);win.Trend2TrendyolScanner.ackBatch(b.batchId,{ok:true,stored:b.items.length,serverStored:0});return true;}};vm.runInNewContext(source,{window:win,document:doc,location:{hostname:parsedUrl.hostname,pathname:parsedUrl.pathname,href:parsedUrl.href},URL,Set,Map,Math,Date,Number,String,RegExp,Promise,Array,Object,JSON,Error,setTimeout,clearTimeout});return{window:win,events,batches,visibility(v){visibility=v;doc.dispatchEvent('visibilitychange');}};}
 function done(e){const old=e.events.find(x=>x.type==='finished');if(old)return Promise.resolve(old);return new Promise((resolve,reject)=>{const start=Date.now();const poll=()=>{const x=e.events.find(y=>y.type==='finished');if(x)return resolve(x);if(Date.now()-start>15000)return reject(Error('scanner finished timeout'));setTimeout(poll,25);};poll();});}
 test('reads Trendyol discount badges from 1 through 100 percent',()=>{
  const root=new N('body');const e=env(root);const parse=e.window.Trend2TrendyolScanner.parseDiscountBadgeForTest;
@@ -35,6 +36,40 @@ test('diagnoses the standard p-card wrapper and reads its sibling discount badge
  assert.equal(found,wrapper);
  const extracted=e.window.Trend2TrendyolScanner.extractProductCardForTest(anchor,'123456789');
  assert.equal(extracted.item.advertisedDiscountPercent,80);
+});
+test('extracts exactly one product from a visible Trendyol product detail page',async()=>{
+ const url='https://www.trendyol.com/fiens/cizgili-ip-tul-perde-p-1205987790?boutiqueId=61&merchantId=675777';
+ const root=productDetail('1205987790',80,129990,649950);
+ // Add a recommendation to prove single-product mode does not scan nearby product cards.
+ root.append(card('1205987791',true,95,10000,20000));
+ const e=env(root,null,url);
+ const started=e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent:70,applyDiscountThreshold:true});
+ assert.equal(started.ok,true,JSON.stringify(started));
+ const result=await done(e);
+ assert.equal(result.scanned,1);
+ assert.equal(result.extracted,1);
+ assert.equal(result.steps,0);
+ assert.equal(result.reason,'PRODUCT_DETAIL_COMPLETED');
+ assert.equal(e.batches.length,1);
+ assert.equal(e.batches[0].items.length,1);
+ assert.equal(e.batches[0].items[0].listingId,'1205987790');
+ assert.equal(e.batches[0].items[0].currentPriceMinor,129990);
+ assert.equal(e.batches[0].items[0].referencePriceMinor,649950);
+ assert.equal(e.batches[0].items[0].advertisedDiscountPercent,80);
+ assert.equal(e.batches[0].items[0].sellerKey,'675777');
+});
+test('product detail mode rejects a page with no identifiable product price scope',async()=>{
+ const url='https://www.trendyol.com/fiens/urun-p-1205987790?merchantId=675777';
+ const root=new N('body');
+ const e=env(root,null,url);
+ const started=e.window.Trend2TrendyolScanner.start({speedLevel:10,maxDurationMs:10000});
+ assert.equal(started.ok,true);
+ const result=await done(e);
+ assert.equal(result.scanned,1);
+ assert.equal(result.extracted,0);
+ assert.equal(result.cardNotFound,0);
+ assert.equal(result.otherRejected,1);
+ assert.equal(e.batches.length,0);
 });
 test('extracts a product from current p-card Trendyol DOM',async()=>{
  const root=new N('body');
