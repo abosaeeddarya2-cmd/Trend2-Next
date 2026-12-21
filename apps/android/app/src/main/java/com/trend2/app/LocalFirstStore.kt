@@ -197,6 +197,8 @@ internal class LocalFirstStore(context: Context) {
 
     suspend fun rejectedBatches(limit: Int = 50): List<JSONObject> = room.rejectedBatches(limit)
 
+    suspend fun storageDiagnostics(): JSONObject = room.storageDiagnostics()
+
     suspend fun markBatchRejected(batchId: String, serverResponse: JSONObject): Boolean =
         room.markBatchRejected(batchId, serverResponse)
 

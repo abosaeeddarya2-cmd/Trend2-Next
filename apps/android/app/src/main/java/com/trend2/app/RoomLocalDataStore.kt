@@ -1,6 +1,8 @@
 package com.trend2.app
 
 import android.content.Context
+import android.os.StatFs
+import java.io.File
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -118,6 +120,9 @@ internal interface PendingScanBatchDao {
     @Query("SELECT COUNT(*) FROM pending_scan_batches")
     suspend fun count(): Int
 
+    @Query("SELECT MIN(createdAt) FROM pending_scan_batches")
+    suspend fun oldestCreatedAt(): Long?
+
     @Query("DELETE FROM pending_scan_batches WHERE batchId = :batchId")
     suspend fun delete(batchId: String): Int
 
@@ -138,6 +143,9 @@ internal interface RejectedScanBatchDao {
 
     @Query("SELECT * FROM rejected_scan_batches ORDER BY archivedAt DESC")
     suspend fun all(): List<RejectedScanBatchEntity>
+
+    @Query("SELECT COUNT(*) FROM rejected_scan_batches")
+    suspend fun count(): Long
 
     @Query("DELETE FROM rejected_scan_batches")
     suspend fun clearAll()
@@ -160,7 +168,7 @@ internal interface LocalProductDao {
     @Query("UPDATE local_products SET syncState = 'rejected', rejectionReason = :reason WHERE storeId = :storeId AND listingKey = :listingKey")
     suspend fun markRejected(storeId: String, listingKey: String, reason: String): Int
 
-    @Query("SELECT * FROM local_products WHERE storeId = :storeId ORDER BY lastSeenAt DESC LIMIT :limit OFFSET :offset")
+    @Query("SELECT * FROM local_products WHERE storeId = :storeId ORDER BY lastSeenAt DESC, listingKey ASC LIMIT :limit OFFSET :offset")
     suspend fun page(storeId: String, limit: Int, offset: Int): List<LocalProductEntity>
 
     @Query("SELECT * FROM local_products ORDER BY storeId, listingKey")
@@ -168,6 +176,9 @@ internal interface LocalProductDao {
 
     @Query("SELECT * FROM local_products ORDER BY lastSeenAt DESC, listingKey ASC LIMIT :limit OFFSET :offset")
     suspend fun pageAll(limit: Int, offset: Int): List<LocalProductEntity>
+
+    @Query("SELECT COUNT(*) FROM local_products")
+    suspend fun count(): Long
 
     @Query("DELETE FROM local_products")
     suspend fun clearAll()
@@ -190,6 +201,9 @@ internal interface LocalPriceHistoryDao {
     @Query("SELECT * FROM local_price_history ORDER BY observedAt ASC LIMIT :limit OFFSET :offset")
     suspend fun pageAll(limit: Int, offset: Int): List<LocalPriceHistoryEntity>
 
+    @Query("SELECT COUNT(*) FROM local_price_history")
+    suspend fun count(): Long
+
     @Query("DELETE FROM local_price_history")
     suspend fun clearAll()
 }
@@ -199,7 +213,7 @@ internal interface PersonalProductCacheDao {
     @Upsert
     suspend fun upsertAll(rows: List<PersonalProductCacheEntity>)
 
-    @Query("SELECT * FROM personal_product_cache WHERE storeId = :storeId AND mode = :mode ORDER BY updatedAt DESC LIMIT :limit OFFSET :offset")
+    @Query("SELECT * FROM personal_product_cache WHERE storeId = :storeId AND mode = :mode ORDER BY updatedAt DESC, listingKey ASC LIMIT :limit OFFSET :offset")
     suspend fun page(storeId: String, mode: String, limit: Int, offset: Int): List<PersonalProductCacheEntity>
 
     @Query("SELECT * FROM personal_product_cache ORDER BY storeId, mode, updatedAt DESC")
@@ -207,6 +221,9 @@ internal interface PersonalProductCacheDao {
 
     @Query("SELECT * FROM personal_product_cache ORDER BY storeId, mode, updatedAt DESC LIMIT :limit OFFSET :offset")
     suspend fun pageAll(limit: Int, offset: Int): List<PersonalProductCacheEntity>
+
+    @Query("SELECT COUNT(*) FROM personal_product_cache")
+    suspend fun count(): Long
 
     @Query("DELETE FROM personal_product_cache")
     suspend fun clearAll()
@@ -549,7 +566,7 @@ internal class RoomLocalDataStore(context: Context) {
 
     suspend fun markBatchSynced(batchId: String): Boolean {
         ensureLegacyImported()
-        return db.withTransaction {
+        val deleted = db.withTransaction {
             val row = db.pendingBatches().get(batchId) ?: return@withTransaction false
             val payload = JSONObject(row.payloadJson)
             val storeId = payload.optString("storeId", "trendyol")
@@ -561,6 +578,43 @@ internal class RoomLocalDataStore(context: Context) {
             }
             db.pendingBatches().delete(batchId) > 0
         }
+        if (deleted) appContext.getSharedPreferences("trend2_sync_health", Context.MODE_PRIVATE)
+            .edit().putLong("last_successful_sync_at", now()).apply()
+        return deleted
+    }
+
+
+    suspend fun storageDiagnostics(): JSONObject = withContext(Dispatchers.IO) {
+        ensureLegacyImported()
+        val nowMs = now()
+        val pendingCount = db.pendingBatches().count()
+        val oldestPending = db.pendingBatches().oldestCreatedAt()
+        val rejectedCount = db.rejectedBatches().count()
+        val productCount = db.products().count()
+        val historyCount = db.priceHistory().count()
+        val cacheCount = db.personalCache().count()
+        val databaseFile = appContext.getDatabasePath("trend2_local_v2.db")
+        val databaseBytes = sequenceOf(
+            databaseFile,
+            File(databaseFile.absolutePath + "-wal"),
+            File(databaseFile.absolutePath + "-shm")
+        ).filter { it.exists() }.sumOf { it.length() }
+        val availableDiskBytes = runCatching {
+            StatFs(appContext.filesDir.absolutePath).availableBytes
+        }.getOrDefault(0L)
+        val lastSuccess = appContext.getSharedPreferences("trend2_sync_health", Context.MODE_PRIVATE)
+            .getLong("last_successful_sync_at", 0L)
+        JSONObject()
+            .put("pendingOutboxBatches", pendingCount)
+            .put("oldestPendingCreatedAt", oldestPending ?: JSONObject.NULL)
+            .put("oldestPendingAgeMs", oldestPending?.let { (nowMs - it).coerceAtLeast(0L) } ?: 0L)
+            .put("rejectedArchiveBatches", rejectedCount)
+            .put("localOfferCount", productCount)
+            .put("localPriceObservationCount", historyCount)
+            .put("personalCacheRows", cacheCount)
+            .put("databaseAndWalBytes", databaseBytes)
+            .put("availableDiskBytes", availableDiskBytes)
+            .put("lastSuccessfulSyncAt", lastSuccess.takeIf { it > 0L } ?: JSONObject.NULL)
     }
 
     suspend fun rejectedBatches(limit: Int = 50): List<JSONObject> {
