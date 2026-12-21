@@ -14,6 +14,16 @@ function secureAssetResponse(asset) {
   headers.set('content-security-policy', "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://web.telegram.org https://telegram.org https://*.telegram.org");
   return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
 }
+function safeTrendyolImageUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    const trustedHost = host === 'cdn.dsmcdn.com' || host.endsWith('.dsmcdn.com') || host === 'cdn.trendyol.com';
+    if (url.protocol !== 'https:' || !trustedHost || url.username || url.password || url.port) return null;
+    return url.toString();
+  } catch { return null; }
+}
 function response(data, status = 200) { return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS }); }
 async function readJson(request, maxBytes = 32_768) {
   const announcedLength = Number(request.headers.get('content-length') ?? 0);
@@ -263,7 +273,8 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
     const listingKey = canonicalListingKey({ storeId: 'trendyol', listingId, sellerKey: identity.sellerKey,
       variantKey: identity.variantKey, condition: identity.condition, currency: identity.currency, priceBasis: identity.priceBasis });
     const parserVersion = 'trend2-visible-dom-0.1.0';
-    const imageUrl = qualification.qualified && store.settings.imageAfterMatch === true ? identity.imageUrl : null;
+    const imageUrl = qualification.qualified && store.settings.imageAfterMatch === true
+      ? safeTrendyolImageUrl(identity.imageUrl) : null;
     const evidenceHash = await sha256Hex(JSON.stringify(evidence));
     const observationId = await sha256Hex(body.sessionId + '|' + listingKey + '|' + evidence.observedAt + '|' + identity.currentPriceMinor);
     rows.push({ listingKey, storeId: 'trendyol', listingId, sellerKey: identity.sellerKey, variantKey: identity.variantKey,
