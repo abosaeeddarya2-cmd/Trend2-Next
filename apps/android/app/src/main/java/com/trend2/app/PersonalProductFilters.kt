@@ -4,6 +4,8 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import org.json.JSONObject
+import kotlin.math.roundToLong
 
 /** Parses discovery timestamps from API ISO values, legacy ISO-offset values, or epoch seconds/millis. */
 internal fun parsePersonalProductTimestampMillis(value: String): Long? {
@@ -36,14 +38,97 @@ internal fun isNewPersonalProduct(
     cutoffEpochMillis: Long,
     alertCycleNumber: Int = 0,
     latestAlertAt: String = "",
-    latestAlertType: String = ""
+    latestAlertType: String = "",
+    personalFirstSeenAt: String = ""
 ): Boolean {
-    val firstSeen = parsePersonalProductTimestampMillis(firstSeenAt.ifBlank { discoveredAt })
+    // The owner-scoped creation time is authoritative: a listing may have existed globally
+    // before this user first added it to their personal product library.
+    val firstSeen = parsePersonalProductTimestampMillis(
+        personalFirstSeenAt.ifBlank { firstSeenAt.ifBlank { discoveredAt } }
+    )
     val newlyDiscovered = firstSeen != null && firstSeen >= cutoffEpochMillis
     val repeatedDropAt = parsePersonalProductTimestampMillis(latestAlertAt)
     val repeatedDrop = alertCycleNumber >= 2 && latestAlertType == "PRICE_DROP" &&
         repeatedDropAt != null && repeatedDropAt >= cutoffEpochMillis
     return newlyDiscovered || repeatedDrop
+}
+
+/** Pure price/discount selection logic; separated from Android JSON for deterministic unit tests. */
+internal fun personalProductDiscountPercent(
+    currentPriceMinor: Long,
+    advertisedDiscountPercent: Double = -1.0,
+    discountPercent: Double = -1.0,
+    calculatedDiscountPercent: Double = -1.0,
+    previousPriceMinor: Long = 0L,
+    referencePriceMinor: Long = 0L
+): Double {
+    if (currentPriceMinor <= 0L) return -1.0
+    if (advertisedDiscountPercent in 1.0..100.0) return advertisedDiscountPercent
+    if (discountPercent in 1.0..100.0) return discountPercent
+    if (calculatedDiscountPercent in 1.0..100.0) return calculatedDiscountPercent
+    val old = maxOf(previousPriceMinor, referencePriceMinor)
+    return if (old > currentPriceMinor) (old - currentPriceMinor).toDouble() * 100.0 / old else -1.0
+}
+
+/** Returns an actual old price, deriving it from a trusted percentage when the source omitted it. */
+internal fun personalProductPreviousPriceMinor(
+    currentPriceMinor: Long,
+    previousPriceMinor: Long = 0L,
+    referencePriceMinor: Long = 0L,
+    advertisedDiscountPercent: Double = -1.0,
+    discountPercent: Double = -1.0,
+    calculatedDiscountPercent: Double = -1.0
+): Long {
+    if (currentPriceMinor <= 0L) return -1L
+    val recorded = maxOf(previousPriceMinor, referencePriceMinor)
+    if (recorded > currentPriceMinor) return recorded
+    val discount = personalProductDiscountPercent(
+        currentPriceMinor, advertisedDiscountPercent, discountPercent,
+        calculatedDiscountPercent, previousPriceMinor, referencePriceMinor
+    )
+    if (discount in 1.0..99.0) {
+        val derived = (currentPriceMinor.toDouble() / (1.0 - discount / 100.0)).roundToLong()
+        return derived.takeIf { it > currentPriceMinor } ?: -1L
+    }
+    return -1L
+}
+
+/** Android-facing adapters keep JSON parsing out of the reusable price calculations. */
+internal fun personalProductDiscountPercent(item: JSONObject, currentPriceMinor: Long): Double =
+    personalProductDiscountPercent(
+        currentPriceMinor = currentPriceMinor,
+        advertisedDiscountPercent = item.optDouble("advertisedDiscountPercent", -1.0),
+        discountPercent = item.optDouble("discountPercent", -1.0),
+        calculatedDiscountPercent = item.optDouble("calculatedDiscountPercent", -1.0),
+        previousPriceMinor = item.optLong("previousPriceMinor", 0L),
+        referencePriceMinor = item.optLong("referencePriceMinor", 0L)
+    )
+
+internal fun personalProductPreviousPriceMinor(item: JSONObject, currentPriceMinor: Long): Long =
+    personalProductPreviousPriceMinor(
+        currentPriceMinor = currentPriceMinor,
+        previousPriceMinor = item.optLong("previousPriceMinor", 0L),
+        referencePriceMinor = item.optLong("referencePriceMinor", 0L),
+        advertisedDiscountPercent = item.optDouble("advertisedDiscountPercent", -1.0),
+        discountPercent = item.optDouble("discountPercent", -1.0),
+        calculatedDiscountPercent = item.optDouble("calculatedDiscountPercent", -1.0)
+    )
+
+/** Stable row-level predicate shared by every New Offers loading path. */
+internal fun isNewPersonalProductRow(item: JSONObject, cutoffEpochMillis: Long): Boolean =
+    isNewPersonalProduct(
+        firstSeenAt = item.optString("firstSeenAt"),
+        discoveredAt = item.optString("discoveredAt"),
+        cutoffEpochMillis = cutoffEpochMillis,
+        alertCycleNumber = item.optInt("latestAlertCycleNumber", 0),
+        latestAlertAt = item.optString("latestAlertAt"),
+        latestAlertType = item.optString("latestAlertType"),
+        personalFirstSeenAt = item.optString("personalFirstSeenAt")
+    )
+
+internal fun filterNewPersonalProducts(rows: List<JSONObject>, cutoffEpochMillis: Long): List<JSONObject> {
+    if (cutoffEpochMillis <= 0L) return emptyList()
+    return rows.filter { isNewPersonalProductRow(it, cutoffEpochMillis) }
 }
 
 /** Only a first discovery or a confirmed second-cycle PRICE_DROP may create a phone alert. */
@@ -53,10 +138,11 @@ internal fun isPersonalProductNotificationDue(
     alertCycleNumber: Int,
     latestAlertAt: String,
     latestAlertType: String,
-    alreadyNotifiedLocally: Boolean = false
+    alreadyNotifiedLocally: Boolean = false,
+    personalFirstSeenAt: String = ""
 ): Boolean {
     if (lastCheckedAt <= 0L) return false
-    val firstSeen = parsePersonalProductTimestampMillis(firstSeenAt)
+    val firstSeen = parsePersonalProductTimestampMillis(personalFirstSeenAt.ifBlank { firstSeenAt })
     val newDiscovery = firstSeen != null && firstSeen > lastCheckedAt && !alreadyNotifiedLocally
     val repeatDropAt = parsePersonalProductTimestampMillis(latestAlertAt)
     val repeatDrop = alertCycleNumber >= 2 && latestAlertType == "PRICE_DROP" &&

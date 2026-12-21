@@ -398,3 +398,15 @@
 - Offline behavior refinement: after each durable Room scan-batch insert, the `الجديدة` tab now refreshes immediately from local Room rows filtered by the persisted current scan epoch, before any server acknowledgement. Earlier local rows remain excluded. This keeps first discoveries visible even when the phone has no live server connection.
 
 - First Android Gradle validation found one Kotlin compile error: `defaultWeight` was imported as a package-level extension, but in Glance 1.1.1 it is a RowScope member extension. Removed the invalid import; the existing call remains inside the Row content scope. The previous run failed only at this compilation step; APK verification/upload were skipped. A new exact-head CI run is required to validate the correction.
+
+## 2026-12-21 — PR #12 follow-up: New tab refresh paths and CI contract correction
+
+- Fixed additional view refresh paths that could restore the Active list while the New tab was selected: loading more cursor/local pages, toggling favorites, archiving/restoring, initial device pairing sync and retry sync now all apply the persisted owner-first-seen/confirmed-repeat-drop filter.
+- New tab clears old Active rows immediately before requesting its own results; if no products qualify it remains empty with an explicit message that Active products belong in the Active tab.
+- Reinstated preservation of server-only alert-cycle metadata in local/remote merges so second-cycle PRICE_DROP rows remain eligible and local offline records do not erase server alert state.
+- Added static contracts for the pagination and mutation/synchronization refresh paths.
+
+- Final offline fallback audit: both initial pairing and retry pairing previously assigned all local Room active rows before server sync. Those two assignments now also pass through the strict New filter, so a failed server request cannot repopulate the New tab with the Active list.
+- Further New-tab view paths audited and corrected: load-more pagination, favorite changes, archive/restore actions, initial pairing and retry pairing. Every resulting list is filtered with the same persisted search epoch before it can replace the screen rows.
+
+- Android CI found three unit tests that used `JSONObject.put()` in the local JVM test process; the Android JSON stub throws `RuntimeException` when its methods are called outside an Android runtime. The price resolver was split into pure numeric functions plus thin JSONObject adapters. The New-list test now verifies the same timestamp predicate using primitive input values, and does not instantiate Android JSON objects. This preserves runtime UI behavior while making the tests deterministic.

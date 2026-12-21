@@ -3,6 +3,7 @@ package com.trend2.app
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assert.assertEquals
 import java.time.Instant
 import java.time.OffsetDateTime
 
@@ -33,6 +34,95 @@ class PersonalProductFiltersTest {
         assertTrue(isNewPersonalProduct("2026-12-19T10:00:00Z", "", latestSearchStart,
             2, repeatDropInLatestSearch, "PRICE_DROP"))
         assertTrue(isNewPersonalProduct(productDiscoveredInLatestSearch, "", latestSearchStart))
+    }
+
+    @Test
+    fun ownerFirstSeenAtTakesPrecedenceOverGlobalListingFirstSeenAt() {
+        val latestSearchStart = Instant.parse("2026-12-21T19:00:00Z").toEpochMilli()
+        // The listing may already be known globally, but it was added to this owner's library
+        // during the latest scan, so it must appear in New Offers.
+        assertTrue(isNewPersonalProduct(
+            firstSeenAt = "2026-12-19T10:00:00Z",
+            discoveredAt = "",
+            cutoffEpochMillis = latestSearchStart,
+            personalFirstSeenAt = "2026-12-21T19:00:01Z"
+        ))
+        assertFalse(isNewPersonalProduct(
+            firstSeenAt = "2026-12-21T19:00:01Z",
+            discoveredAt = "",
+            cutoffEpochMillis = latestSearchStart,
+            personalFirstSeenAt = "2026-12-21T18:59:59Z"
+        ))
+    }
+
+    @Test
+    fun newOffersRowsNeverFallBackToShowingAllActiveProducts() {
+        val latestSearchStart = Instant.parse("2026-12-21T19:00:00Z").toEpochMilli()
+        val oldActiveProductIsNotNew = isNewPersonalProduct(
+            firstSeenAt = "2026-12-21T17:00:00Z",
+            discoveredAt = "",
+            cutoffEpochMillis = latestSearchStart
+        )
+        val newlyAddedPersonalProductIsNew = isNewPersonalProduct(
+            firstSeenAt = "2026-12-19T10:00:00Z",
+            discoveredAt = "",
+            cutoffEpochMillis = latestSearchStart,
+            personalFirstSeenAt = "2026-12-21T19:00:01Z"
+        )
+        assertFalse(oldActiveProductIsNotNew)
+        assertTrue(newlyAddedPersonalProductIsNew)
+        assertTrue(filterNewPersonalProducts(emptyList(), 0L).isEmpty())
+    }
+
+    @Test
+    fun derivesPreviousPriceFromDiscountWhenReferencePriceIsMissing() {
+        val discount = personalProductDiscountPercent(
+            currentPriceMinor = 10_000L,
+            advertisedDiscountPercent = 80.0
+        )
+        val previous = personalProductPreviousPriceMinor(
+            currentPriceMinor = 10_000L,
+            advertisedDiscountPercent = 80.0
+        )
+        assertEquals(80.0, discount, 0.001)
+        assertEquals(50_000L, previous)
+    }
+
+    @Test
+    fun prefersRecordedPreviousOrReferencePriceOverDerivedPrice() {
+        val previous = personalProductPreviousPriceMinor(
+            currentPriceMinor = 10_000L,
+            referencePriceMinor = 25_000L,
+            advertisedDiscountPercent = 50.0
+        )
+        val discount = personalProductDiscountPercent(
+            currentPriceMinor = 10_000L,
+            referencePriceMinor = 25_000L,
+            advertisedDiscountPercent = 50.0
+        )
+        assertEquals(25_000L, previous)
+        assertEquals(50.0, discount, 0.001)
+    }
+
+    @Test
+    fun backgroundNewDiscoveryUsesOwnerFirstSeenTimestamp() {
+        val checkedAt = Instant.parse("2026-12-21T19:00:00Z").toEpochMilli()
+        assertTrue(isPersonalProductNotificationDue(
+            firstSeenAt = "2026-12-19T09:00:00Z",
+            lastCheckedAt = checkedAt,
+            alertCycleNumber = 0,
+            latestAlertAt = "",
+            latestAlertType = "",
+            personalFirstSeenAt = "2026-12-21T19:00:01Z"
+        ))
+        assertFalse(isPersonalProductNotificationDue(
+            firstSeenAt = "2026-12-19T09:00:00Z",
+            lastCheckedAt = checkedAt,
+            alertCycleNumber = 0,
+            latestAlertAt = "",
+            latestAlertType = "",
+            personalFirstSeenAt = "2026-12-21T18:59:59Z"
+        ))
     }
 
     @Test

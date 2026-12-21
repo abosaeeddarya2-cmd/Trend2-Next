@@ -178,17 +178,8 @@ internal object Trend2NewProductNotifications {
         .setOnlyAlertOnce(true)
         .build()
 
-    private fun visibleDiscount(item: JSONObject): Double {
-        val direct = item.optDouble("discountPercent", -1.0)
-        if (direct in 1.0..100.0) return direct
-        val calculated = item.optDouble("calculatedDiscountPercent", -1.0)
-        if (calculated in 1.0..100.0) return calculated
-        val advertised = item.optDouble("advertisedDiscountPercent", -1.0)
-        if (advertised in 1.0..100.0) return advertised
-        val current = item.optLong("currentPriceMinor", 0L)
-        val old = maxOf(item.optLong("previousPriceMinor", 0L), item.optLong("referencePriceMinor", 0L))
-        return if (old > current && current > 0L) (old - current).toDouble() * 100.0 / old else -1.0
-    }
+    private fun visibleDiscount(item: JSONObject): Double =
+        personalProductDiscountPercent(item, item.optLong("currentPriceMinor", 0L))
 
     private fun currencyLabel(item: JSONObject): String = when (item.optString("currency", "TRY")) {
         "TRY" -> "₺"
@@ -197,7 +188,7 @@ internal object Trend2NewProductNotifications {
 
     private fun formatPricePair(item: JSONObject): String {
         val current = item.optLong("currentPriceMinor", 0L)
-        val old = maxOf(item.optLong("previousPriceMinor", 0L), item.optLong("referencePriceMinor", 0L))
+        val old = personalProductPreviousPriceMinor(item, current)
         val currency = currencyLabel(item)
         val newText = if (current > 0L) String.format(Locale.US, "%.2f %s", current / 100.0, currency) else "السعر غير متاح"
         val oldText = if (old > current && current > 0L) String.format(Locale.US, "%.2f %s", old / 100.0, currency) else ""

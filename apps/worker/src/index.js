@@ -19,7 +19,8 @@ function safeTrendyolImageUrl(value) {
   try {
     const url = new URL(value);
     const host = url.hostname.toLowerCase();
-    const trustedHost = host === 'cdn.dsmcdn.com' || host.endsWith('.dsmcdn.com') || host === 'cdn.trendyol.com';
+    const trustedHost = host === 'cdn.dsmcdn.com' || host.endsWith('.dsmcdn.com') ||
+      host === 'cdn.trendyol.com' || host.endsWith('.trendyol.com');
     if (url.protocol !== 'https:' || !trustedHost || url.username || url.password || url.port) return null;
     return url.toString();
   } catch { return null; }
@@ -273,8 +274,12 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
     const listingKey = canonicalListingKey({ storeId: 'trendyol', listingId, sellerKey: identity.sellerKey,
       variantKey: identity.variantKey, condition: identity.condition, currency: identity.currency, priceBasis: identity.priceBasis });
     const parserVersion = 'trend2-visible-dom-0.1.0';
-    const imageUrl = qualification.qualified && store.settings.imageAfterMatch === true
-      ? safeTrendyolImageUrl(identity.imageUrl) : null;
+    // Persist the validated image URL for the Android personal library, history and notifications.
+    // The app loads the image lazily; this does not download it during scanning.
+    const imageUrl = safeTrendyolImageUrl(identity.imageUrl);
+    // Store only the validated URL in observation evidence as well as listings.image_url.
+    // This allows older personal-history rows to recover their thumbnail after a later scan.
+    evidence.imageUrl = imageUrl;
     const evidenceHash = await sha256Hex(JSON.stringify(evidence));
     const observationId = await sha256Hex(body.sessionId + '|' + listingKey + '|' + evidence.observedAt + '|' + identity.currentPriceMinor);
     rows.push({ listingKey, storeId: 'trendyol', listingId, sellerKey: identity.sellerKey, variantKey: identity.variantKey,
@@ -374,7 +379,11 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
   await repository.recordEvent({ actorId: actor.userId, component: 'scanner', eventType: 'trendyol.visible_batch.persisted',
     details: { sessionId: body.sessionId, received: body.items.length, extractedCount: Number(body.extractedCount) || 0,
       stored: rows.length, observationsInserted: persisted.observationsInserted, qualified: deals.length, enqueued, queuePending,
-      quietHoursSuppressed: suppressed, alertCycleSuppressed: cycleSuppressed, rejected: rejected.slice(0, 25), rejectedCount: rejected.length, parseDiagnostics } });
+      quietHoursSuppressed: suppressed, alertCycleSuppressed: cycleSuppressed, rejectedCount: rejected.length, parseDiagnostics,
+      products: rows.slice(0, 2).map((row) => ({ listingKey: row.listingKey, title: String(row.title || '').slice(0, 72),
+        imageUrl: row.imageUrl ? String(row.imageUrl).slice(0, 384) : null,
+        currentPriceMinor: row.currentPriceMinor, referencePriceMinor: row.evidence?.referencePriceMinor ?? null,
+        advertisedDiscountPercent: row.evidence?.advertisedDiscountPercent ?? null, currency: row.currency })) } });
   const completed = await repository.markVisibleScanBatchCompleted({ sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, payloadHash });
   if (!completed.ok) return response({ ok: false, error: completed.error }, 500);
   return response({ ok: true, sessionId: body.sessionId, received: body.items.length, stored: rows.length,

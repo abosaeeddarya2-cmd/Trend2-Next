@@ -732,7 +732,7 @@ export class D1StoreRepository {
       if (!Number.isFinite(discoveredAfterMs)) throw new Error('PERSONAL_LISTING_DISCOVERY_DATE_INVALID');
       // "New" means either a never-before-seen listing or a verified second-cycle price drop.
       // Filter before keyset pagination so older listings reactivated by a repeat drop are not lost.
-      clauses.push(`(l.first_seen_at >= ? OR EXISTS (
+      clauses.push(`(ps.created_at >= ? OR EXISTS (
         SELECT 1 FROM listing_alert_history ah
         WHERE ah.owner_telegram_id=ps.owner_telegram_id AND ah.listing_key=l.listing_key
           AND ah.cycle_number >= 2 AND ah.alert_type='PRICE_DROP' AND ah.created_at >= ?
@@ -749,7 +749,11 @@ export class D1StoreRepository {
       binds.push(decoded.favorite, decoded.favorite, decoded.lastSeenAt, decoded.lastSeenAt, decoded.listingKey);
     }
     const sql = `SELECT l.listing_key,l.store_id,l.listing_id,l.seller_key,l.variant_key,l.condition_key,l.currency,l.price_basis,
-        l.title,l.canonical_url,l.image_url,l.first_seen_at,l.last_seen_at,ps.status,ps.is_favorite,ps.alerts_enabled,ps.archived_at,
+        l.title,l.canonical_url,
+        COALESCE(NULLIF(l.image_url,''),(SELECT json_extract(p.evidence_json,'$.imageUrl') FROM price_observations p
+          WHERE p.listing_key=l.listing_key AND json_extract(p.evidence_json,'$.imageUrl') IS NOT NULL
+          ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1)) AS image_url,
+        l.first_seen_at,l.last_seen_at,ps.created_at AS personal_first_seen_at,ps.status,ps.is_favorite,ps.alerts_enabled,ps.archived_at,
         (SELECT p.price_minor FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS latest_price_minor,
         (SELECT p.observed_at FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS latest_observed_at,
         (SELECT MIN(current_price.observed_at) FROM price_observations current_price
@@ -804,6 +808,7 @@ export class D1StoreRepository {
         sellerKey: row.seller_key, variantKey: row.variant_key, conditionKey: row.condition_key,
         currency: row.currency, priceBasis: row.price_basis, title: row.title,
         url: row.canonical_url, imageUrl: row.image_url, firstSeenAt: row.first_seen_at,
+        personalFirstSeenAt: row.personal_first_seen_at ?? row.first_seen_at,
         lastSeenAt: row.last_seen_at, status: row.status, favorite: Boolean(row.is_favorite),
         alertsEnabled: Boolean(row.alerts_enabled), archivedAt: row.archived_at ?? null,
         latestPriceMinor: current, previousPriceMinor: previous, referencePriceMinor: reference,
@@ -897,12 +902,12 @@ export class D1StoreRepository {
   async listListings({ storeId = null, limit = 60 } = {}) {
     const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 60)));
     const result = storeId
-      ? await this.db.prepare(`SELECT l.listing_key,l.store_id,l.listing_id,l.seller_key,l.variant_key,l.condition_key,l.currency,l.price_basis,l.title,l.canonical_url,l.image_url,l.first_seen_at,l.last_seen_at,l.parser_version,
+      ? await this.db.prepare(`SELECT l.listing_key,l.store_id,l.listing_id,l.seller_key,l.variant_key,l.condition_key,l.currency,l.price_basis,l.title,l.canonical_url,COALESCE(NULLIF(l.image_url,''),(SELECT json_extract(p.evidence_json,'$.imageUrl') FROM price_observations p WHERE p.listing_key=l.listing_key AND json_extract(p.evidence_json,'$.imageUrl') IS NOT NULL ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1)) AS image_url,l.first_seen_at,l.last_seen_at,l.parser_version,
           (SELECT p.price_minor FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC LIMIT 1) AS latest_price_minor,
           (SELECT p.observed_at FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC LIMIT 1) AS latest_observed_at,
           (SELECT p.confirmed FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC LIMIT 1) AS latest_confirmed
         FROM listings l WHERE l.store_id=? ORDER BY l.last_seen_at DESC LIMIT ?`).bind(storeId, safeLimit).all()
-      : await this.db.prepare(`SELECT l.listing_key,l.store_id,l.listing_id,l.seller_key,l.variant_key,l.condition_key,l.currency,l.price_basis,l.title,l.canonical_url,l.image_url,l.first_seen_at,l.last_seen_at,l.parser_version,
+      : await this.db.prepare(`SELECT l.listing_key,l.store_id,l.listing_id,l.seller_key,l.variant_key,l.condition_key,l.currency,l.price_basis,l.title,l.canonical_url,COALESCE(NULLIF(l.image_url,''),(SELECT json_extract(p.evidence_json,'$.imageUrl') FROM price_observations p WHERE p.listing_key=l.listing_key AND json_extract(p.evidence_json,'$.imageUrl') IS NOT NULL ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1)) AS image_url,l.first_seen_at,l.last_seen_at,l.parser_version,
           (SELECT p.price_minor FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC LIMIT 1) AS latest_price_minor,
           (SELECT p.observed_at FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC LIMIT 1) AS latest_observed_at,
           (SELECT p.confirmed FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC LIMIT 1) AS latest_confirmed

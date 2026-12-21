@@ -41,7 +41,7 @@ internal class PersonalProductNotificationWorker(
             val lastCheckedAt = state.getLong("last_checked_at", 0L)
             val now = System.currentTimeMillis()
             var updatedCount = 0
-            val summaries = mutableListOf<String>()
+            val notificationProducts = JSONArray()
             val locallyNotified = Trend2NewProductNotifications.recentlyNotifiedListingKeys(applicationContext)
             var cursor: String? = null
             val seenCursors = mutableSetOf<String>()
@@ -64,11 +64,18 @@ internal class PersonalProductNotificationWorker(
                         alertCycleNumber = item.optInt("latestAlertCycleNumber", 0),
                         latestAlertAt = item.optString("latestAlertAt"),
                         latestAlertType = item.optString("latestAlertType"),
-                        alreadyNotifiedLocally = item.optString("listingKey") in locallyNotified
+                        alreadyNotifiedLocally = item.optString("listingKey") in locallyNotified,
+                        personalFirstSeenAt = item.optString("personalFirstSeenAt")
                     )
                     if (notificationDue) {
                         updatedCount += 1
-                        if (summaries.size < MAX_SUMMARIES) summaries += formatSummary(item)
+                        val currentPrice = item.optLong("latestPriceMinor", 0L)
+                        val notificationItem = JSONObject(item.toString())
+                            .put("currentPriceMinor", currentPrice)
+                            .put("previousPriceMinor", personalProductPreviousPriceMinor(item, currentPrice))
+                            .put("referencePriceMinor", item.optLong("referencePriceMinor", 0L))
+                            .put("discountPercent", personalProductDiscountPercent(item, currentPrice))
+                        notificationProducts.put(notificationItem)
                     }
                 }
 
@@ -84,7 +91,9 @@ internal class PersonalProductNotificationWorker(
             if (lastCheckedAt > 0L && updatedCount > 0) {
                 // Do not advance the checkpoint while notifications are blocked; the next run retries these events.
                 if (!canNotify()) return@withContext Result.success()
-                postSummaryNotification(updatedCount, summaries)
+                // Reuse the immediate discovery pipeline so periodic repeat-drop alerts also
+                // include the product image, discount badge and previous/new price pair.
+                Trend2NewProductNotifications.notifyDiscovered(applicationContext, notificationProducts)
             }
             // Advance only after all pages were read successfully and any due notification was posted.
             check(state.edit().putLong("last_checked_at", now).commit()) {

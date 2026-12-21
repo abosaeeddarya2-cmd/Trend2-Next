@@ -217,6 +217,55 @@
     });
   } catch (_) {}
 
+  function appendSrcsetCandidates(output, value) {
+    String(value || '').split(',').map(function (entry) {
+      return entry.trim().split(/\s+/)[0];
+    }).filter(Boolean).reverse().forEach(function (candidate) {
+      if (output.indexOf(candidate) < 0) output.push(candidate);
+    });
+  }
+
+  // Read deferred product-image URLs without releasing/loading them. The visible-page
+  // scanner can save the real URL while the image gate continues to prevent network fetches.
+  function getImageSources(image) {
+    if (!isImage(image)) return [];
+    adopt(image);
+    var output = [];
+    var imageState = imageStates.get(image);
+    var picture = null;
+    try { picture = image.closest ? image.closest('picture') : null; } catch (_) {}
+    if (picture) {
+      var sourceNodes = [];
+      try { sourceNodes = Array.from(picture.querySelectorAll('source')); } catch (_) {}
+      for (var i = 0; i < sourceNodes.length && i < 8; i++) {
+        var sourceNode = sourceNodes[i];
+        adopt(sourceNode);
+        var sourceState = sourceStates.get(sourceNode);
+        if (sourceState && sourceState.hasSrcset) appendSrcsetCandidates(output, sourceState.srcset);
+        var deferredSet = sourceNode.getAttribute('data-t2-gate-srcset');
+        if (deferredSet) appendSrcsetCandidates(output, deferredSet);
+      }
+    }
+    if (imageState) {
+      if (imageState.hasSrcset) appendSrcsetCandidates(output, imageState.srcset);
+      if (imageState.hasSrc) output.push(imageState.src);
+    }
+    // The attributes cover gate states recovered after a WebView recreated an element.
+    var deferredSrc = image.getAttribute('data-t2-gate-src');
+    if (deferredSrc) output.push(deferredSrc);
+    var deferredSrcset = image.getAttribute('data-t2-gate-srcset');
+    if (deferredSrcset) appendSrcsetCandidates(output, deferredSrcset);
+    // If this image has already been released, use the resolved browser source first.
+    try {
+      if (image.currentSrc && imageStates.get(image) && imageStates.get(image).released) output.unshift(image.currentSrc);
+    } catch (_) {}
+    var unique = [];
+    output.forEach(function (candidate) {
+      if (candidate && unique.indexOf(candidate) < 0 && unique.length < 12) unique.push(candidate);
+    });
+    return unique;
+  }
+
   function releaseImage(image) {
     if (!isImage(image)) return false;
     adopt(image);
@@ -276,6 +325,7 @@
     version: 1,
     releaseImage: releaseImage,
     releaseCard: releaseCard,
+    getImageSources: getImageSources,
     getStats: function () { return { releasedImages: releasedImages, maxReleasedImages: MAX_RELEASED_IMAGES, deferredSourceCount: deferredSourceCount, releasedSourceCount: releasedSourceCount, cardSourceCount: cardSourceCount }; }
   });
 }());

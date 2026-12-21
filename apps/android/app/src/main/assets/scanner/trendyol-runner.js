@@ -463,11 +463,44 @@
     var image = null;
     try {
       var img = card.querySelector('img');
-      var imageUrl = img && (img.currentSrc || img.src || img.getAttribute('data-src') || img.getAttribute('data-lazy-src'));
-      if (!imageUrl && detailUrl) { var ogImage = document.querySelector('meta[property="og:image"]'); imageUrl = ogImage && (ogImage.getAttribute('content') || ''); }
-      if (imageUrl) {
-        var parsedImage = new URL(imageUrl, location.href);
-        if (parsedImage.protocol === 'https:' && (parsedImage.hostname === 'cdn.dsmcdn.com' || parsedImage.hostname.endsWith('.trendyol.com'))) image = parsedImage.href.slice(0,2048);
+      var imageCandidates = [];
+      if (img) {
+        // The image gate defers loading by replacing src with a transparent placeholder.
+        // Read its original safe candidates without releasing them or triggering network fetches.
+        try {
+          var imageGate = window.__TREND2_IMAGE_GATE_V1__;
+          if (imageGate && typeof imageGate.getImageSources === 'function') {
+            imageGate.getImageSources(img).forEach(function (candidate) { imageCandidates.push(candidate); });
+          }
+        } catch (_) {}
+        // Prefer lazy/zoom sources over placeholder src/currentSrc values used by the search UI.
+        ['data-zoom-image','data-original','data-src','data-lazy-src','data-image'].forEach(function (key) {
+          var value = img.getAttribute(key); if (value) imageCandidates.push(value);
+        });
+        var srcset = img.getAttribute('data-srcset') || img.getAttribute('srcset') || '';
+        if (srcset) srcset.split(',').map(function (entry) { return entry.trim().split(/\\s+/)[0]; }).filter(Boolean).reverse().forEach(function (value) { imageCandidates.push(value); });
+        ['currentSrc','src'].forEach(function (key) { try { if (img[key]) imageCandidates.push(img[key]); } catch (_) {} });
+      }
+      for (var imageIndex = 0; imageIndex < imageCandidates.length && !image; imageIndex++) {
+        var parsedImage = new URL(imageCandidates[imageIndex], location.href);
+        var imageHost = parsedImage.hostname.toLowerCase();
+        var trustedImageHost = imageHost === 'cdn.dsmcdn.com' || imageHost.endsWith('.dsmcdn.com') ||
+          imageHost === 'cdn.trendyol.com' || imageHost.endsWith('.trendyol.com');
+        if (parsedImage.protocol === 'https:' && trustedImageHost && !parsedImage.username && !parsedImage.password) {
+          image = parsedImage.href.slice(0,2048);
+        }
+      }
+      if (!image && detailUrl) {
+        var ogImage = document.querySelector('meta[property="og:image"]');
+        var metaImage = ogImage && (ogImage.getAttribute('content') || '');
+        if (metaImage) {
+          var parsedMetaImage = new URL(metaImage, location.href);
+          var metaHost = parsedMetaImage.hostname.toLowerCase();
+          if (parsedMetaImage.protocol === 'https:' &&
+              (metaHost === 'cdn.dsmcdn.com' || metaHost.endsWith('.dsmcdn.com') || metaHost.endsWith('.trendyol.com'))) {
+            image = parsedMetaImage.href.slice(0,2048);
+          }
+        }
       }
     } catch (_) {}
     var priceContext = (current.text || '') + ' ' + (original ? original.text : '');

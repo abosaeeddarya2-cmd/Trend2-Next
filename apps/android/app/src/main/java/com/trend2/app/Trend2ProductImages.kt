@@ -37,7 +37,9 @@ internal object Trend2ProductImages {
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = 5_000
                 connection.readTimeout = 5_000
-                connection.setRequestProperty("Accept", "image/webp,image/jpeg,image/png")
+                // Do not request AVIF: BitmapFactory is not available for AVIF on all supported API 26+ devices.
+                connection.setRequestProperty("Accept", "image/webp,image/jpeg,image/png,image/*;q=0.8")
+                connection.setRequestProperty("Accept-Encoding", "identity")
                 connection.setRequestProperty("User-Agent", "Trend2-Next-Android")
                 val status = connection.responseCode
                 if (status in setOf(301, 302, 303, 307, 308)) {
@@ -48,7 +50,7 @@ internal object Trend2ProductImages {
                 }
                 if (status !in 200..299) return null
                 val contentType = connection.contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-                if (contentType !in setOf("image/jpeg", "image/png", "image/webp") ||
+                if (contentType !in setOf("image/jpeg", "image/png", "image/webp", "application/octet-stream") ||
                     connection.contentLengthLong > MAX_BYTES) return null
                 val output = ByteArrayOutputStream()
                 connection.inputStream.use { input ->
