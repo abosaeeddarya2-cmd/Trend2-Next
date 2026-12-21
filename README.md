@@ -1,5 +1,10 @@
 # Trend2 Next
 
+## Canonical project
+
+Trend2 Next is the single target project. The current integration line carries development #2 and #3 in their correct stacked order and records the selected legacy functionality in [docs/PROJECT_CONSOLIDATION.md](docs/PROJECT_CONSOLIDATION.md). The former `Trendyol-Hunter` `trend2` branch remains a reference until its unique data and runtime features have been safely migrated and verified. Do not delete it or its backups yet.
+
+
 A clean-room rebuild of Trend2: Android native browser shell, native floating controls, a shared multi-store domain core, a Cloudflare Worker API, and a Telegram Mini App. The legacy project is a behavioral reference only; no legacy runtime or database is used.
 
 ## Current delivery status
