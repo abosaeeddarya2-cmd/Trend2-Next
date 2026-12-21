@@ -334,7 +334,10 @@ internal class RoomLocalDataStore(context: Context) {
     suspend fun pendingBatches(limit: Int = 2): List<JSONObject> {
         ensureLegacyImported()
         return db.pendingBatches().page(limit.coerceAtLeast(1)).map { row ->
-            JSONObject().put("batchId", row.batchId).put("payload", JSONObject(row.payloadJson))
+            val payload = runCatching { JSONObject(row.payloadJson) }.getOrNull()
+            JSONObject().put("batchId", row.batchId)
+                .put("payload", payload ?: JSONObject.NULL)
+                .put("payloadMalformed", payload == null)
                 .put("productCount", row.productCount).put("createdAt", row.createdAt)
                 .put("attempts", row.attempts).put("lastError", row.lastError)
         }
@@ -348,6 +351,36 @@ internal class RoomLocalDataStore(context: Context) {
     suspend fun recordBatchFailure(batchId: String, error: String) {
         ensureLegacyImported()
         db.pendingBatches().recordFailure(batchId, error.take(500))
+    }
+
+    /**
+     * Moves a permanently malformed/invalid batch to a quarantine archive without losing
+     * its original payload. Other queued batches can continue to sync afterwards.
+     */
+    suspend fun quarantineBatch(batchId: String, reason: String): Boolean {
+        ensureLegacyImported()
+        return db.withTransaction {
+            val row = db.pendingBatches().get(batchId) ?: return@withTransaction false
+            val payload = runCatching { JSONObject(row.payloadJson) }.getOrNull()
+            val storeId = payload?.optString("storeId", "trendyol") ?: "trendyol"
+            val items = payload?.optJSONArray("items") ?: payload?.optJSONArray("products") ?: JSONArray()
+            for (i in 0 until items.length()) {
+                val item = items.optJSONObject(i) ?: continue
+                val listingId = item.optString("listingId")
+                if (listingId.isNotBlank()) db.products().markRejected(storeId, listingId, reason.take(500))
+            }
+            val record = JSONObject()
+                .put("batchId", batchId)
+                .put("payloadRaw", row.payloadJson)
+                .put("payload", payload ?: JSONObject.NULL)
+                .put("quarantineReason", reason.take(500))
+                .put("attempts", row.attempts)
+                .put("lastError", row.lastError)
+                .put("createdAt", row.createdAt)
+                .put("archivedAt", now())
+            db.rejectedBatches().insert(RejectedScanBatchEntity(batchId, record.toString(), now()))
+            db.pendingBatches().delete(batchId) > 0
+        }
     }
 
     suspend fun markBatchSynced(batchId: String): Boolean {
@@ -465,9 +498,17 @@ internal class RoomLocalDataStore(context: Context) {
         ensureLegacyImported()
         val pending = JSONArray()
         db.pendingBatches().all().forEach { row ->
-            pending.put(JSONObject().put("batchId", row.batchId).put("payload", JSONObject(row.payloadJson))
-                .put("productCount", row.productCount).put("createdAt", row.createdAt)
-                .put("attempts", row.attempts).put("lastError", row.lastError))
+            val payload = runCatching { JSONObject(row.payloadJson) }.getOrNull()
+            if (payload == null) {
+                rejected.put(JSONObject().put("batchId", row.batchId).put("payloadRaw", row.payloadJson)
+                    .put("quarantineReason", "BACKUP_FOUND_MALFORMED_PENDING_PAYLOAD")
+                    .put("attempts", row.attempts).put("lastError", row.lastError)
+                    .put("createdAt", row.createdAt).put("archivedAt", now()))
+            } else {
+                pending.put(JSONObject().put("batchId", row.batchId).put("payload", payload)
+                    .put("productCount", row.productCount).put("createdAt", row.createdAt)
+                    .put("attempts", row.attempts).put("lastError", row.lastError))
+            }
         }
         val rejected = JSONArray()
         db.rejectedBatches().all().forEach { rejected.put(JSONObject(it.recordJson)) }

@@ -185,6 +185,7 @@ internal class LocalFirstStore(context: Context) {
     suspend fun hasPendingBatches(): Boolean = room.hasPendingBatches()
 
     suspend fun recordBatchFailure(batchId: String, error: String) = room.recordBatchFailure(batchId, error)
+    suspend fun quarantineBatch(batchId: String, reason: String): Boolean = room.quarantineBatch(batchId, reason)
 
     suspend fun localProducts(storeId: String, limit: Int = 100, offset: Int = 0): List<JSONObject> =
         room.localProducts(storeId, limit, offset)

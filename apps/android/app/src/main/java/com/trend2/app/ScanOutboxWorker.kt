@@ -23,9 +23,10 @@ internal class ScanOutboxWorker(
             while (!isStopped) {
                 val row = local.pendingBatches(1).firstOrNull() ?: return Result.success()
                 val batchId = row.optString("batchId")
-                val payload = row.optJSONObject("payload") ?: run {
-                    local.recordBatchFailure(batchId, "LOCAL_OUTBOX_PAYLOAD_INVALID")
-                    return Result.failure()
+                val payload = row.optJSONObject("payload")
+                if (row.optBoolean("payloadMalformed", false) || payload == null) {
+                    local.quarantineBatch(batchId, "LOCAL_OUTBOX_PAYLOAD_INVALID")
+                    continue
                 }
                 try {
                     val response = withContext(Dispatchers.IO) {
@@ -41,6 +42,14 @@ internal class ScanOutboxWorker(
                     if (message.contains("401") || message.contains("403") ||
                         message.contains("UNAUTHORIZED") || message.contains("DEVICE_NOT_PAIRED")) {
                         return Result.success()
+                    }
+                    val permanent = listOf(
+                        "HTTP_400", "HTTP_413", "HTTP_422", "INVALID_BATCH",
+                        "BATCH_ID_INVALID", "PRODUCT_DETAIL_PAGE_", "STORE_UNSUPPORTED"
+                    ).any { marker -> message.contains(marker, ignoreCase = true) }
+                    if (permanent) {
+                        local.quarantineBatch(batchId, message)
+                        continue
                     }
                     return Result.retry()
                 }
