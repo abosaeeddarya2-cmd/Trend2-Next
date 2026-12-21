@@ -80,6 +80,17 @@ test('discount uses exact price pair, inclusive threshold, and rejects conflicti
   assert.equal(mismatch.status, 'UNKNOWN');
 });
 
+test('verified 100 percent badge qualifies inclusively when minor-unit rounding yields 99.99 percent', () => {
+  const result = evaluateAdvertisedDiscount({
+    currentPriceMinor: 1,
+    referencePriceMinor: 10000,
+    advertisedDiscountPercent: 100,
+    currency: 'TRY',
+  }, { minimumDiscountPercent: 100, discountEvidence: 'price_pair_and_badge', badgeTolerancePercent: 1 });
+  assert.equal(result.qualified, true);
+  assert.equal(result.thresholdPercent, 100);
+  assert.equal(result.calculatedDiscountPercent, 99.99);
+});
 test('price-drop compares only the exact same offer identity and needs confirmed history', () => {
   const current = { storeId: 'amazon_tr', listingId: 'asin1', sellerKey: 'sellerA', variantKey: 'black-128', condition: 'new', currency: 'TRY', priceBasis: 'item', priceMinor: 80000, observedAt: 1_700_000_000_000 };
   const history = [
@@ -103,6 +114,11 @@ test('evidence validation rejects invalid price context and image URL schemes', 
   const base = { listingId: 'p1', title: 'Product', currentPriceMinor: 1000, currency: 'TRY', sellerKey: 's1', variantKey: 'v1', condition: 'new', priceBasis: 'item', imageUrl: 'https://cdn.example/img.jpg' };
   assert.equal(validatePriceEvidence(base).ok, true);
   assert.equal(validatePriceEvidence({ ...base, priceContextText: 'price per unit' }).ok, false);
+  assert.equal(validatePriceEvidence({ ...base, priceContextText: 'kupon ile 99 TL' }).ok, false);
+  assert.equal(validatePriceEvidence({ ...base, priceContextText: 'kargo dahil 99 TL' }).ok, false);
+  assert.equal(validatePriceEvidence({ ...base, priceContextText: '12 x 99 TL taksit' }).ok, false);
+  assert.equal(validatePriceEvidence({ ...base, priceContextText: '39,87 TL / adet' }).ok, false);
+  assert.equal(validatePriceEvidence({ ...base, priceContextText: '39,87 TL / kg' }).ok, false);
   assert.equal(validatePriceEvidence({ ...base, imageUrl: 'http://127.0.0.1/secret' }).ok, false);
 });
 

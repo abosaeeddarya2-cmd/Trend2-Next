@@ -12,14 +12,51 @@ connection.row_factory = sqlite3.Row
 connection.execute("PRAGMA foreign_keys = ON")
 for migration_file in migration_files:
     connection.executescript(migration_file.read_text(encoding="utf-8"))
+
+# Prove migration 0008 upgrades a populated v7 session without losing rows or its batch ledger,
+# then apply all later migrations (including v9) to the upgraded database.
+assert len(migration_files) >= 9 and migration_files[-2].name.startswith("0008_") and migration_files[-1].name.startswith("0009_")
+upgrade = sqlite3.connect(":memory:")
+upgrade.row_factory = sqlite3.Row
+upgrade.execute("PRAGMA foreign_keys = ON")
+for migration_file in migration_files[:-2]:
+    upgrade.executescript(migration_file.read_text(encoding="utf-8"))
+upgrade_start = "2026-12-20T00:00:00.000Z"
+upgrade.execute(
+    "INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?)",
+    ("upgrade-session", "device-upgrade", "trendyol", "https://www.trendyol.com/sr", upgrade_start, upgrade_start)
+)
+upgrade.execute(
+    "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+    ("upgrade-session", "upgrade-batch-0", "device-upgrade", "trendyol", "https://www.trendyol.com/sr", 10, upgrade_start)
+)
+upgrade.executescript(migration_files[-2].read_text(encoding="utf-8"))
+for index in range(1, 12):
+    upgrade.execute(
+        "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+        ("upgrade-session", f"upgrade-batch-{index}", "device-upgrade", "trendyol", "https://www.trendyol.com/sr", 10, upgrade_start)
+    )
+upgrade_counts = upgrade.execute("SELECT product_count,batch_count FROM scan_sessions WHERE session_id='upgrade-session'").fetchone()
+assert upgrade_counts["product_count"] == 120 and upgrade_counts["batch_count"] == 12
+upgrade.executescript(migration_files[-1].read_text(encoding="utf-8"))
+assert not upgrade.execute("PRAGMA foreign_key_check").fetchall(), "database upgrade left broken foreign keys"
+assert {"personal_listing_state", "listing_alert_cycles", "listing_alert_history"}.issubset(
+    {row[0] for row in upgrade.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+)
+upgrade.close()
+
 tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 expected = {
     "store_profiles", "search_links", "listings", "price_observations",
     "delivery_outbox", "command_ledger", "event_log", "devices",
     "device_pair_codes", "telegram_updates", "scan_leases", "device_preferences", "backup_downloads", "backup_download_chunks",
+    "scan_sessions", "scan_session_batches", "device_link_cursors", "device_scan_commands", "device_scan_status",
+    "personal_listing_state", "listing_alert_cycles", "listing_alert_history",
 }
 missing = expected - tables
 assert not missing, f"missing tables: {sorted(missing)}"
+scan_status_columns = {row[1] for row in connection.execute("PRAGMA table_info(device_scan_status)")}
+assert "diagnostics_json" in scan_status_columns, "device_scan_status is missing persisted scanner diagnostics"
 columns = {row[1] for row in connection.execute("PRAGMA table_info(devices)")}
 assert {"device_name", "token_hash", "owner_telegram_id"}.issubset(columns)
 
@@ -57,6 +94,26 @@ connection.execute("INSERT INTO store_profiles(store_id,name,origins_json,readin
                    ("demo", "Demo", '["https://demo.example"]', "BROWSE_ONLY", "[]", "{}", '{"enabled":false}', now, now))
 connection.execute("INSERT INTO search_links(link_id,store_id,url,normalized_url,label,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
                    ("link1", "demo", "https://demo.example/a", "https://demo.example/a", "A", now, now))
+# Personal product state is owner-scoped; archiving never removes listing or price history.
+connection.execute("INSERT INTO listings(listing_key,store_id,listing_id,seller_key,variant_key,condition_key,currency,price_basis,title,canonical_url,first_seen_at,last_seen_at,parser_version,evidence_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   ("demo-listing", "demo", "123", "seller", "default", "NEW", "TRY", "STANDARD", "Demo product", "https://demo.example/p", now, now, "test", "hash"))
+connection.execute("INSERT INTO personal_listing_state(owner_telegram_id,listing_key,status,is_favorite,alerts_enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                   ("owner-a", "demo-listing", "active", 0, 1, now, now))
+connection.execute("INSERT INTO price_observations(observation_id,listing_key,observed_at,price_minor,currency,price_basis,confirmed,evidence_json,parser_version) VALUES(?,?,?,?,?,?,?,?,?)",
+                   ("obs-demo", "demo-listing", now, 10000, "TRY", "STANDARD", 1, '{"referencePriceMinor":15000,"advertisedDiscountPercent":33}', "test"))
+connection.execute("UPDATE personal_listing_state SET status='archived',archived_at=?,updated_at=? WHERE owner_telegram_id=? AND listing_key=?",
+                   (now, now, "owner-a", "demo-listing"))
+assert connection.execute("SELECT status FROM personal_listing_state WHERE owner_telegram_id='owner-a' AND listing_key='demo-listing'").fetchone()[0] == "archived"
+assert connection.execute("SELECT COUNT(*) FROM price_observations WHERE listing_key='demo-listing'").fetchone()[0] == 1
+# Archiving must also opt the product out of future repeat notifications without deleting cycle history.
+connection.execute("INSERT INTO listing_alert_cycles(owner_telegram_id,listing_key,cycle_number,phase,last_sent_price_minor,peak_price_minor,last_sent_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                   ("owner-a", "demo-listing", 1, "waiting_rise", 10000, 10000, now, now))
+connection.execute("INSERT INTO listing_alert_history(alert_history_id,owner_telegram_id,listing_key,cycle_number,alert_type,sent_price_minor,observed_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                   ("alert-demo", "owner-a", "demo-listing", 1, "PRICE_DROP", 10000, now, now))
+connection.execute("UPDATE personal_listing_state SET alerts_enabled=0 WHERE owner_telegram_id='owner-a' AND listing_key='demo-listing'")
+assert connection.execute("SELECT alerts_enabled FROM personal_listing_state WHERE owner_telegram_id='owner-a' AND listing_key='demo-listing'").fetchone()[0] == 0
+assert connection.execute("SELECT COUNT(*) FROM listing_alert_history WHERE listing_key='demo-listing'").fetchone()[0] == 1
+assert connection.execute("SELECT COUNT(*) FROM personal_listing_state WHERE owner_telegram_id='owner-b'").fetchone()[0] == 0
 try:
     connection.execute("INSERT INTO search_links(link_id,store_id,url,normalized_url,label,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
                        ("link2", "demo", "https://demo.example/a", "https://demo.example/a", "Duplicate", now, now))
@@ -120,5 +177,85 @@ stale = connection.execute(
 )
 assert stale.rowcount == 0, "stale device preference revision was accepted"
 
+# Session counters are retained for diagnostics, but no cumulative product or batch ceiling remains.
+session_start = "2026-12-20T00:00:00.000Z"
+connection.execute(
+    "INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?)",
+    ("session-unbounded", "device-1", "trendyol", "https://www.trendyol.com/sr", session_start, session_start)
+)
+for index in range(12):
+    connection.execute(
+        "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+        ("session-unbounded", f"batch-{index}", "device-1", "trendyol", "https://www.trendyol.com/sr", 10, session_start)
+    )
+budget = connection.execute("SELECT product_count,batch_count FROM scan_sessions WHERE session_id='session-unbounded'").fetchone()
+assert budget["product_count"] == 120 and budget["batch_count"] == 12, "session still has a 100-product / 10-batch ceiling"
+# Replaying the same batch remains idempotent after exceeding the previous caps.
+connection.execute(
+    "INSERT OR IGNORE INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+    ("session-unbounded", "batch-11", "device-1", "trendyol", "https://www.trendyol.com/sr", 10, session_start)
+)
+replayed = connection.execute("SELECT product_count,batch_count FROM scan_sessions WHERE session_id='session-unbounded'").fetchone()
+assert replayed["product_count"] == 120 and replayed["batch_count"] == 12
+connection.execute(
+    "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+    ("session-unbounded", "batch-12", "device-1", "trendyol", "https://www.trendyol.com/sr", 1, session_start)
+)
+beyond_previous_cap = connection.execute("SELECT product_count,batch_count FROM scan_sessions WHERE session_id='session-unbounded'").fetchone()
+assert beyond_previous_cap["product_count"] == 121 and beyond_previous_cap["batch_count"] == 13
+# The per-request batch size remains capped at 10 to bound memory and request cost.
+try:
+    connection.execute(
+        "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+        ("session-unbounded", "batch-too-large", "device-1", "trendyol", "https://www.trendyol.com/sr", 11, session_start)
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("scan API batch accepted more than 10 products")
+try:
+    connection.execute(
+        "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+        ("session-unbounded", "batch-other-device", "device-2", "trendyol", "https://www.trendyol.com/sr", 1, session_start)
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("scan session accepted another device identity")
+# A batch at four minutes is valid; a batch after the 660-second session window is rejected.
+connection.execute(
+    "INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?)",
+    ("session-after-three-minutes", "device-1", "trendyol", "https://www.trendyol.com/sr", session_start, session_start)
+)
+connection.execute(
+    "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+    ("session-after-three-minutes", "batch-after-three-minutes", "device-1", "trendyol", "https://www.trendyol.com/sr", 1, "2026-12-20T00:04:00.000Z")
+)
+assert connection.execute("SELECT product_count FROM scan_sessions WHERE session_id='session-after-three-minutes'").fetchone()[0] == 1
+connection.execute(
+    "INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?)",
+    ("session-expired", "device-1", "trendyol", "https://www.trendyol.com/sr", session_start, session_start)
+)
+try:
+    connection.execute(
+        "INSERT INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,created_at) VALUES(?,?,?,?,?,?,?)",
+        ("session-expired", "batch-expired", "device-1", "trendyol", "https://www.trendyol.com/sr", 1, "2026-12-20T00:11:01.000Z")
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError("scan session accepted a batch after 660 seconds")
+
+# Cursor, queued device commands and scan status must be per-device and cascade on revoke.
+connection.execute("INSERT INTO device_link_cursors(device_id,store_id,last_link_id,cycle_count,updated_at) VALUES(?,?,?,?,?)",
+                   ("12345678-1234-1234-1234-123456789012","trendyol","link-a",2,"2026-12-20T00:00:00Z"))
+connection.execute("INSERT INTO device_scan_commands(command_id,device_id,owner_telegram_id,store_id,action,status,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)",
+                   ("command-a","12345678-1234-1234-1234-123456789012","100","trendyol","scan_start","pending","2026-12-20T00:00:00Z","2026-12-20T00:01:30Z"))
+connection.execute("INSERT INTO device_scan_status(device_id,owner_telegram_id,store_id,state,updated_at) VALUES(?,?,?,?,?)",
+                   ("12345678-1234-1234-1234-123456789012","100","trendyol","running","2026-12-20T00:00:00Z"))
+assert connection.execute("SELECT cycle_count FROM device_link_cursors WHERE device_id=?",("12345678-1234-1234-1234-123456789012",)).fetchone()[0] == 2
+connection.execute("DELETE FROM devices WHERE device_id=?",("12345678-1234-1234-1234-123456789012",))
+for table in ("device_link_cursors","device_scan_commands","device_scan_status"):
+    assert connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
 connection.close()
-print("SQLITE_MIGRATION_PASS: schema, FK, unique links, device preferences, fencing leases, outbox claims, uncertain state, Telegram dedupe")
+print("SQLITE_MIGRATION_PASS: schema, upgrade v7-to-v8-to-v9, personal archive/history, alert cycles, quotas, cursor, device commands/status, FK cascade, leases, outbox, Telegram dedupe")

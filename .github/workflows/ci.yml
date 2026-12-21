@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, fix/saved-link-scan-retry-cycle]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,6 +21,8 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -28,8 +31,29 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run complete verification suite
+      - name: Run full verification for production and main-branch changes
+        if: github.event_name != 'pull_request'
         run: npm run verify
+      - name: Run focused verification for pull requests
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" --depth=1
+          CHANGED="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
+          echo "Changed files:"
+          printf '%s\n' "$CHANGED"
+          if printf '%s\n' "$CHANGED" | grep -Eq '^(apps/worker/|apps/miniapp/|packages/core/src/|apps/worker/migrations/|tools/verify_sqlite_migration.py|tools/verify_control_center.py|tools/verify_ops_config.py|apps/worker/wrangler.toml)'; then
+            echo "Risky server/database changes detected; running full verification."
+            npm run verify
+          else
+            echo "Android/browser-only change set; running focused scanner verification."
+            node --check apps/android/app/src/main/assets/scanner/trendyol-runner.js
+            node --test packages/core/test/trendyol-parser.test.js packages/core/test/trendyol-runner-price.test.js packages/core/test/trendyol-runner-runtime.test.js
+            python3 tools/verify_trendyol_scan_contracts.py
+            python3 tools/verify_android_contracts.py
+          fi
 
   android-debug:
     name: Android debug APK build
@@ -54,7 +78,7 @@ jobs:
         with:
           gradle-version: "8.9"
       - name: Build debug APK
-        run: gradle -p apps/android :app:assembleDebug --no-daemon --stacktrace
+        run: gradle -p apps/android :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
       - name: Verify APK package metadata and signature
         shell: bash
         run: |

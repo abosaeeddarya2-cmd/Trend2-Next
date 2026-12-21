@@ -1,15 +1,33 @@
 import { BUILTIN_STORES, defaultSettingsFor, settingsSchemaFor } from '../../../packages/core/src/catalog.js';
 import { validateStoreSettings } from '../../../packages/core/src/settings.js';
+import { advanceAlertCycle, createSentAlertCycle } from '../../../packages/core/src/alert-cycles.js';
 
 function json(value) { return JSON.stringify(value); }
 function parse(value, fallback) { try { return JSON.parse(value); } catch { return fallback; } }
 const nowIso = () => new Date().toISOString();
+
+function encodePersonalCursor(value) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+function decodePersonalCursor(value) {
+  if (typeof value !== "string" || value.length < 1 || value.length > 4096 || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
+  try {
+    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+    const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch { return null; }
+}
 
 export const DEFAULT_DEVICE_PREFERENCES = Object.freeze({
   panelExpanded: true,
   activePanelTab: 'control',
   panelWidthDp: 320,
   panelHeightDp: 560,
+  panelUiScalePercent: 85,
   keepScreenOn: false,
   desktopMode: false,
   websiteNightMode: false,
@@ -30,7 +48,7 @@ function validateDevicePreferences(patch, current = DEFAULT_DEVICE_PREFERENCES) 
     return { ok: false, error: 'DEVICE_PREFERENCE_TAB_INVALID', field: 'activePanelTab' };
   }
   const ranges = {
-    panelWidthDp: [190, 420], panelHeightDp: [220, 900], pageZoomPercent: [50, 200], cardScalePercent: [80, 140],
+    panelWidthDp: [190, 420], panelHeightDp: [220, 900], panelUiScalePercent: [65, 100], pageZoomPercent: [50, 200], cardScalePercent: [80, 140],
   };
   for (const [key, [min, max]] of Object.entries(ranges)) {
     if (!Number.isFinite(value[key]) || !Number.isInteger(value[key]) || value[key] < min || value[key] > max) {
@@ -147,8 +165,11 @@ export class D1StoreRepository {
   }
   async listDevices(ownerTelegramId) {
     const result = await this.db.prepare(`SELECT d.device_id,d.device_name,d.status,d.expires_at,d.created_at,d.last_seen_at,
-      p.revision AS preferences_revision,p.preferences_json,p.updated_at AS preferences_updated_at
+      p.revision AS preferences_revision,p.preferences_json,p.updated_at AS preferences_updated_at,
+      s.state AS scan_state,s.scanned AS scan_scanned,s.stored AS scan_stored,s.qualified AS scan_qualified,
+      s.last_error AS scan_last_error,s.updated_at AS scan_updated_at
       FROM devices d LEFT JOIN device_preferences p ON p.device_id=d.device_id
+      LEFT JOIN device_scan_status s ON s.device_id=d.device_id
       WHERE d.owner_telegram_id=? ORDER BY d.created_at DESC`).bind(String(ownerTelegramId)).all();
     return (result.results ?? []).map((row) => ({
       device_id: row.device_id, device_name: row.device_name, status: row.status,
@@ -156,7 +177,101 @@ export class D1StoreRepository {
       preferences_revision: Number(row.preferences_revision ?? 0),
       preferences: { ...DEFAULT_DEVICE_PREFERENCES, ...parse(row.preferences_json, {}) },
       preferences_updated_at: row.preferences_updated_at ?? null,
+      scan_state: row.scan_state ?? 'idle', scan_scanned: Number(row.scan_scanned ?? 0),
+      scan_stored: Number(row.scan_stored ?? 0), scan_qualified: Number(row.scan_qualified ?? 0),
+      scan_last_error: row.scan_last_error ?? null, scan_updated_at: row.scan_updated_at ?? null,
     }));
+  }
+
+  async enqueueDeviceScanCommand(ownerTelegramId, action, storeId = 'trendyol') {
+    if (!['scan_start','scan_pause','scan_resume','scan_stop','link_next'].includes(action)) return { ok: false, error: 'DEVICE_COMMAND_ACTION_INVALID' };
+    if (typeof storeId !== 'string' || !/^[a-z][a-z0-9_]{2,39}$/.test(storeId)) return { ok: false, error: 'INVALID_STORE_ID' };
+    const store = await this.get(storeId);
+    if (!store) return { ok: false, error: 'STORE_NOT_FOUND' };
+    if (action !== 'link_next' && storeId !== 'trendyol') return { ok: false, error: 'ANDROID_SCANNER_TRENDYOL_ONLY' };
+    if (action === 'scan_start' && store.settings?.enabled !== true) return { ok: false, error: 'STORE_MONITOR_DISABLED' };
+    if (action === 'link_next') {
+      const count = await this.db.prepare('SELECT COUNT(*) AS n FROM search_links WHERE store_id=? AND enabled=1').bind(storeId).first();
+      if (Number(count?.n ?? 0) < 1) return { ok: false, error: 'NO_ENABLED_LINKS' };
+    }
+    const now = nowIso(), onlineAfter = new Date(Date.now() - 60_000).toISOString();
+    const device = await this.db.prepare(`SELECT device_id,device_name FROM devices
+      WHERE owner_telegram_id=? AND status='active' AND expires_at>? AND last_seen_at>=?
+      ORDER BY last_seen_at DESC LIMIT 1`).bind(String(ownerTelegramId),now,onlineAfter).first();
+    if (!device) return { ok: false, error: 'DEVICE_NOT_ONLINE' };
+    await this.db.prepare(`UPDATE device_scan_commands SET status='expired',finished_at=?
+      WHERE device_id=? AND status IN ('pending','claimed') AND expires_at<=?`).bind(now,device.device_id,now).run();
+    const pending = await this.db.prepare(`SELECT command_id FROM device_scan_commands
+      WHERE device_id=? AND status IN ('pending','claimed') AND expires_at>? LIMIT 1`).bind(device.device_id,now).first();
+    if (pending) return { ok: false, error: 'DEVICE_COMMAND_PENDING' };
+    const commandId = crypto.randomUUID(), expiresAt = new Date(Date.now() + 90_000).toISOString();
+    await this.db.prepare(`INSERT INTO device_scan_commands
+      (command_id,device_id,owner_telegram_id,store_id,action,status,created_at,expires_at)
+      VALUES(?,?,?,?,?,'pending',?,?)`).bind(commandId,device.device_id,String(ownerTelegramId),storeId,action,now,expiresAt).run();
+    return { ok: true, count: 1, commands: [{ commandId, deviceId: device.device_id, deviceName: device.device_name, expiresAt }] };
+  }
+  async claimDeviceScanCommand(deviceId) {
+    const now = nowIso();
+    await this.db.prepare(`UPDATE device_scan_commands SET status='expired',finished_at=?
+      WHERE device_id=? AND status IN ('pending','claimed') AND expires_at<=?`).bind(now,deviceId,now).run();
+    return await this.db.prepare(`UPDATE device_scan_commands SET status='claimed',claimed_at=?
+      WHERE command_id=(SELECT command_id FROM device_scan_commands WHERE device_id=? AND status='pending' AND expires_at>?
+        ORDER BY created_at ASC LIMIT 1) AND device_id=? AND status='pending'
+      RETURNING command_id,store_id,action,expires_at`).bind(now,deviceId,now,deviceId).first();
+  }
+  async acknowledgeDeviceScanCommand(deviceId, commandId, status, details = {}) {
+    if (!['accepted','completed','rejected','failed'].includes(status)) return { ok: false, error: 'DEVICE_COMMAND_STATUS_INVALID' };
+    const safe = details && typeof details === 'object' && !Array.isArray(details) ? details : {};
+    const now = nowIso();
+    const row = await this.db.prepare(`UPDATE device_scan_commands SET status=?,finished_at=?,result_json=?
+      WHERE command_id=? AND device_id=? AND status IN ('claimed','accepted') AND expires_at>?
+      RETURNING command_id,store_id,action,status`).bind(status,status === 'accepted' ? null : now,JSON.stringify(safe).slice(0,1500),commandId,deviceId,now).first();
+    return row ? { ok: true, command: row } : { ok: false, error: 'DEVICE_COMMAND_NOT_CLAIMED_OR_EXPIRED' };
+  }
+  async updateDeviceScanStatus(deviceId, ownerTelegramId, input) {
+    const states = new Set(['idle','starting','running','paused','completed','stopped','rejected','failed']);
+    if (!input || input.storeId !== 'trendyol' || !states.has(input.state)) return { ok: false, error: 'DEVICE_SCAN_STATUS_INVALID' };
+    const metrics = {};
+    for (const key of ['scanned','stored','qualified','steps']) {
+      const value = Number(input[key] ?? 0);
+      if (!Number.isSafeInteger(value) || value < 0 || value > 100000) return { ok: false, error: 'DEVICE_SCAN_METRIC_INVALID', field: key };
+      metrics[key] = value;
+    }
+    let pageUrl = null;
+    if (input.pageUrl) {
+      try {
+        const url = new URL(input.pageUrl);
+        if (url.protocol !== 'https:' || !['www.trendyol.com','trendyol.com'].includes(url.hostname.toLowerCase())) return { ok: false, error: 'DEVICE_SCAN_PAGE_INVALID' };
+        pageUrl = url.origin + url.pathname;
+      } catch { return { ok: false, error: 'DEVICE_SCAN_PAGE_INVALID' }; }
+    }
+    const diagnostics = {};
+    const sourceDiagnostics = input.diagnostics && typeof input.diagnostics === 'object' && !Array.isArray(input.diagnostics)
+      ? input.diagnostics : {};
+    for (const key of ['extracted','serverStored','cardNotFound','priceNotFound','otherRejected','discountUnknown','duplicateAnchors','uploadFailed']) {
+      const value = Number(sourceDiagnostics[key] ?? 0);
+      if (!Number.isSafeInteger(value) || value < 0 || value > 100000) return { ok: false, error: 'DEVICE_SCAN_DIAGNOSTIC_INVALID', field: key };
+      diagnostics[key] = value;
+    }
+    const now = nowIso(), sessionId = typeof input.sessionId === 'string' ? input.sessionId.slice(0,80) : null;
+    const lastError = typeof input.lastError === 'string' ? input.lastError.slice(0,180) : null;
+    const row = await this.db.prepare(`INSERT INTO device_scan_status
+      (device_id,owner_telegram_id,store_id,state,session_id,page_url,scanned,stored,qualified,steps,last_error,diagnostics_json,updated_at)
+      SELECT ?,?,'trendyol',?,?,?,?,?,?,?,?,?,? WHERE EXISTS(
+        SELECT 1 FROM devices WHERE device_id=? AND owner_telegram_id=? AND status='active' AND expires_at>?)
+      ON CONFLICT(device_id) DO UPDATE SET owner_telegram_id=excluded.owner_telegram_id,
+        store_id=excluded.store_id,state=excluded.state,session_id=excluded.session_id,page_url=excluded.page_url,
+        scanned=excluded.scanned,stored=excluded.stored,qualified=excluded.qualified,steps=excluded.steps,
+        last_error=excluded.last_error,diagnostics_json=excluded.diagnostics_json,updated_at=excluded.updated_at RETURNING device_id`)
+      .bind(deviceId,String(ownerTelegramId),input.state,sessionId,pageUrl,metrics.scanned,metrics.stored,metrics.qualified,metrics.steps,lastError,JSON.stringify(diagnostics),now,deviceId,String(ownerTelegramId),now).first();
+    return row ? { ok: true } : { ok: false, error: 'DEVICE_NOT_FOUND' };
+  }
+  async listDeviceScanStatuses(ownerTelegramId) {
+    const result = await this.db.prepare(`SELECT s.device_id,d.device_name,d.status AS device_status,d.last_seen_at,
+      s.store_id,s.state,s.session_id,s.page_url,s.scanned,s.stored,s.qualified,s.steps,s.last_error,s.diagnostics_json,s.updated_at
+      FROM device_scan_status s JOIN devices d ON d.device_id=s.device_id
+      WHERE s.owner_telegram_id=? ORDER BY s.updated_at DESC LIMIT 10`).bind(String(ownerTelegramId)).all();
+    return (result.results ?? []).map(row => ({ ...row, diagnostics: parse(row.diagnostics_json, {}) }));
   }
 
   async getDevicePreferences(deviceId) {
@@ -318,9 +433,136 @@ export class D1StoreRepository {
       .bind(status, messageId == null ? null : String(messageId), error, nowIso(), Number(updateId)).run();
   }
 
+  async reserveVisibleScanBatch({ sessionId, batchId, deviceId, storeId, pageUrl, productCount, payloadHash, createdAt }) {
+    if (!/^[A-Za-z0-9-]{8,80}$/.test(String(sessionId)) || !/^[A-Za-z0-9-]{8,100}$/.test(String(batchId)) ||
+        !deviceId || !storeId || !pageUrl || !Number.isInteger(productCount) || productCount < 1 || productCount > 10) {
+      return { ok: false, error: 'SCAN_SESSION_INPUT_INVALID' };
+    }
+    try {
+      const results = await this.db.batch([
+        this.db.prepare("DELETE FROM scan_sessions WHERE julianday(started_at) < julianday('now','-7 days')"),
+        this.db.prepare('INSERT INTO scan_sessions(session_id,device_id,store_id,page_url,product_count,batch_count,started_at,updated_at) VALUES(?,?,?,?,0,0,?,?) ON CONFLICT(session_id) DO NOTHING')
+          .bind(sessionId, deviceId, storeId, pageUrl, createdAt, createdAt),
+        this.db.prepare('INSERT OR IGNORE INTO scan_session_batches(session_id,batch_id,device_id,store_id,page_url,product_count,payload_hash,state,created_at) VALUES(?,?,?,?,?,?,?,\'reserved\',?)')
+          .bind(sessionId, batchId, deviceId, storeId, pageUrl, productCount, payloadHash, createdAt),
+      ]);
+      const inserted = Number(results[2]?.meta?.changes ?? 0);
+      if (inserted === 0) {
+        const existing = await this.db.prepare('SELECT device_id,store_id,page_url,product_count,payload_hash,state FROM scan_session_batches WHERE session_id=? AND batch_id=?')
+          .bind(sessionId,batchId).first();
+        if (existing && existing.device_id === deviceId && existing.store_id === storeId && existing.page_url === pageUrl &&
+            Number(existing.product_count) === productCount && existing.payload_hash === payloadHash) {
+          if (existing.state === 'completed') return { ok: true, duplicate: true };
+          return { ok: true, duplicate: false, retry: true };
+        }
+        return { ok: false, error: 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT' };
+      }
+      const session = await this.db.prepare('SELECT product_count,batch_count FROM scan_sessions WHERE session_id=? AND device_id=?')
+        .bind(sessionId,deviceId).first();
+      if (!session) return { ok: false, error: 'SCAN_SESSION_NOT_FOUND' };
+      return { ok: true, duplicate: false, productCount: Number(session.product_count), batchCount: Number(session.batch_count) };
+    } catch (error) {
+      if (String(error?.message ?? error).includes('SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT')) {
+        return { ok: false, error: 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT' };
+      }
+      throw error;
+    }
+  }
+  async markVisibleScanBatchCompleted({ sessionId, batchId, deviceId, payloadHash }) {
+    const result = await this.db.prepare("UPDATE scan_session_batches SET state='completed' WHERE session_id=? AND batch_id=? AND device_id=? AND payload_hash=? AND state='reserved'")
+      .bind(sessionId,batchId,deviceId,payloadHash).run();
+    if (Number(result?.meta?.changes ?? 0) > 0) return { ok: true };
+    const existing = await this.db.prepare('SELECT state,payload_hash,device_id FROM scan_session_batches WHERE session_id=? AND batch_id=?')
+      .bind(sessionId,batchId).first();
+    return existing && existing.state === 'completed' && existing.payload_hash === payloadHash && existing.device_id === deviceId
+      ? { ok: true, duplicate: true } : { ok: false, error: 'SCAN_BATCH_COMPLETION_CONFLICT' };
+  }
+  async getPriceHistoryForListings(listingKeys, sinceIso) {
+    if (!Array.isArray(listingKeys) || listingKeys.length < 1 || listingKeys.length > 10) return [];
+    const placeholders = listingKeys.map(() => '?').join(',');
+    const result = await this.db.prepare(`
+      WITH ranked AS (
+        SELECT l.listing_key,l.store_id,l.listing_id,l.seller_key,l.variant_key,l.condition_key,l.currency,l.price_basis,
+          p.price_minor,p.observed_at,p.confirmed,p.observation_id,
+          ROW_NUMBER() OVER (PARTITION BY l.listing_key ORDER BY p.observed_at DESC,p.observation_id DESC) AS latest_rank,
+          ROW_NUMBER() OVER (PARTITION BY l.listing_key ORDER BY p.price_minor DESC,p.observed_at DESC,p.observation_id DESC) AS highest_rank
+        FROM price_observations p JOIN listings l ON l.listing_key=p.listing_key
+        WHERE p.listing_key IN (${placeholders}) AND p.confirmed=1 AND p.observed_at>=?
+      )
+      SELECT * FROM ranked WHERE latest_rank=1 OR highest_rank=1
+    `).bind(...listingKeys, sinceIso).all();
+    return (result.results ?? []).map((row) => ({
+      listingKey: row.listing_key, storeId: row.store_id, listingId: row.listing_id, sellerKey: row.seller_key,
+      variantKey: row.variant_key, condition: row.condition_key, currency: row.currency, priceBasis: row.price_basis,
+      priceMinor: Number(row.price_minor), observedAt: Date.parse(row.observed_at), confirmed: Boolean(row.confirmed),
+    }));
+  }
+  async persistScannedObservations(rows, ownerTelegramId = null) {
+    if (!Array.isArray(rows) || rows.length < 1 || rows.length > 10) return { ok: false, error: 'SCAN_BATCH_SIZE_INVALID' };
+    const statements = [];
+    const observationStatementIndexes = [];
+    for (const row of rows) {
+      statements.push(this.db.prepare('INSERT INTO listings(listing_key,store_id,listing_id,seller_key,variant_key,condition_key,currency,price_basis,title,canonical_url,image_url,first_seen_at,last_seen_at,parser_version,evidence_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(listing_key) DO UPDATE SET title=excluded.title,canonical_url=excluded.canonical_url,image_url=COALESCE(excluded.image_url,listings.image_url),last_seen_at=MAX(listings.last_seen_at,excluded.last_seen_at),parser_version=excluded.parser_version,evidence_hash=excluded.evidence_hash')
+        .bind(row.listingKey,row.storeId,row.listingId,row.sellerKey,row.variantKey,row.condition,row.currency,row.priceBasis,
+          row.title,row.productUrl,row.imageUrl,row.observedAt,row.observedAt,row.parserVersion,row.evidenceHash));
+      // Keep unchanged price snapshots sparse: record a repeated price at most once per six hours.
+      // A changed price is still recorded immediately, preserving useful history while limiting D1 writes.
+      observationStatementIndexes.push(statements.length);
+      statements.push(this.db.prepare('INSERT OR IGNORE INTO price_observations(observation_id,listing_key,observed_at,price_minor,currency,price_basis,confirmed,evidence_json,parser_version) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM price_observations WHERE listing_key=? AND price_minor=? AND currency=? AND price_basis=? AND julianday(observed_at)>=julianday(?)-0.25)')
+        .bind(row.observationId,row.listingKey,row.observedAt,row.currentPriceMinor,row.currency,row.priceBasis,
+          row.confirmed ? 1 : 0,json(row.evidence),row.parserVersion,
+          row.listingKey,row.currentPriceMinor,row.currency,row.priceBasis,row.observedAt));
+      if (ownerTelegramId != null) {
+        statements.push(this.db.prepare(`INSERT OR IGNORE INTO personal_listing_state(owner_telegram_id,listing_key,status,is_favorite,alerts_enabled,created_at,updated_at)
+          VALUES(?,?,'active',0,1,?,?)`).bind(String(ownerTelegramId), row.listingKey, row.observedAt, row.observedAt));
+      }
+    }
+    const results = await this.db.batch(statements);
+    const inserted = observationStatementIndexes.reduce((total, index) => total + Number(results[index]?.meta?.changes ?? 0), 0);
+    return { ok: true, listings: rows.length, observationsInserted: inserted };
+  }
   async getLinks(storeId) {
     const result = await this.db.prepare('SELECT * FROM search_links WHERE store_id=? ORDER BY sort_order ASC, created_at ASC').bind(storeId).all();
     return (result.results ?? []).map((r) => ({ linkId: r.link_id, storeId: r.store_id, url: r.url, label: r.label, enabled: Boolean(r.enabled), sortOrder: r.sort_order, pageType: r.page_type, state: r.state }));
+  }
+  async getDeviceLinkCursor(deviceId, storeId) {
+    if (typeof storeId !== 'string' || !/^[a-z][a-z0-9_]{2,39}$/.test(storeId)) return { ok: false, error: 'INVALID_STORE_ID' };
+    const list = await this.db.prepare('SELECT link_id FROM search_links WHERE store_id=? AND enabled=1 ORDER BY sort_order ASC,created_at ASC').bind(storeId).all();
+    const links = list.results ?? [];
+    const cursor = await this.db.prepare('SELECT last_link_id,cycle_count,updated_at FROM device_link_cursors WHERE device_id=? AND store_id=?').bind(deviceId,storeId).first();
+    const index = cursor?.last_link_id ? links.findIndex((item) => item.link_id === cursor.last_link_id) : -1;
+    return { ok: true, storeId, position: index < 0 ? 0 : index + 1, total: links.length,
+      cycleCount: Number(cursor?.cycle_count ?? 0), lastLinkId: cursor?.last_link_id ?? null, updatedAt: cursor?.updated_at ?? null };
+  }
+  async advanceDeviceLinkCursor(deviceId, storeId, currentUrl = null) {
+    if (!await this.get(storeId)) return { ok: false, error: 'STORE_NOT_FOUND' };
+    const list = await this.db.prepare('SELECT link_id,url,label FROM search_links WHERE store_id=? AND enabled=1 ORDER BY sort_order ASC,created_at ASC').bind(storeId).all();
+    const links = list.results ?? [];
+    if (!links.length) return { ok: false, error: 'NO_ENABLED_LINKS' };
+    const cursor = await this.db.prepare('SELECT last_link_id,cycle_count FROM device_link_cursors WHERE device_id=? AND store_id=?').bind(deviceId,storeId).first();
+    const searchKey = (value) => {
+      try {
+        const url = new URL(value);
+        const query = [...url.searchParams.entries()]
+          .filter(([key]) => !['pi','page','pageno','utm_source','utm_medium','utm_campaign'].includes(key.toLowerCase()))
+          .sort(([ak,av],[bk,bv]) => ak.localeCompare(bk) || av.localeCompare(bv))
+          .map(([key,value]) => key + '=' + value).join('&');
+        return url.origin.toLowerCase() + url.pathname + '?' + query;
+      } catch { return ''; }
+    };
+    const pageCurrent = typeof currentUrl === 'string' && currentUrl.length <= 2048
+      ? links.findIndex((item) => searchKey(item.url) === searchKey(currentUrl) && searchKey(currentUrl) !== '')
+      : -1;
+    const savedCurrent = cursor?.last_link_id ? links.findIndex((item) => item.link_id === cursor.last_link_id) : -1;
+    const current = pageCurrent >= 0 ? pageCurrent : savedCurrent;
+    const next = current < 0 ? 0 : (current + 1) % links.length;
+    const wrapped = current >= 0 && next === 0;
+    const cycleCount = Number(cursor?.cycle_count ?? 0) + (wrapped ? 1 : 0), link = links[next], now = nowIso();
+    await this.db.prepare(`INSERT INTO device_link_cursors(device_id,store_id,last_link_id,cycle_count,updated_at)
+      VALUES(?,?,?,?,?) ON CONFLICT(device_id,store_id) DO UPDATE SET
+      last_link_id=excluded.last_link_id,cycle_count=excluded.cycle_count,updated_at=excluded.updated_at`)
+      .bind(deviceId,storeId,link.link_id,cycleCount,now).run();
+    return { ok: true, storeId, linkId: link.link_id, url: link.url, label: link.label, position: next + 1, total: links.length, cycleCount, wrapped };
   }
   async addLink({ storeId, url: rawUrl, label }) {
     const store = await this.get(storeId);
@@ -416,9 +658,215 @@ export class D1StoreRepository {
       confirmedObservations: Number(queries[6]?.n ?? 0), outbox,
       events: Number(queries[8]?.n ?? 0),
       scannerConfigured: false,
-      scannerStatus: 'NOT_IMPLEMENTED',
+      scannerStatus: 'ANDROID_VISIBLE_PAGE_ONLY',
+      androidVisiblePageScanner: true,
       generatedAt: nowIso(),
     };
+  }
+
+  async observeAlertCycle({ ownerTelegramId, listingKey, priceMinor, observedAt, qualifying, rearmRisePercent = 2, repeatDropPercent = 2 }) {
+    if (!ownerTelegramId || !listingKey || !Number.isSafeInteger(priceMinor) || priceMinor <= 0) {
+      return { action: 'ignore', reason: 'ALERT_CYCLE_ARGUMENTS_INVALID' };
+    }
+    const preference = await this.db.prepare(`SELECT alerts_enabled FROM personal_listing_state WHERE owner_telegram_id=? AND listing_key=?`)
+      .bind(String(ownerTelegramId), listingKey).first();
+    const canAlert = qualifying && Number(preference?.alerts_enabled ?? 1) === 1;
+    const row = await this.db.prepare(`SELECT cycle_number,phase,last_sent_price_minor,peak_price_minor,last_sent_at,armed_at
+      FROM listing_alert_cycles WHERE owner_telegram_id=? AND listing_key=?`).bind(String(ownerTelegramId), listingKey).first();
+    if (!row && !qualifying) return { action: 'ignore', reason: 'NOT_QUALIFIED_YET', cycleNumber: 1 };
+    const state = row ? {
+      cycleNumber: Number(row.cycle_number), phase: row.phase,
+      lastSentPriceMinor: Number(row.last_sent_price_minor), peakPriceMinor: Number(row.peak_price_minor),
+      lastSentAt: row.last_sent_at, armedAt: row.armed_at,
+    } : null;
+    const decision = advanceAlertCycle(state, priceMinor, canAlert, {
+      rearmRisePercent, repeatDropPercent, observedAt,
+    });
+    if (decision.action === 'armed' || (decision.nextState && decision.action === 'ignore')) {
+      const next = decision.nextState;
+      await this.db.prepare(`UPDATE listing_alert_cycles SET phase=?,peak_price_minor=?,armed_at=?,updated_at=?
+        WHERE owner_telegram_id=? AND listing_key=? AND cycle_number=? AND phase=?`)
+        .bind(next.phase, next.peakPriceMinor, next.armedAt, nowIso(), String(ownerTelegramId), listingKey,
+          state.cycleNumber, state.phase).run();
+    }
+    return { ...decision, cycleNumber: decision.cycleNumber ?? state?.cycleNumber ?? 1 };
+  }
+
+  async commitAlertCycle({ ownerTelegramId, listingKey, priceMinor, cycleNumber, observedAt, alertType, referencePriceMinor = null }) {
+    if (!ownerTelegramId || !listingKey || !Number.isSafeInteger(priceMinor) || priceMinor <= 0 ||
+        !Number.isSafeInteger(cycleNumber) || cycleNumber < 1) return { ok: false, error: 'ALERT_CYCLE_ARGUMENTS_INVALID' };
+    const now = nowIso();
+    const sent = createSentAlertCycle(priceMinor, cycleNumber, observedAt);
+    if (cycleNumber === 1) {
+      await this.db.prepare(`INSERT OR IGNORE INTO listing_alert_cycles(owner_telegram_id,listing_key,cycle_number,phase,last_sent_price_minor,peak_price_minor,last_sent_at,armed_at,updated_at)
+        VALUES(?,?,1,'waiting_rise',?,?,?,NULL,?)`)
+        .bind(String(ownerTelegramId), listingKey, sent.lastSentPriceMinor, sent.peakPriceMinor, sent.lastSentAt, now).run();
+    } else {
+      const updated = await this.db.prepare(`UPDATE listing_alert_cycles SET cycle_number=?,phase='waiting_rise',last_sent_price_minor=?,peak_price_minor=?,last_sent_at=?,armed_at=NULL,updated_at=?
+        WHERE owner_telegram_id=? AND listing_key=? AND cycle_number=? AND phase='armed'`)
+        .bind(cycleNumber, sent.lastSentPriceMinor, sent.peakPriceMinor, sent.lastSentAt, now,
+          String(ownerTelegramId), listingKey, cycleNumber - 1).run();
+      if (Number(updated?.meta?.changes ?? 0) !== 1) {
+        const existing = await this.db.prepare(`SELECT cycle_number FROM listing_alert_cycles WHERE owner_telegram_id=? AND listing_key=?`)
+          .bind(String(ownerTelegramId), listingKey).first();
+        if (Number(existing?.cycle_number ?? 0) < cycleNumber) return { ok: false, error: 'ALERT_CYCLE_STATE_CONFLICT' };
+      }
+    }
+    await this.db.prepare(`INSERT OR IGNORE INTO listing_alert_history(alert_history_id,owner_telegram_id,listing_key,cycle_number,alert_type,sent_price_minor,reference_price_minor,observed_at,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(), String(ownerTelegramId), listingKey, cycleNumber,
+        String(alertType ?? 'PRICE_ALERT').slice(0, 40), priceMinor, referencePriceMinor, observedAt, now).run();
+    return { ok: true, cycleNumber };
+  }
+
+
+  async listPersonalListings(ownerTelegramId, { storeId = null, status = 'active', favorite = null, limit = 100, cursor = null } = {}) {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 100)));
+    if (!['active','archived','all'].includes(status)) throw new Error('PERSONAL_LISTING_STATUS_INVALID');
+    const clauses = ['ps.owner_telegram_id=?'];
+    const binds = [String(ownerTelegramId)];
+    if (status !== 'all') { clauses.push('ps.status=?'); binds.push(status); }
+    if (storeId) { clauses.push('l.store_id=?'); binds.push(storeId); }
+    if (favorite != null) { clauses.push('ps.is_favorite=?'); binds.push(favorite ? 1 : 0); }
+    if (cursor != null) {
+      const decoded = decodePersonalCursor(cursor);
+      if (!decoded || ![0, 1].includes(decoded.favorite) ||
+          typeof decoded.lastSeenAt !== 'string' || typeof decoded.listingKey !== 'string' ||
+          !decoded.listingKey || decoded.listingKey.length > 1024) throw new Error('PERSONAL_LISTING_CURSOR_INVALID');
+      clauses.push('(ps.is_favorite < ? OR (ps.is_favorite = ? AND (l.last_seen_at < ? OR (l.last_seen_at = ? AND l.listing_key > ?))))');
+      binds.push(decoded.favorite, decoded.favorite, decoded.lastSeenAt, decoded.lastSeenAt, decoded.listingKey);
+    }
+    const sql = `SELECT l.listing_key,l.store_id,l.listing_id,l.seller_key,l.variant_key,l.condition_key,l.currency,l.price_basis,
+        l.title,l.canonical_url,l.image_url,l.first_seen_at,l.last_seen_at,ps.status,ps.is_favorite,ps.alerts_enabled,ps.archived_at,
+        (SELECT p.price_minor FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS latest_price_minor,
+        (SELECT p.observed_at FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS latest_observed_at,
+        (SELECT MIN(current_price.observed_at) FROM price_observations current_price
+          WHERE current_price.listing_key=l.listing_key AND current_price.confirmed=1
+            AND current_price.price_minor = (SELECT latest.price_minor FROM price_observations latest
+              WHERE latest.listing_key=l.listing_key AND latest.confirmed=1
+              ORDER BY latest.observed_at DESC,latest.observation_id DESC LIMIT 1)
+            AND current_price.observed_at > COALESCE((
+              SELECT previous_price.observed_at FROM price_observations previous_price
+              WHERE previous_price.listing_key=l.listing_key AND previous_price.confirmed=1
+                AND previous_price.price_minor != (SELECT newest.price_minor FROM price_observations newest
+                  WHERE newest.listing_key=l.listing_key AND newest.confirmed=1
+                  ORDER BY newest.observed_at DESC,newest.observation_id DESC LIMIT 1)
+                AND previous_price.observed_at < (SELECT newest_time.observed_at FROM price_observations newest_time
+                  WHERE newest_time.listing_key=l.listing_key AND newest_time.confirmed=1
+                  ORDER BY newest_time.observed_at DESC,newest_time.observation_id DESC LIMIT 1)
+              ORDER BY previous_price.observed_at DESC,previous_price.observation_id DESC LIMIT 1
+            ), '')
+        ) AS latest_price_changed_at,
+        (SELECT p.price_minor FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1
+          AND p.price_minor != (SELECT latest.price_minor FROM price_observations latest WHERE latest.listing_key=l.listing_key AND latest.confirmed=1 ORDER BY latest.observed_at DESC,latest.observation_id DESC LIMIT 1)
+          ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS previous_price_minor,
+        (SELECT json_extract(p.evidence_json,'$.referencePriceMinor') FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS reference_price_minor,
+        (SELECT json_extract(p.evidence_json,'$.advertisedDiscountPercent') FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS advertised_discount_percent,
+        (SELECT p.confirmed FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS latest_confirmed,
+        (SELECT c.cycle_number FROM listing_alert_cycles c WHERE c.owner_telegram_id=ps.owner_telegram_id AND c.listing_key=l.listing_key) AS alert_cycle_number,
+        (SELECT c.phase FROM listing_alert_cycles c WHERE c.owner_telegram_id=ps.owner_telegram_id AND c.listing_key=l.listing_key) AS alert_cycle_phase
+      FROM personal_listing_state ps JOIN listings l ON l.listing_key=ps.listing_key
+      WHERE ${clauses.join(' AND ')} ORDER BY ps.is_favorite DESC,l.last_seen_at DESC,l.listing_key ASC LIMIT ?`;
+    binds.push(safeLimit + 1);
+    const result = await this.db.prepare(sql).bind(...binds).all();
+    const rawRows = result.results ?? [];
+    const hasMore = rawRows.length > safeLimit;
+    const rows = hasMore ? rawRows.slice(0, safeLimit) : rawRows;
+    const listings = rows.map((row) => {
+      const current = row.latest_price_minor == null ? null : Number(row.latest_price_minor);
+      const previous = row.previous_price_minor == null ? null : Number(row.previous_price_minor);
+      const reference = row.reference_price_minor == null ? null : Number(row.reference_price_minor);
+      const discount = current != null && reference != null && reference > current
+        ? (reference - current) / reference * 100 : null;
+      return {
+        listingKey: row.listing_key, storeId: row.store_id, listingId: row.listing_id,
+        sellerKey: row.seller_key, variantKey: row.variant_key, conditionKey: row.condition_key,
+        currency: row.currency, priceBasis: row.price_basis, title: row.title,
+        url: row.canonical_url, imageUrl: row.image_url, firstSeenAt: row.first_seen_at,
+        lastSeenAt: row.last_seen_at, status: row.status, favorite: Boolean(row.is_favorite),
+        alertsEnabled: Boolean(row.alerts_enabled), archivedAt: row.archived_at ?? null,
+        latestPriceMinor: current, previousPriceMinor: previous, referencePriceMinor: reference,
+        advertisedDiscountPercent: row.advertised_discount_percent == null ? null : Number(row.advertised_discount_percent),
+        calculatedDiscountPercent: discount, latestObservedAt: row.latest_observed_at ?? null,
+        latestPriceChangedAt: row.latest_price_changed_at ?? null,
+        latestConfirmed: row.latest_confirmed == null ? null : Boolean(row.latest_confirmed),
+        alertCycleNumber: row.alert_cycle_number == null ? 0 : Number(row.alert_cycle_number),
+        alertCyclePhase: row.alert_cycle_phase ?? null,
+      };
+    });
+    const last = rows.at(-1);
+    Object.defineProperty(listings, 'nextCursor', { value: hasMore && last ? encodePersonalCursor({
+      favorite: Number(last.is_favorite) ? 1 : 0,
+      lastSeenAt: String(last.last_seen_at), listingKey: String(last.listing_key),
+    }) : null, enumerable: false });
+    return listings;
+  }
+
+  async updatePersonalListing(ownerTelegramId, listingKey, patch) {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch) ||
+        Object.keys(patch).some((key) => !['status','favorite','alertsEnabled'].includes(key)) || Object.keys(patch).length === 0) {
+      return { ok: false, error: 'PERSONAL_LISTING_PATCH_INVALID' };
+    }
+    if (patch.status != null && !['active','archived'].includes(patch.status)) return { ok: false, error: 'PERSONAL_LISTING_STATUS_INVALID' };
+    if (patch.favorite != null && typeof patch.favorite !== 'boolean') return { ok: false, error: 'PERSONAL_LISTING_FAVORITE_INVALID' };
+    if (patch.alertsEnabled != null && typeof patch.alertsEnabled !== 'boolean') return { ok: false, error: 'PERSONAL_LISTING_ALERTS_INVALID' };
+    const current = await this.db.prepare('SELECT status,is_favorite,alerts_enabled FROM personal_listing_state WHERE owner_telegram_id=? AND listing_key=?')
+      .bind(String(ownerTelegramId), listingKey).first();
+    if (!current) return { ok: false, error: 'PERSONAL_LISTING_NOT_FOUND' };
+    const status = patch.status ?? current.status;
+    const favorite = patch.favorite == null ? Number(current.is_favorite) : (patch.favorite ? 1 : 0);
+    const alerts = status === 'archived'
+      ? 0
+      : (patch.alertsEnabled == null ? Number(current.alerts_enabled) : (patch.alertsEnabled ? 1 : 0));
+    const archivedAt = status === 'archived' ? (current.status === 'archived' ? undefined : nowIso()) : null;
+    const sql = archivedAt === undefined
+      ? `UPDATE personal_listing_state SET status=?,is_favorite=?,alerts_enabled=?,updated_at=? WHERE owner_telegram_id=? AND listing_key=?`
+      : `UPDATE personal_listing_state SET status=?,is_favorite=?,alerts_enabled=?,archived_at=?,updated_at=? WHERE owner_telegram_id=? AND listing_key=?`;
+    const args = archivedAt === undefined
+      ? [status,favorite,alerts,nowIso(),String(ownerTelegramId),listingKey]
+      : [status,favorite,alerts,archivedAt,nowIso(),String(ownerTelegramId),listingKey];
+    await this.db.prepare(sql).bind(...args).run();
+    return { ok: true, status, favorite: Boolean(favorite), alertsEnabled: Boolean(alerts), archivedAt };
+  }
+
+
+  async getPersonalPriceHistory(ownerTelegramId, listingKey, { days = 180, limit = 500, cursor = null } = {}) {
+    const owned = await this.db.prepare('SELECT 1 AS owned FROM personal_listing_state WHERE owner_telegram_id=? AND listing_key=?')
+      .bind(String(ownerTelegramId), listingKey).first();
+    if (!owned) return null;
+    const safeDays = Math.max(1, Math.min(3650, Math.floor(Number(days) || 180)));
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(Number(limit) || 500)));
+    const since = new Date(Date.now() - safeDays * 86400000).toISOString();
+    const binds = [listingKey, since];
+    let cursorClause = '';
+    if (cursor != null) {
+      const decoded = decodePersonalCursor(cursor);
+      if (!decoded || typeof decoded.observedAt !== 'string' ||
+          typeof decoded.observationId !== 'string' || !decoded.observationId) {
+        throw new Error('PERSONAL_HISTORY_CURSOR_INVALID');
+      }
+      cursorClause = ' AND (observed_at > ? OR (observed_at = ? AND observation_id > ?))';
+      binds.push(decoded.observedAt, decoded.observedAt, decoded.observationId);
+    }
+    const result = await this.db.prepare(`SELECT observation_id,observed_at,price_minor,currency,confirmed,
+      json_extract(evidence_json,'$.referencePriceMinor') AS reference_price_minor,
+      json_extract(evidence_json,'$.advertisedDiscountPercent') AS advertised_discount_percent
+      FROM price_observations WHERE listing_key=? AND observed_at>=?${cursorClause}
+      ORDER BY observed_at ASC,observation_id ASC LIMIT ?`)
+      .bind(...binds, safeLimit + 1).all();
+    const rawRows = result.results ?? [];
+    const hasMore = rawRows.length > safeLimit;
+    const rows = hasMore ? rawRows.slice(0, safeLimit) : rawRows;
+    const history = rows.map((row) => ({
+      observationId: row.observation_id, observedAt: row.observed_at, priceMinor: Number(row.price_minor),
+      currency: row.currency, confirmed: Boolean(row.confirmed),
+      referencePriceMinor: row.reference_price_minor == null ? null : Number(row.reference_price_minor),
+      advertisedDiscountPercent: row.advertised_discount_percent == null ? null : Number(row.advertised_discount_percent),
+    }));
+    const last = rows.at(-1);
+    Object.defineProperty(history, 'nextCursor', { value: hasMore && last ? encodePersonalCursor({
+      observedAt: String(last.observed_at), observationId: String(last.observation_id),
+    }) : null, enumerable: false });
+    return history;
   }
 
   async listListings({ storeId = null, limit = 60 } = {}) {

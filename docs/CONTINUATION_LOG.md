@@ -136,3 +136,197 @@
 - Legacy evidence is explicitly bounded: the current old branch includes the 3.2.20 / Worker 2.4.22 / Android 1.0.0.10 / Room v4 source line. Its most recent documented global-rotation build attempt failed before a runner started (runner_id=0, no steps); earlier successful CI runs are not treated as verification of the current HEAD. Worker was not deployed and live Telegram/phone tests remain unverified.
 - Critical migration warning: old Android package com.trendyolhunter.app and new com.trend2.app differ; old Room v4 and legacy backup format are not automatically imported by Next's D1 backup format. Keep old app and data until a tested importer and count reconciliation exist.
 - Recommended next milestone: Trendyol adapter + legacy data importer + durable scan/rotation/delivery lifecycle, then Telegram operational parity and physical-device testing. Amazon remains policy/source gated; other stores remain browse-only until independent adapter approval.
+
+
+## 2026-12-20 — Visible Trendyol scan and server-side budget enforcement
+
+- Work is isolated on `feat/budgeted-trendyol-runner`; the stable `main` branch and the legacy `Trendyol-Hunter/trend2` source remain unchanged.
+- Added `packages/core/src/trendyol-parser.js` and seven parser tests for TRY amounts, Turkish/Arabic digits, decimal/thousands separators, coupon/shipping/installment/unit-price rejection, ambiguous amounts, whole-percent badges and strict badge-vs-price reconciliation.
+- Added `apps/android/app/src/main/assets/scanner/trendyol-runner.js`. It is explicitly user-started on a visible Trendyol search/category page in Android WebView. It uses old Trend2's targeted card/link/price selectors, ignores hidden ancestor copies, rejects multi-product card containers, and retries late-hydrated cards up to three attempts.
+- Hard client caps: 100 discovered products, 10 scroll steps, 120 seconds, one in-flight upload and batches of 10. Speed 1–10 changes the scroll delay only.
+- Added native Android bridge and controls for starting/stopping the visible-page scan. The bridge sends one batch to the authenticated Worker and waits for a Worker response before allowing the scanner to continue. Navigation and main-frame HTTP 403/429/503 stop the client runner; there is no challenge bypass or automatic retry.
+- Added `POST /api/v1/scans/trendyol/batches`. The route requires a paired device, visible-page-manual mode, HTTPS Trendyol page/product URLs, valid product IDs, fresh observation timestamps, an enabled Trendyol profile and at most ten records in a request.
+- Added D1 persistence for listing identity and idempotent price observations. Outbox persistence still occurs before Queue publication. Alerts require a compatible current/reference price pair plus discount badge; uncertain/missing evidence remains unqualified. Quiet hours use Europe/Istanbul. Images are not fetched.
+- Added D1 migration `0004_scan_session_budgets.sql` with trigger-enforced limits of 100 submitted products and 10 unique batches per session, a 180-second session age limit and duplicate-batch idempotency. Old session rows are pruned after seven days during new session reservation.
+- Server cost remains bounded: **zero server browser minutes and zero server retailer page fetches**. The Worker does not run Playwright/Puppeteer, a crawler, scheduled retailer jobs or an image proxy. Existing Telegram Queue batch size 5 and concurrency 2 are unchanged.
+- Added Worker tests for authenticated visible-page ingestion, host/batch limits, disabled monitoring, evidence rejection, queue publication, per-session product/batch caps, duplicate batches and HTTPS-only host validation. Parser tests and JavaScript syntax checks are included in CI.
+- Not yet verified: GitHub Actions on this feature branch, Android Gradle compile/install/physical taps, Android battery/Doze behavior, actual Trendyol live DOM, staging D1 migration, deployed Worker binding configuration or live Telegram receipt. No APK release or deployment is claimed.
+- Still pending in separate milestones: legacy Room v4 / encrypted THBK importer with count reconciliation, saved-link rotation/cursors, full Telegram scan start/pause/stop and status controls for visible/manual work, price-history drop alerts, image delivery, Amazon source/policy approval, independent adapters for other retailers, staging/live operations and physical Android test matrix. Preserve old app/database/backups unchanged.
+
+
+## 2026-12-20 — Feature branch CI #128 result
+
+- Commit: `bce7c6c234616b3030601ed1982ca02a2a259c50`.
+- Workflow run: [50596084918](https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/50596084918).
+- Source and contract verification: SUCCESS.
+- Android debug APK: SUCCESS; package ID and debug signature verified; SHA-256 generated; artifact uploaded.
+- Source and Cloudflare Worker packaging: SUCCESS.
+- This is CI verification only. No APK was installed on a physical phone and no staging D1, deployed Worker, Telegram webhook or live Trendyol page was tested.
+- Resource budget includes six-hour suppression of unchanged-price observations: price changes are persisted immediately; unchanged snapshots are not written more than once per six hours for the same offer identity.
+- README distinguishes the visible-page manual Trendyol proof of concept from the not-yet-configured server-side/scheduled runner. The health field scannerConfigured=false remains intentionally unchanged.
+- PR #1 remains DRAFT and is not merged. `main` and legacy Trend2 are unchanged.
+
+## 2026-12-20 — Scan batch retry integrity hardening
+
+- Strengthened `scan_session_batches`: each record now stores a SHA-256 hash of the submitted item payload and a `reserved`/`completed` lifecycle state.
+- A repeated completed batch is idempotently acknowledged. A previously reserved but incomplete batch can be safely retried without incrementing the 100-product/10-batch counters again. Reusing the same session/batch ID with different content is rejected.
+- The Worker marks a batch completed only after listing/observation persistence and outbox/queue handling. A write failure leaves it retryable. Rows rejected during validation are still finalized once the batch has been fully evaluated.
+- Added tests simulating a D1 persistence failure followed by retry and a same-ID/different-content conflict.
+- This hardens server retry semantics; the Android runner still does not persist an offline batch queue across process death. Durable client-side retry remains a separate item.
+
+## 2026-12-20 — Confirmed Trendyol price-history drop alerts
+
+- Extended the visible Trendyol batch route to support the configured `price_history_drop` monitor mode in addition to advertised-discount alerts.
+- Reuses the existing `evaluatePriceDrop` domain rule. A candidate is compared only against confirmed observations with the exact same offer identity (store/product/seller/variant/condition/currency/price basis).
+- Supports the configured baseline policies: highest confirmed price in the history window or previous confirmed price. Both minimum percentage and absolute amount thresholds must be met.
+- Added `getPriceHistoryForListings`: one bounded D1 query for the current batch returns only the latest confirmed row and the highest confirmed row per listing (at most 20 rows for ten listings), rather than loading the full history table.
+- Price-drop alerts are fingerprinted separately from advertised-discount alerts and use an explicit `PRICE_DROP` alert type in the outbox payload.
+- Added Worker tests for matching seller/offer identity, a 20% historical drop alert, and suppression when comparable confirmed history is missing.
+- This feature operates only when the owner manually starts the visible-page Trendyol scan. It does not create a scheduled scan or add server retailer fetching.
+
+## 2026-12-20 — CI #136 final result for visible scan + price-drop milestone
+
+- Final verified source commit: eb86edd641659a44dfc50c90984c564672f32dca.
+- GitHub Actions run https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/50596631760: all three jobs SUCCESS.
+- Node + Worker tests: 68/68 PASS; SQLite migration checks PASS; Android static contracts 83/83 PASS; Control Center contracts 77/77 PASS; operations checks PASS.
+- Android Gradle build: BUILD SUCCESSFUL. APK metadata verified as com.trend2.app, versionName 0.1.0, versionCode 1. APK Signature Scheme v2 verified; SHA-256 sidecar generated and APK artifact uploaded.
+- Uploaded artifacts: trend2-next-debug-apk (expires 2027-01-03), trend2-next-source, and trend2-next-server.
+- Latest code includes the manual visible-page Trendyol scanner, retry-safe D1 session batch ledger, price-history drop alerts in manual Trendyol mode, and a bounded history query. Unchanged-price observation writes are suppressed for six hours; true price changes are saved immediately.
+- README, docs/TEST_RESULTS.md and docs/IMPLEMENTATION_STATUS.md distinguish the manual Trendyol proof of concept from the missing scheduled/server runner.
+- CI does not verify physical Android use, live Trendyol DOM, staging D1/Worker, Telegram delivery, Cloudflare account quotas or production 24/7 operation.
+- Draft PR #1 remains unmerged. No change was made to main or the legacy repo/app/data.
+
+## 2026-12-20 — Persistent link cursor, Telegram device control and compact movable panel
+
+- Added migration `0005_device_link_cursors_and_scan_control.sql` for a per-device/per-store saved-link cursor, a bounded command ledger, and owner-scoped latest scan status. All device-owned rows cascade on revoke.
+- Added circular cursor operations over enabled saved links. The last link ID and cycle count are saved in D1, so the position survives Android process/app restarts and follows link IDs when the list is reordered. Android exposes “Open next saved link”; Telegram `/link_next` uses the same cursor.
+- Added Telegram commands `/scan_start`, `/scan_pause`, `/scan_resume`, `/scan_stop`, and `/scan_status`. Commands target only the latest active paired Android device, permit one outstanding command, and expire after 90 seconds. Android polls every 12 seconds only while the Activity is STARTED, acknowledges acceptance/rejection, and writes scan state/counters to D1.
+- The visible Trendyol scanner now has cooperative pause/resume. Stop also releases a paused runner. Existing 100-product / 10-batch / 10-scroll / 120-second caps remain unchanged.
+- The Android floating panel has a dedicated drag handle that saves its position, overlay-only font scale 0.86, and retains four-corner resize grips. The Telegram Mini App displays the latest paired-device scan state.
+- The general server-side Runner endpoint is still deliberately fail-closed. No Worker-side retailer fetch, headless browser, scheduled job or 24/7 runner was added. Other stores (including Amazon) remain disabled pending independent source approval and adapters.
+- GitHub Actions on commit `139faa606df7981bd9e4c0a04f117b6c18de245c` found a Worker route-regex syntax error before tests could import the module. Corrected in follow-up commit `291577fd0495c5372e0a06f5d7bb62bcba5d9f93`; a fresh CI run is required before build delivery. The failure is recorded rather than hidden.
+- Physical Android touch/lifecycle/WebView/Doze tests and Cloudflare Staging D1/Worker + real Telegram webhook E2E remain NOT RUN; they require a real handset and the owner's staging credentials/secrets. Do not mark these gates PASS from source tests.
+
+
+## 2026-12-20 — Telegram Mini App controls now target the paired Android device
+
+- Replaced the Mini App's old generic-cloud-Runner start button (which correctly received `SCAN_RUNNER_NOT_IMPLEMENTED`) with paired-device controls: start Trendyol scan, pause, resume, stop, open next saved link, and refresh scan status.
+- Added owner-authenticated `POST /api/v1/device-scan/commands`. It validates the action, limits scan controls to Trendyol, and calls the same D1-backed, single-outstanding-command device queue used by Telegram slash commands.
+- Added tests for Mini App command queuing, duplicate-command rejection, unsupported-store blocking and missing-device blocking. Updated Control Center static checks to require working button handlers and the new owner-authenticated route.
+- The old server Runner endpoint stays disabled; these buttons only request execution on a paired Android app that remains visible. Amazon and other unapproved engines remain disabled.
+- This Mini App parity change is now committed; the next CI run must verify Worker, contract checks, Android APK build and server/source packaging.
+
+
+## 2026-12-20 — APK build verified; code checkpoint a84dc41
+
+- Fixed the Android Compose density API issue found by the first APK build attempt. The compact floating panel now uses `Density(density.density, fontScale = 0.86f)`; no compile error remains.
+- GitHub Actions run `50601060170` on commit `a84dc414ae7f1d87e0e875ece462c203112a86ae` completed successfully:
+  - Source and contract verification: PASS.
+  - Source and Cloudflare server packages: PASS.
+  - Android debug APK build: PASS.
+  - APK metadata: package `com.trend2.app`, versionName `0.1.0`, versionCode `1`.
+  - APK signature check: APK Signature Scheme v2 PASS.
+  - SHA-256 generated and checked against downloaded APK.
+- Artifacts: debug APK `17355464046`; source ZIP artifact `17356265262`; Worker/server ZIP artifact `17355892182`. Artifacts expire 2027-01-03 (APK) and 2027-01-19 (source/server).
+- Exact APK SHA-256: `95abd8bb97a6a6c557e1692db290cb1a84d37c966ff27d9589a1f5b2a75ca1a9`.
+- Delivery is a Debug build, not a production/release-signed APK. Old app package `com.trendyolhunter.app` and old database/backups were not modified. New package `com.trend2.app` installs separately.
+- Remaining external gates: physical handset tests are NOT RUN; Cloudflare staging and remote D1 migrations are NOT DEPLOYED; Telegram webhook/live delivery is NOT TESTED. The staging D1 database ID is still a placeholder and real Cloudflare/Telegram secrets are not available through this repository connection. Do not claim these external gates PASS.
+- No scheduler, background scan, 24/7 mode, Worker browser, or retailer crawling was added. Amazon and other unapproved stores remain disabled.
+
+
+## 2026-12-20 — Trend2 reference-based integration repair (APK build verified)
+
+- Used the old `abosaeeddaryaa-tech/Trendyol-Hunter` repository's `trend2` branch as a reference only. The old repository and its data were not modified.
+- Pairing repair: `DeviceTokenVault.save` now returns the result of a synchronous `SharedPreferences.commit()`, so the pairing flow can detect persistence failure before showing a successful connection. Added a session token guard to prevent the explicit pairing sync from racing the automatic startup/tab sync. Retry continues to use the saved device token, not the single-use pairing code.
+- Saved-link repair: added a store picker directly inside the saved-links panel; selected store persists. One URL per line remains supported, with trusted host validation, safe HTTPS normalization for bare hosts/standard HTTP input, partial-save error retention, and local-first persistence.
+- Offline search repair: scanner batches are still durably written to the local outbox before acknowledgement. The Offers panel now displays those local pending products without a server, merges them with remote listings after pairing, avoids duplicate listing IDs, and retains local results if remote refresh fails. Local pending batch read limit is now 10, matching the bounded session maximum.
+- Night mode repair: replaced the WebView engine inversion with a scoped `<html>` root class and CSS approach modeled on the working Trend2 browser mode. This applies to SPA-added elements and explicitly preserves product image/video/canvas/SVG colors.
+- Encrypted backup repair: export now includes browser preferences and selected store in addition to local links/cursors/batches, store settings, panel settings and browser logs. Restore handles JSON floating-point values (the JSON parser returns `Double` for saved dimensions), restores in-memory panel dimensions and browser toggles, and reloads the saved URL.
+- Added/updated regression contracts and JVM tests for the Trend2 night-mode script, link parsing, backup crypto, pairing token durability, sync race prevention, store picker, and offline result visibility.
+- Verified code commit: `acaf45d5fe067734aae92edc88714dd98012584d`. GitHub Actions run `50646672497`: source/contract verification PASS; Worker/server package PASS; Android `:app:testDebugUnitTest` PASS; `:app:assembleDebug` PASS; APK package metadata and v2 signature PASS.
+- APK artifact `17374193706`; source artifact `17374610824`; server artifact `17374770180`. APK SHA-256: `31754fbc6c4ea514f21137976b76eeb7d614e24359fe94d2ca3cc1271f1799e2`.
+- Important install compatibility note: the new APK's debug signing certificate differs from the previous debug APK (`6ae241188d467f71d2f4ff357b3aab21fc3558e7a97c001c7562616e76bdd3bd` vs `0e897521394fdd2c4f5882c4afdfa4c406e613333ad9a67565d894961eec9ce1`). Android will reject an in-place update of the old `com.trend2.app` debug install. Do not uninstall the old app before its data is safely exported. A persistent release keystore is not configured in GitHub secrets.
+- NOT RUN: real handset interaction/WebView tests; Android document-picker save/restore on a physical device; Cloudflare Staging deployment and remote D1 migration; real Telegram webhook/device E2E. These require a connected Android device and authorized Cloudflare/Telegram staging credentials. No scheduled or 24/7 scanning was enabled; Amazon and other unapproved stores remain disabled.
+
+
+## 2026-12-20 — Trendyol scanner extraction hardening, diagnostics and compact branding
+
+- Reworked the visible-page runner to deduplicate product anchors by product ID, select the best product-specific ancestor card, and look for current/original prices through both known selectors and bounded currency-bearing fallback nodes.
+- Card extraction now returns explicit reasons. Late-loading cards receive up to five backoff retries across separate DOM passes; final failures include a bounded sample of product IDs and reason codes.
+- Fixed batch-loss behavior: product buffers are removed only after the native Android bridge acknowledges local-first persistence. An upload failure halts page navigation and reports unsaved products.
+- Worker stores rejection details for batches with zero accepted products and includes bounded rejection examples/parse diagnostics in event history.
+- Added D1 migration 0006 and structured per-device scan diagnostics (extracted, card/price failures, unknown discount, duplicate anchors and upload failures). Telegram status view displays these counters.
+- Health reporting now distinguishes the visible Android scanner from a server-side runner: androidVisiblePageScanner=true, scannerRunner=false, scannerConfigured=false.
+- Reduced Android / Telegram control-center typography and spacing. Added an adaptive Trend2 Next launcher icon; application ID remains com.trend2.app, distinct from legacy com.trendyolhunter.app.
+- Latest source branch head is being reconciled with the current main; final CI and APK build status must be refreshed before delivery. Physical device, live Trendyol DOM, Worker/D1 and Telegram E2E verification remain NOT RUN.
+
+
+## 2026-12-20 — Saved-link once/continuous cycle
+
+- Saved-link advancement now accepts the currently visible search URL, matching saved links while ignoring Trendyol page-number/tracking query noise. This prevents manual or automatic next-link actions from immediately reopening the same saved link.
+- After PAGE_END_CONFIRMED and only when all product batches were acknowledged, Android advances to the next enabled saved search URL and restarts the visible-page scanner after navigation.
+- Once mode stops when the saved-link cursor wraps. Continuous mode observes scanIntervalMinutes between full cycles. Budget exits, challenge, hidden page, user stop and upload failure do not advance links.
+- This is an Android foreground cycle, not a server queue, scheduled Worker or 24/7 background service. Physical-device sequence and pause/stop behavior still require live verification.
+
+## 2026-12-21 — Saved-link advancement requires confirmed page end
+
+- Audited the saved-link cycle against its documented safety rule and found a mismatch: Android advanced the saved-link cursor after `SCROLL_BUDGET_REACHED` and `TIME_BUDGET_REACHED`, even though these exits do not prove that the current page was fully scanned.
+- Tightened the advancement gate to `PAGE_END_CONFIRMED` only, while retaining both safeguards: zero unacknowledged uploads and zero pending extraction retries.
+- Scroll/time budget exits, hidden pages, challenges, manual/remote stops, host changes and upload failures now leave the saved-link cursor on the current link for a later retry.
+- Updated Android and focused scanner contract tests to prevent reintroducing budget-based advancement.
+- Physical-device navigation and retry behavior remain NOT RUN; CI must pass on this exact commit before the APK is considered verified.
+
+## 2026-12-21 — Streaming backup CI failures and export-state fix
+
+- Investigated two repeated Android contract failures on the offers/history/images/notifications branch. The checks still expected the pre-Room JSON snapshot API and old pending-envelope variable, while the implementation had moved to Room-backed streaming JSON.
+- Updated the contracts to assert the actual streaming path (`LocalFirstStore.writeSnapshotJson(JsonWriter)`), its local-only availability when unpaired, and the new pending metadata cleanup on Storage Access Framework cancellation.
+- Found and fixed a real lifecycle issue during the audit: the export callback had not set `backupBusy` for the actual asynchronous stream encryption/write phase. The UI now stays busy while the encrypted file is being written and clears the state in a `finally` block on success or failure, preventing overlapping exports.
+- This change is source-level only until the refreshed CI run completes. Room migration/restore and large-backup behavior still require device testing; do not infer physical-device verification from CI.
+
+
+## 2026-12-21 — Feature integration validation path
+
+- Added the saved-link development branch to the GitHub Actions pull-request base filter so a draft integration PR can validate Room-backed offers/history/images/notifications against the canonical saved-link branch before any integration.
+- The feature branch remains separate and PR #3 remains a draft to main. The intended integration target is `fix/saved-link-scan-retry-cycle`; no merge to `main` is authorized by this work.
+- Integration stays draft until feature-branch CI, the Android Gradle test/APK build, and the target-branch PR checks complete successfully. Merge conflicts or overlapping scanner changes must be resolved and re-tested before any merge.
+
+## 2026-12-21 — Kotlin compile blocker in MainActivity
+
+- The first Gradle/KSP run exposed a pre-existing unmatched block-comment terminator (`*/`) at the end of the local listing merge helper. The file contained no corresponding block-comment opening.
+- Removed the stray terminator on the integration branch. This is a source syntax fix, not yet a successful compile; the integration PR CI must verify KSP, unit tests and APK assembly on the exact resulting commit.
+
+## 2026-12-21 — Room legacy cache migration Kotlin compile fix
+
+- The merged PR #2 + PR #3 Android build exposed a Kotlin compile error in the legacy SharedPreferences cache import loop: `cacheRows` is a Map, but the code invoked `forEachIndexed` on the Map and destructured a pair, which prevented Kotlin from resolving lambda types. Its early-return label also targeted a non-existent `forEach` lambda.
+- Changed the loop to iterate explicitly over `cacheRows.entries`, reading `entry.key` and `entry.value`, and corrected the early return to `return@forEachIndexed`.
+- Added a static contract for the exact iteration and return-label pattern. Rebuild and the Room migration tests are still required; no APK is approved from this source fix alone.
+
+## 2026-12-21 — PR #2 + PR #3 integrated build verified
+
+- Repository: `abosaeeddarya2-cmd/Trend2-Next`.
+- PR #2 remains open against `main`: head `fix/saved-link-scan-retry-cycle` at `075792aedba3ae54c65446827cca71080b54ef8c`.
+- PR #3 remains open as Draft against the PR #2 branch: head `fix/2026-12-21-offers-history-images-notifications` at `b1f8b273fd37b988c25260da9f30f7431dbf6116`.
+- Compare confirmed PR #3 is not behind PR #2 (`behind_by=0`), and the merge base is exactly the PR #2 head. Neither PR has been merged into `main`.
+- GitHub Actions tested merge commit `2223c4159a6a6a8481c67da297b638718d175d61`; its parents are PR #2 head `075792aedba3ae54c65446827cca71080b54ef8c` and PR #3 head `b1f8b273fd37b988c25260da9f30f7431dbf6116`. Its tree `6858da0ab88e6ae5950e67d71d54b1af8a995c0c` equals the PR #3 head tree. This verifies the APK contains both development layers in the intended order.
+- Workflow run `50843491741` completed successfully: source/contract verification, Android debug APK build, and source/Cloudflare package creation all succeeded.
+- Tests: 116/116 Node tests passed (0 failed); SQLite migration verification passed (v7→v8→v9 plus related data/constraint checks); Android static contracts 190/190 passed; Control Center contracts 91/91 passed; ops/deployment configuration check passed.
+- Android Gradle task `:app:testDebugUnitTest :app:assembleDebug` completed with `BUILD SUCCESSFUL`. APK identity is `com.trend2.app`, versionName `0.2.2`, versionCode `4`. APK Signature Scheme v2 verification passed; SHA-256 file generated and uploaded.
+- APK artifact ID: `17456372025`; source artifact ID: `17457095101`; Worker/server artifact ID: `17455607519`.
+- APK SHA-256: `06e40780098acc29bc28e4efb759f932003c06fe5bf0e07651a33e7e846a2f53`.
+- Inner source archive SHA-256: `e1e703ead6fa700c506a3e5f7e401090006b3407ad5df522dc247ec33a81c3f5`.
+- Inner Worker package SHA-256: `983e4af8848a8bef0a5fddf3e8fe1c315634871573b9098f669107c9f7817aa6`.
+- The APK is a Debug build signed with the CI debug key, not a persistent production/release signature. It may not update an existing `com.trend2.app` install signed with a different key. Export the app's local data before uninstalling/reinstalling. The signed-release workflow requires the owner's persistent keystore and GitHub release secrets; no such secrets were supplied or used.
+- Physical handset interaction, live Trendyol DOM, battery/Doze/long-run behavior, Cloudflare Staging deployment and remote D1 migrations, and live Telegram webhook/delivery remain NOT RUN. The Worker remains a control-plane/API foundation; it does not browse stores or run 24/7 retailer scans. Android scanning is foreground/visible-page only; background WorkManager delivers already-extracted outbox batches.
+- Do not treat this build as a physical-device or production deployment PASS.
+
+
+
+## 2026-12-21 — Canonical consolidation branch and legacy image-gate port
+
+- Created `integration/parent-trend2-next-dev2-dev3-legacy-port-2026-12-21` from the latest PR #3 head `0fc4a3d46700bb51cb91d4db7b8d5c2a7b2d0647`. Since PR #3 is stacked on PR #2, this integration branch carries the #2 → #3 sequence and the earlier visible-page scanner foundation.
+- Kept the legacy repository/branch unchanged. `docs/PROJECT_CONSOLIDATION.md` now defines Trend2 Next as the target and records which old capabilities are retained, replaced, gated or still pending.
+- Ported a document-start Trendyol image gate to defer HTTPS product images from `dsmcdn.com` until a product passes the configured threshold. The Android runner releases one image per matched card; the gate has a 500-image per-page bound. Non-product hosts are left alone.
+- Wired the per-store `imageAfterMatch` setting into manual, auto-cycle and Telegram-started visible scans. If the setting is false, product images remain deferred. The personal-library server image worker remains a separate unpublished feature.
+- Added Node runtime coverage for matched-image deferral, release, CDN scope and markup rewriting, plus Android static contract checks.
+- CI for this exact integration head and Android Gradle/APK packaging has not yet been run. Device/WebView image behavior, legacy Room v4 import, backup/restore, live Worker/Telegram and other-retailer adapters remain unverified.
+- Do not archive/delete the old `trend2` repository or its branches until the legacy importer and phone acceptance gates in `docs/PROJECT_CONSOLIDATION.md` pass.

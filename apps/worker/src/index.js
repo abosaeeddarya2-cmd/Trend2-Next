@@ -1,5 +1,7 @@
 import { D1StoreRepository } from './repository.js';
 import { verifyTelegramInitData } from './auth.js';
+import { validatePriceEvidence } from '../../../packages/core/src/evidence.js';
+import { canonicalListingKey, evaluateAdvertisedDiscount, evaluatePriceDrop } from '../../../packages/core/src/pricing.js';
 
 const seededDatabases = new WeakSet();
 
@@ -12,6 +14,16 @@ function secureAssetResponse(asset) {
   headers.set('content-security-policy', "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://web.telegram.org https://telegram.org https://*.telegram.org");
   return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
 }
+function safeTrendyolImageUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    const trustedHost = host === 'cdn.dsmcdn.com' || host.endsWith('.dsmcdn.com') || host === 'cdn.trendyol.com';
+    if (url.protocol !== 'https:' || !trustedHost || url.username || url.password || url.port) return null;
+    return url.toString();
+  } catch { return null; }
+}
 function response(data, status = 200) { return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS }); }
 async function readJson(request, maxBytes = 32_768) {
   const announcedLength = Number(request.headers.get('content-length') ?? 0);
@@ -19,6 +31,31 @@ async function readJson(request, maxBytes = 32_768) {
   const text = await request.text();
   if (new TextEncoder().encode(text).byteLength > maxBytes) throw new Error('BODY_TOO_LARGE');
   try { return JSON.parse(text); } catch { throw new Error('INVALID_JSON'); }
+}
+
+function normalizeMinimumDiscountPercent(raw) {
+  let value = Number(raw);
+  if (!Number.isFinite(value)) return 70;
+  if (value > 100 && value <= 1000) value /= 10;
+  return value >= 0 && value <= 100 ? value : 70;
+}
+
+function sanitizeTrendyolProductTitle(raw, productUrl) {
+  const removeBadges = (value) => String(value ?? '')
+    .replace(/(?:bugün\s+kargoda|bugun\s+kargoda|yarın\s+kargoda|yarin\s+kargoda|hızlı\s+teslimat|hizli\s+teslimat|aynı\s+gün\s+kargo|ayni\s+gun\s+kargo|ücretsiz\s+kargo|ucretsiz\s+kargo|kargo\s+bedava|sepette\s+indirim|çok\s+satan|cok\s+satan|yeni\s+ürün|yeni\s+urun)/ig, ' ')
+    .replace(/(?:₺\s*\d[\d.,]*|\d[\d.,]*\s*(?:TL|₺))/ig, ' ')
+    .replace(/[|·•]+/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^[\s\-–—]+|[\s\-–—]+$/g, '').trim();
+  const supplied = removeBadges(raw);
+  if (supplied.length >= 3 && supplied.length <= 240 &&
+      !/^(?:-%?\s*\d{1,3}|\d{1,3}\s*%|\d+[.,]?\d*\s*(?:TL|₺))$/i.test(supplied)) return supplied;
+  let slug = '';
+  try {
+    slug = decodeURIComponent(String(productUrl?.pathname ?? '').split('/').filter(Boolean).pop() ?? '')
+      .replace(/-p-\d+.*$/i, '').replace(/[-_]+/g, ' ');
+    slug = removeBadges(slug);
+  } catch { slug = ''; }
+  return slug.length >= 3 && slug.length <= 240 ? slug : 'Trendyol product';
 }
 
 function validEncryptedBackupEnvelope(value) {
@@ -75,7 +112,7 @@ async function handleTelegramWebhook(request, env, repository) {
   let markup;
   try {
     if (command === '/start' || command === '/help') {
-      reply = 'مرحبًا بك في Trend2 Next. يمكنك إدارة المتاجر والإعدادات وربط جهاز Android من لوحة Mini App.\n\nالأوامر:\n/menu — فتح لوحة التحكم\n/pair — إنشاء رمز ربط للهاتف\n/status — حالة ملفات المتاجر والخدمات';
+      reply = 'مرحبًا بك في Trend2 Next. يمكنك إدارة المتاجر والإعدادات وربط جهاز Android من لوحة Mini App.\n\nالأوامر:\n/menu — فتح لوحة التحكم\n/pair — إنشاء رمز ربط للهاتف\n/status — حالة ملفات المتاجر والخدمات\n/scan_start — بدء الفحص اليدوي على الهاتف المفتوح\n/scan_pause — إيقاف مؤقت\n/scan_resume — استئناف\n/scan_stop — إيقاف\n/scan_status — حالة الفحص\n/link_next [store] — فتح رابط البحث التالي';
       if (miniAppUrl) markup = { inline_keyboard: [[{ text: 'فتح لوحة Trend2', web_app: { url: miniAppUrl } }]] };
     } else if (command === '/menu') {
       if (miniAppUrl) {
@@ -88,7 +125,33 @@ async function handleTelegramWebhook(request, env, repository) {
     } else if (command === '/status') {
       const stores = await repository.list(false);
       const ready = stores.filter((item) => item.readiness === 'SCAN_READY').length;
-      reply = `حالة Trend2 Next\nملفات المتاجر: ${stores.length}\nمحركات SCAN_READY: ${ready}\nماسح الخادم: غير مهيأ في هذا الإصدار.`;
+      const devices = await repository.listDevices(userId);
+      reply = `حالة Trend2 Next\nملفات المتاجر: ${stores.length}\nمحركات SCAN_READY: ${ready}\nأجهزة Android المقترنة: ${devices.length}\nماسح الخادم: غير مهيأ؛ الفحص اليدوي يعمل على الهاتف الظاهر فقط.`;
+    } else if (['/scan_start','/scan_pause','/scan_resume','/scan_stop','/link_next'].includes(command)) {
+      const action = command.slice(1);
+      const requestedStore = String(text.split(/\\s+/)[1] ?? 'trendyol').toLowerCase();
+      const storeId = action === 'link_next' ? requestedStore : 'trendyol';
+      const queued = await repository.enqueueDeviceScanCommand(userId, action, storeId);
+      if (!queued.ok) {
+        const errors = {
+          DEVICE_NOT_ONLINE:'لا يوجد هاتف مقترن متصل الآن. افتح تطبيق Trend2 Next واتركه ظاهرًا ثم أعد الأمر.',
+          STORE_MONITOR_DISABLED:'مراقبة Trendyol غير مفعّلة في إعدادات المتجر؛ فعّلها أولًا.',
+          NO_ENABLED_LINKS:'لا توجد روابط بحث مفعّلة لهذا المتجر.',
+          DEVICE_COMMAND_PENDING:'يوجد أمر سابق لم يُنفّذ بعد. حدّث حالة الهاتف ثم أعد المحاولة.',
+          ANDROID_SCANNER_TRENDYOL_ONLY:'الفحص اليدوي متاح حاليًا لمتجر Trendyol فقط.'
+        };
+        reply = errors[queued.error] ?? ('تعذر إرسال الأمر: ' + queued.error);
+      } else {
+        const labels = {scan_start:'بدء الفحص اليدوي',scan_pause:'إيقاف مؤقت',scan_resume:'استئناف الفحص',scan_stop:'إيقاف الفحص',link_next:'فتح رابط البحث التالي'};
+        reply = 'تم إرسال أمر «' + labels[action] + '» إلى هاتف مقترن. يجب أن يبقى تطبيق Android مفتوحًا وفي الواجهة؛ الأمر صالح 90 ثانية فقط. لا يوجد فحص خلفي أو 24/7.';
+      }
+    } else if (command === '/scan_status') {
+      const statuses = await repository.listDeviceScanStatuses(userId);
+      reply = statuses.length ? 'حالة فحص Android:\n' + statuses.map((item) =>
+        (item.device_name || 'Android') + ': ' + item.state + ' · فُحص ' + Number(item.scanned || 0) +
+        ' · حُفظ ' + Number(item.stored || 0) + ' · مؤكد ' + Number(item.qualified || 0) +
+        (item.last_error ? '\nالخطأ: ' + item.last_error : '')
+      ).join('\n') : 'لا توجد حالة فحص محفوظة. افتح التطبيق المقترن لبدء إرسال الحالة.';
     }
     const sent = await sendTelegramMessage(env, chatId, reply, markup);
     await repository.finishTelegramUpdate(updateId, { status: 'sent', messageId: sent?.message_id ?? null });
@@ -97,6 +160,226 @@ async function handleTelegramWebhook(request, env, repository) {
     await repository.finishTelegramUpdate(updateId, { status: error.definitive ? 'rejected' : 'uncertain', error: String(error.message ?? 'TELEGRAM_SEND_FAILED').slice(0, 180) });
     return response({ ok: false, error: error.definitive ? 'TELEGRAM_REJECTED' : 'TELEGRAM_RESULT_UNCERTAIN' }, 503);
   }
+}
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(value)));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function formatTryMinor(value) {
+  return new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY', maximumFractionDigits: 2 }).format(Number(value) / 100);
+}
+
+function isQuietHours(settings, now = new Date()) {
+  if (settings?.quietHoursEnabled !== true) return false;
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+  const hour = Number(parts.find((part) => part.type === 'hour')?.value ?? 0);
+  const minute = Number(parts.find((part) => part.type === 'minute')?.value ?? 0);
+  const current = hour * 60 + minute;
+  const parse = (value) => {
+    if (typeof value !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
+    const [h, m] = value.split(':').map(Number); return h * 60 + m;
+  };
+  const start = parse(settings.quietHoursStart); const end = parse(settings.quietHoursEnd);
+  if (start == null || end == null || start === end) return false;
+  return start < end ? current >= start && current < end : current >= start || current < end;
+}
+
+function productIdFromPath(pathname) {
+  return String(pathname || '').match(/-p-(\d+)(?:$|\/)/i)?.[1] ?? '';
+}
+
+function isTrendyolHost(value) {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === 'https:' && !url.username && !url.password && (url.port === '' || url.port === '443') &&
+      (host === 'www.trendyol.com' || host === 'trendyol.com');
+  } catch { return false; }
+}
+
+async function handleVisibleTrendyolBatch(request, env, actor, repository) {
+  if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
+  const body = await readJson(request, 32 * 1024);
+  if (body.mode !== 'visible_page_manual' || body.pageVisible !== true) return response({ ok: false, error: 'VISIBLE_PAGE_MANUAL_MODE_REQUIRED' }, 400);
+  if (typeof body.sessionId !== 'string' || !/^[A-Za-z0-9-]{8,80}$/.test(body.sessionId)) return response({ ok: false, error: 'SCAN_SESSION_ID_INVALID' }, 400);
+  if (typeof body.batchId !== 'string' || !/^[A-Za-z0-9-]{8,100}$/.test(body.batchId)) return response({ ok: false, error: 'SCAN_BATCH_ID_INVALID' }, 400);
+  if (!isTrendyolHost(body.pageUrl)) return response({ ok: false, error: 'TRENDYOL_PAGE_REQUIRED' }, 400);
+  if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 10) return response({ ok: false, error: 'SCAN_BATCH_SIZE_INVALID' }, 400);
+  const parsedPageUrl = new URL(body.pageUrl);
+  const detailMatch = parsedPageUrl.pathname.match(/-p-(\d+)(?:$|\/)/i);
+  if (detailMatch) {
+    const detailId = detailMatch[1];
+    const suppliedId = body.items.length === 1 ? String(body.items[0]?.listingId ?? '').trim() : '';
+    if (body.items.length !== 1 || suppliedId !== detailId) {
+      return response({ ok: false, error: 'PRODUCT_DETAIL_PAGE_REQUIRES_EXACTLY_ITS_OWN_PRODUCT' }, 400);
+    }
+    let itemProductId = '';
+    try {
+      const rawItemUrl = typeof body.items[0]?.productUrl === 'string' ? body.items[0].productUrl : '';
+      if (rawItemUrl && isTrendyolHost(rawItemUrl)) itemProductId = productIdFromPath(new URL(rawItemUrl).pathname);
+    } catch { itemProductId = ''; }
+    if (itemProductId !== detailId) {
+      return response({ ok: false, error: 'PRODUCT_DETAIL_PAGE_ID_MISMATCH' }, 400);
+    }
+  }
+  const store = await repository.get('trendyol');
+  if (!store) return response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
+  // Explicit authenticated visible-page requests are manual actions, not scheduled scans.
+  // Scheduled readiness and the store's scheduled-monitor toggle must not block manual ingestion.
+  const payloadHash = await sha256Hex(JSON.stringify(body.items));
+  const budget = await repository.reserveVisibleScanBatch({
+    sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, storeId: 'trendyol',
+    pageUrl: parsedPageUrl.origin + parsedPageUrl.pathname, productCount: body.items.length, payloadHash,
+    createdAt: new Date().toISOString()
+  });
+  if (!budget.ok) return response({ ok: false, error: budget.error || 'SCAN_SESSION_BUDGET_EXCEEDED_OR_CONFLICT' }, 429);
+  if (budget.duplicate) return response({ ok: true, sessionId: body.sessionId, duplicateBatch: true, stored: 0, qualified: 0, enqueued: 0 });
+  const now = Date.now(); const rows = []; const deals = []; const rejected = []; const seenInBatch = new Set();
+  for (let index = 0; index < body.items.length; index++) {
+    const item = body.items[index]; const productUrl = typeof item?.productUrl === 'string' ? item.productUrl : '';
+    if (!isTrendyolHost(productUrl) || !/-p-\d+/i.test(new URL(productUrl).pathname)) { rejected.push({ index, reason: 'PRODUCT_URL_INVALID' }); continue; }
+    const parsedProductUrl = new URL(productUrl);
+    const listingId = String(item.listingId ?? '').trim();
+    if (!/^\d{1,24}$/.test(listingId) || !parsedProductUrl.pathname.match(new RegExp('-p-' + listingId + '(?:$|/)', 'i'))) { rejected.push({ index, reason: 'PRODUCT_ID_URL_MISMATCH' }); continue; }
+    const observedAt = typeof item.observedAt === 'string' ? item.observedAt : ''; const observedMs = Date.parse(observedAt);
+    if (!Number.isFinite(observedMs) || observedMs < now - 120000 || observedMs > now + 60000) { rejected.push({ index, reason: 'OBSERVATION_TIME_OUT_OF_RANGE' }); continue; }
+    const referencePriceMinor = item.referencePriceMinor == null ? null : Number(item.referencePriceMinor);
+    const advertisedDiscountPercent = item.advertisedDiscountPercent == null ? null : Number(item.advertisedDiscountPercent);
+    if (referencePriceMinor != null && (!Number.isSafeInteger(referencePriceMinor) || referencePriceMinor <= Number(item.currentPriceMinor))) { rejected.push({ index, reason: 'REFERENCE_PRICE_INVALID' }); continue; }
+    if (advertisedDiscountPercent != null && (!Number.isFinite(advertisedDiscountPercent) || advertisedDiscountPercent < 1 || advertisedDiscountPercent > 100)) { rejected.push({ index, reason: 'DISCOUNT_BADGE_INVALID' }); continue; }
+    const identity = {
+      listingId, title: sanitizeTrendyolProductTitle(item.title, parsedProductUrl),
+      currentPriceMinor: Number(item.currentPriceMinor), currency: item.currency,
+      sellerKey: String(item.sellerKey ?? '').slice(0, 100), variantKey: String(item.variantKey ?? '').slice(0, 100),
+      condition: String(item.condition ?? '').slice(0, 32), priceBasis: String(item.priceBasis ?? '').slice(0, 48),
+      priceContextText: String(item.priceContextText ?? '').slice(0, 240),
+      imageUrl: item.imageUrl == null ? null : String(item.imageUrl).slice(0, 2048),
+    };
+    const validation = validatePriceEvidence(identity);
+    if (!validation.ok) { rejected.push({ index, reason: validation.errors.join(',') }); continue; }
+    const dedupe = listingId + '|' + identity.sellerKey + '|' + identity.variantKey + '|' + identity.condition;
+    if (seenInBatch.has(dedupe)) { rejected.push({ index, reason: 'DUPLICATE_LISTING_IN_BATCH' }); continue; }
+    seenInBatch.add(dedupe);
+    const evidence = { ...identity, storeId: 'trendyol', referencePriceMinor, advertisedDiscountPercent,
+      pageUrl: parsedPageUrl.origin + parsedPageUrl.pathname, productUrl: parsedProductUrl.href.split('#')[0], observedAt: new Date(observedMs).toISOString() };
+    let qualification = { qualified: false, status: 'UNKNOWN', reason: 'PRICE_PAIR_MISSING' };
+    if (store.settings.monitorMode !== 'price_history_drop' && referencePriceMinor != null) qualification = evaluateAdvertisedDiscount({
+      currentPriceMinor: identity.currentPriceMinor, referencePriceMinor, advertisedDiscountPercent, currency: identity.currency,
+    }, { minimumDiscountPercent: normalizeMinimumDiscountPercent(store.settings.minimumDiscountPercent ?? 70),
+      discountEvidence: store.settings.discountEvidence ?? 'price_pair_and_badge',
+      badgeTolerancePercent: Number(store.settings.badgeTolerancePercent ?? 1) });
+    const listingKey = canonicalListingKey({ storeId: 'trendyol', listingId, sellerKey: identity.sellerKey,
+      variantKey: identity.variantKey, condition: identity.condition, currency: identity.currency, priceBasis: identity.priceBasis });
+    const parserVersion = 'trend2-visible-dom-0.1.0';
+    const imageUrl = qualification.qualified && store.settings.imageAfterMatch === true
+      ? safeTrendyolImageUrl(identity.imageUrl) : null;
+    const evidenceHash = await sha256Hex(JSON.stringify(evidence));
+    const observationId = await sha256Hex(body.sessionId + '|' + listingKey + '|' + evidence.observedAt + '|' + identity.currentPriceMinor);
+    rows.push({ listingKey, storeId: 'trendyol', listingId, sellerKey: identity.sellerKey, variantKey: identity.variantKey,
+      condition: identity.condition, currency: identity.currency, priceBasis: identity.priceBasis, title: identity.title,
+      productUrl: evidence.productUrl, imageUrl, observedAt: evidence.observedAt, parserVersion, evidenceHash, observationId,
+      currentPriceMinor: identity.currentPriceMinor, confirmed: true, evidence });
+    if (qualification.qualified) deals.push({ listingKey, observationId, evidence, qualification, alertType: 'ADVERTISED_DISCOUNT' });
+  }
+  if (rows.length && store.settings.monitorMode === 'price_history_drop') {
+    const historyDays = Math.max(1, Math.min(3650, Number(store.settings.historyDays ?? 90)));
+    const history = await repository.getPriceHistoryForListings(
+      rows.map((row) => row.listingKey), new Date(now - historyDays * 86400000).toISOString()
+    );
+    for (const row of rows) {
+      const current = {
+        storeId: row.storeId, listingId: row.listingId, sellerKey: row.sellerKey, variantKey: row.variantKey,
+        condition: row.condition, currency: row.currency, priceBasis: row.priceBasis,
+        priceMinor: row.currentPriceMinor, observedAt: Date.parse(row.observedAt), confirmed: true,
+      };
+      const qualification = evaluatePriceDrop(current, history, {
+        historyDays, baselinePolicy: store.settings.baselinePolicy ?? 'highest_confirmed_in_window',
+        minimumDropPercent: Number(store.settings.minimumDropPercent ?? 5),
+        minimumDropAmountMinor: Number(store.settings.minimumDropAmountMinor ?? 1000),
+      });
+      if (qualification.qualified) deals.push({ listingKey: row.listingKey, observationId: row.observationId, evidence: row.evidence, qualification, alertType: 'PRICE_DROP' });
+    }
+  }
+  const parseDiagnostics = body.parseDiagnostics && typeof body.parseDiagnostics === 'object' ? {
+    cardNotFound: Math.max(0, Math.min(1000, Number(body.parseDiagnostics.cardNotFound) || 0)),
+    priceNotFound: Math.max(0, Math.min(1000, Number(body.parseDiagnostics.priceNotFound) || 0)),
+    otherRejected: Math.max(0, Math.min(1000, Number(body.parseDiagnostics.otherRejected) || 0)),
+    discountUnknown: Math.max(0, Math.min(1000, Number(body.parseDiagnostics.discountUnknown) || 0)),
+  } : null;
+  if (!rows.length) {
+    const completed = await repository.markVisibleScanBatchCompleted({ sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, payloadHash });
+    if (!completed.ok) return response({ ok: false, error: completed.error }, 500);
+    await repository.recordEvent({ actorId: actor.userId, component: 'scanner', eventType: 'trendyol.visible_batch.no_products_saved',
+      details: { sessionId: body.sessionId, received: body.items.length, extractedCount: Number(body.extractedCount) || 0,
+        stored: 0, qualified: 0, rejected: rejected.slice(0, 25), parseDiagnostics } });
+    return response({ ok: true, received: body.items.length, stored: 0, qualified: 0, enqueued: 0, rejected, parseDiagnostics });
+  }
+  const persisted = await repository.persistScannedObservations(rows, actor.userId);
+  if (!persisted.ok) return response({ ok: false, error: persisted.error || 'SCAN_PERSIST_FAILED' }, 500);
+  const quiet = isQuietHours(store.settings); let enqueued = 0; let queuePending = 0; let suppressed = 0; let cycleSuppressed = 0;
+  const dealByListingKey = new Map(deals.map((deal) => [deal.listingKey, deal]));
+  const cycleDecisions = new Map();
+  const supportsAlertCycles = typeof repository.observeAlertCycle === 'function';
+  for (const row of rows) {
+    const candidate = dealByListingKey.get(row.listingKey);
+    const notificationsEnabled = store.settings.notificationsEnabled !== false && !quiet;
+    const decision = supportsAlertCycles
+      ? await repository.observeAlertCycle({
+          ownerTelegramId: actor.userId,
+          listingKey: row.listingKey,
+          priceMinor: row.currentPriceMinor,
+          observedAt: row.observedAt,
+          qualifying: Boolean(candidate && notificationsEnabled),
+          rearmRisePercent: Number(store.settings.alertRearmRisePercent ?? 2),
+          repeatDropPercent: Number(store.settings.alertRepeatDropPercent ?? 2),
+        })
+      : { action: candidate && notificationsEnabled ? 'send' : 'ignore', cycleNumber: 1 };
+    cycleDecisions.set(row.listingKey, decision);
+  }
+  if (store.settings.notificationsEnabled !== false) {
+    for (const deal of deals) {
+      const decision = cycleDecisions.get(deal.listingKey);
+      if (quiet) { suppressed++; continue; }
+      if (decision?.action !== 'send') { cycleSuppressed++; continue; }
+      const evidence = deal.evidence;
+      const isPriceDrop = deal.alertType === 'PRICE_DROP';
+      const percent = Math.floor(isPriceDrop ? deal.qualification.percentDrop : (deal.qualification.thresholdPercent ?? deal.qualification.calculatedDiscountPercent));
+      const referencePriceMinor = isPriceDrop ? deal.qualification.baselinePriceMinor : evidence.referencePriceMinor;
+      const cycleNumber = decision.cycleNumber ?? 1;
+      const fingerprint = await sha256Hex(['trend2-alert-cycle', actor.userId, deal.listingKey, cycleNumber].join('|'));
+      const chatId = String(env.TELEGRAM_CHAT_ID || actor.userId || '');
+      const payload = { chatId, title: evidence.title, storeName: 'Trendyol',
+        alertType: deal.alertType, alertCycleNumber: cycleNumber,
+        currentPrice: formatTryMinor(evidence.currentPriceMinor), previousPrice: formatTryMinor(referencePriceMinor),
+        discountPercent: isPriceDrop ? null : percent,
+        dropPercent: isPriceDrop ? percent : null,
+        productUrl: evidence.productUrl,
+        text: (cycleNumber > 1 ? '🔁 Trendyol — عودة انخفاض السعر ' : (isPriceDrop ? '📉 Trendyol — هبوط سعر مؤكد ' : '🔥 Trendyol — خصم مؤكد ')) + percent + '%\n' + evidence.title +
+          '\nالسعر الحالي: ' + formatTryMinor(evidence.currentPriceMinor) +
+          '\nالسعر المرجعي: ' + formatTryMinor(referencePriceMinor) + '\nتاريخ الاكتشاف: ' + evidence.observedAt + '\n' + evidence.productUrl };
+      const queued = await enqueueQualifiedAlert(repository, env.DELIVERY_QUEUE, { eventId: 'trendyol_' + fingerprint,
+        idempotencyKey: 'trendyol_' + fingerprint, listingKey: deal.listingKey, payload });
+      if (queued.persisted && supportsAlertCycles && typeof repository.commitAlertCycle === 'function') {
+        const committed = await repository.commitAlertCycle({ ownerTelegramId: actor.userId, listingKey: deal.listingKey,
+          priceMinor: evidence.currentPriceMinor, cycleNumber, observedAt: evidence.observedAt,
+          alertType: deal.alertType, referencePriceMinor });
+        if (!committed.ok && typeof repository.recordEvent === 'function') await repository.recordEvent({ actorId: actor.userId, component: 'alerts', severity: 'error',
+          eventType: 'alert.cycle.commit_failed', details: { listingKey: deal.listingKey, cycleNumber, error: committed.error } });
+      }
+      if (queued.queued) enqueued++; else if (queued.persisted) queuePending++;
+    }
+  } else suppressed = deals.length;
+  await repository.recordEvent({ actorId: actor.userId, component: 'scanner', eventType: 'trendyol.visible_batch.persisted',
+    details: { sessionId: body.sessionId, received: body.items.length, extractedCount: Number(body.extractedCount) || 0,
+      stored: rows.length, observationsInserted: persisted.observationsInserted, qualified: deals.length, enqueued, queuePending,
+      quietHoursSuppressed: suppressed, alertCycleSuppressed: cycleSuppressed, rejected: rejected.slice(0, 25), rejectedCount: rejected.length, parseDiagnostics } });
+  const completed = await repository.markVisibleScanBatchCompleted({ sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, payloadHash });
+  if (!completed.ok) return response({ ok: false, error: completed.error }, 500);
+  return response({ ok: true, sessionId: body.sessionId, received: body.items.length, stored: rows.length,
+    observationsInserted: persisted.observationsInserted, confirmed: rows.length, qualified: deals.length,
+    enqueued, queuePending, quietHoursSuppressed: suppressed, rejected });
 }
 
 export function createHandler({ repository, authorize }) {
@@ -117,12 +400,14 @@ export function createHandler({ repository, authorize }) {
         telegramConfigured,
         miniAppConfigured,
         scannerConfigured: false,
-        scannerStatus: 'RUNNER_NOT_IMPLEMENTED',
+        scannerStatus: 'ANDROID_VISIBLE_PAGE_ONLY',
+        androidVisiblePageScanner: true,
         capabilities: {
           storeSettings: databaseConfigured,
           searchLinks: databaseConfigured,
           devicePairing: databaseConfigured && telegramConfigured,
           encryptedBackup: databaseConfigured,
+          androidVisiblePageScanner: true,
           scannerRunner: false,
           imageWorker: false
         },
@@ -215,6 +500,66 @@ export function createHandler({ repository, authorize }) {
           return result.ok ? response(result) : response(result, result.status ?? 400);
         }
       }
+      if (url.pathname === '/api/v1/device/link-cursor' || url.pathname === '/api/v1/device/link-cursor/advance') {
+        if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
+        const advance = url.pathname.endsWith('/advance');
+        const body = advance ? await readJson(request) : null;
+        const storeId = advance ? body.storeId : url.searchParams.get('storeId');
+        const currentUrl = typeof body?.currentUrl === 'string' ? body.currentUrl.slice(0,2048) : null;
+        const cursor = advance
+          ? await repository.advanceDeviceLinkCursor(actor.deviceId, storeId, currentUrl)
+          : await repository.getDeviceLinkCursor(actor.deviceId, storeId);
+        return cursor.ok ? response({ ok: true, cursor }) : response(cursor, cursor.error === 'STORE_NOT_FOUND' ? 404 : 400);
+      }
+      if (url.pathname === '/api/v1/device/scan/commands' && request.method === 'GET') {
+        if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
+        const command = await repository.claimDeviceScanCommand(actor.deviceId);
+        return response({ ok: true, command: command ?? null });
+      }
+      const deviceCommandAck = url.pathname.match(/^\/api\/v1\/device\/scan\/commands\/([0-9a-f-]{36})\/ack$/i);
+      if (deviceCommandAck && request.method === 'POST') {
+        if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
+        const body = await readJson(request, 4096);
+        const result = await repository.acknowledgeDeviceScanCommand(actor.deviceId, deviceCommandAck[1], body.status, body.details ?? {});
+        if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'device_scan', eventType: 'device.scan.command.ack', details: { commandId: deviceCommandAck[1], status: body.status } });
+        return result.ok ? response(result) : response(result, 409);
+      }
+      if (url.pathname === '/api/v1/device/scan/status' && request.method === 'POST') {
+        if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
+        const body = await readJson(request, 4096);
+        const result = await repository.updateDeviceScanStatus(actor.deviceId, actor.userId, body);
+        if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'device_scan', eventType: 'device.scan.status.updated',
+          details: { storeId: 'trendyol', state: body.state, scanned: Number(body.scanned ?? 0),
+            extracted: Number(body.diagnostics?.extracted ?? 0), stored: Number(body.stored ?? 0),
+            qualified: Number(body.qualified ?? 0), diagnostics: body.diagnostics ?? {} } });
+        return result.ok ? response(result) : response(result, 400);
+      }
+      if (url.pathname === '/api/v1/device-scan/commands' && request.method === 'POST') {
+        if (actor.actorType !== 'owner') return response({ ok: false, error: 'OWNER_AUTH_REQUIRED' }, 403);
+        const body = await readJson(request, 4_096);
+        const action = String(body.action ?? '');
+        const storeId = String(body.storeId ?? 'trendyol');
+        if (!['scan_start','scan_pause','scan_resume','scan_stop','link_next'].includes(action)) {
+          return response({ ok: false, error: 'DEVICE_COMMAND_ACTION_INVALID' }, 400);
+        }
+        if (action !== 'link_next' && storeId !== 'trendyol') {
+          return response({ ok: false, error: 'ANDROID_SCANNER_TRENDYOL_ONLY' }, 400);
+        }
+        const queued = await repository.enqueueDeviceScanCommand(actor.userId, action, storeId);
+        if (!queued.ok) {
+          const status = queued.error === 'DEVICE_COMMAND_PENDING' ? 409 :
+            queued.error === 'DEVICE_NOT_ONLINE' ? 409 :
+            queued.error === 'STORE_NOT_FOUND' ? 404 : 400;
+          return response(queued, status);
+        }
+        await repository.recordEvent({ actorId: actor.userId, component: 'device_scan', eventType: 'device.scan.command.queued',
+          details: { action, storeId, deviceId: queued.commands?.[0]?.deviceId ?? null } });
+        return response({ ok: true, status: 'QUEUED_TO_DEVICE', action, storeId, command: queued.commands?.[0] ?? null }, 202);
+      }
+      if (url.pathname === '/api/v1/scan/status' && request.method === 'GET') {
+        if (actor.actorType !== 'owner') return response({ ok: false, error: 'OWNER_AUTH_REQUIRED' }, 403);
+        return response({ ok: true, statuses: await repository.listDeviceScanStatuses(actor.userId) });
+      }
       const revokeDeviceRoute = url.pathname.match(/^\/api\/v1\/devices\/([0-9a-f-]{36})$/i);
       if (revokeDeviceRoute && request.method === 'DELETE') {
         const revoked = await repository.revokeDevice(actor.userId, revokeDeviceRoute[1]);
@@ -267,8 +612,61 @@ export function createHandler({ repository, authorize }) {
           return result.ok ? response(result, 201) : response(result, 400);
         }
       }
+      if (url.pathname === '/api/v1/scans/trendyol/batches' && request.method === 'POST') {
+        return handleVisibleTrendyolBatch(request, env, actor, repository);
+      }
       if (url.pathname === '/api/v1/dashboard/summary' && request.method === 'GET') {
         return response({ ok: true, summary: await repository.dashboardSummary() });
+      }
+      if (url.pathname === '/api/v1/my-products' && request.method === 'GET') {
+        const storeId = url.searchParams.get('storeId');
+        if (storeId && !/^[a-z][a-z0-9_]{2,39}$/.test(storeId)) return response({ ok: false, error: 'INVALID_STORE_ID' }, 400);
+        const status = url.searchParams.get('status') || 'active';
+        if (!['active','archived','all'].includes(status)) return response({ ok: false, error: 'PERSONAL_LISTING_STATUS_INVALID' }, 400);
+        const favoriteRaw = url.searchParams.get('favorite');
+        if (favoriteRaw != null && !['true','false'].includes(favoriteRaw)) return response({ ok: false, error: 'PERSONAL_LISTING_FAVORITE_INVALID' }, 400);
+        const favorite = favoriteRaw == null ? null : favoriteRaw === 'true';
+        const options = { storeId, status, favorite, limit: url.searchParams.get('limit') };
+        if (url.searchParams.has('cursor')) options.cursor = url.searchParams.get('cursor');
+        let listings;
+        try { listings = await repository.listPersonalListings(actor.userId, options); }
+        catch (error) {
+          if (String(error?.message ?? error).includes('PERSONAL_LISTING_CURSOR_INVALID')) {
+            return response({ ok: false, error: 'PERSONAL_LISTING_CURSOR_INVALID' }, 400);
+          }
+          throw error;
+        }
+        return response({ ok: true, listings, nextCursor: listings.nextCursor ?? null, generatedAt: new Date().toISOString() });
+      }
+      const personalHistoryRoute = url.pathname.match(/^\/api\/v1\/my-products\/([^/]+)\/history$/);
+      if (personalHistoryRoute && request.method === 'GET') {
+        let listingKey;
+        try { listingKey = decodeURIComponent(personalHistoryRoute[1]); } catch { return response({ ok: false, error: 'LISTING_KEY_INVALID' }, 400); }
+        if (listingKey.length > 1024) return response({ ok: false, error: 'LISTING_KEY_INVALID' }, 400);
+        const historyOptions = { days: url.searchParams.get('days'), limit: url.searchParams.get('limit') };
+        if (url.searchParams.has('cursor')) historyOptions.cursor = url.searchParams.get('cursor');
+        let history;
+        try { history = await repository.getPersonalPriceHistory(actor.userId, listingKey, historyOptions); }
+        catch (error) {
+          if (String(error?.message ?? error).includes('PERSONAL_HISTORY_CURSOR_INVALID')) {
+            return response({ ok: false, error: 'PERSONAL_HISTORY_CURSOR_INVALID' }, 400);
+          }
+          throw error;
+        }
+        return history == null ? response({ ok: false, error: 'PERSONAL_LISTING_NOT_FOUND' }, 404)
+          : response({ ok: true, history, nextCursor: history.nextCursor ?? null });
+      }
+      const personalProductRoute = url.pathname.match(/^\/api\/v1\/my-products\/([^/]+)$/);
+      if (personalProductRoute && request.method === 'PATCH') {
+        let listingKey;
+        try { listingKey = decodeURIComponent(personalProductRoute[1]); } catch { return response({ ok: false, error: 'LISTING_KEY_INVALID' }, 400); }
+        if (listingKey.length > 1024) return response({ ok: false, error: 'LISTING_KEY_INVALID' }, 400);
+        const body = await readJson(request, 4096);
+        const result = await repository.updatePersonalListing(actor.userId, listingKey, body);
+        if (!result.ok) return response(result, result.error === 'PERSONAL_LISTING_NOT_FOUND' ? 404 : 400);
+        await repository.recordEvent({ actorId: actor.userId, component: 'personal-products', eventType: 'personal_listing.updated',
+          details: { listingKey, patch: Object.keys(body) } });
+        return response(result);
       }
       if (url.pathname === '/api/v1/listings' && request.method === 'GET') {
         const storeId = url.searchParams.get('storeId');

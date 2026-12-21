@@ -16,7 +16,7 @@
   </header>
   <main>
     <section class="hero card">
-      <div><div class="eyebrow">لوحة التحكم الموحدة</div><h2>سبعة أقسام · إعدادات مستقلة لكل متجر</h2><p>تتشارك واجهة Android وTelegram ملفات الإعدادات والروابط وحالة الخادم. حالة كل وظيفة موضحة بصدق؛ لا يتم تفعيل ماسح غير منشور.</p></div>
+      <div><div class="eyebrow">لوحة التحكم الموحدة</div><h2>سبعة أقسام · إعدادات مستقلة لكل متجر</h2><p>تتشارك واجهة Android وTelegram الإعدادات والروابط وحالة الفحص. الماسح يعمل داخل صفحة Trendyol المفتوحة على Android، ولا يوجد فحص سحابي أو خلفي.</p></div>
       <div class="hero-stats"><div><strong id="store-count">—</strong><span>متاجر معرفة</span></div><div><strong id="ready-count">—</strong><span>محركات معتمدة</span></div></div>
     </section>
 
@@ -31,18 +31,25 @@
     </nav>
 
     <section class="tab-panel active" data-panel="control">
-      <div class="section-head"><div><h2>التحكم في Hunter</h2><p>أوامر التشغيل لا تُرسل إلا إلى محرك فعلي جاهز.</p></div><span id="scanner-state" class="status warn">محرك الفحص غير مهيأ</span></div>
+      <div class="section-head"><div><h2>التحكم في Hunter</h2><p>أوامر الفحص تصل إلى جهاز Android المقترن؛ يجب أن تكون صفحة بحث Trendyol مفتوحة ومرئية.</p></div><span id="scanner-state" class="status warn">ماسح Android المرئي</span></div>
       <section class="card control-card">
-        <div class="stop-banner"><span>■</span><div><strong>الفحص الآلي متوقف بأمان</strong><small>لا يوجد Runner أو Scanner Queue منشور في هذه النسخة.</small></div></div>
+        <div class="stop-banner"><span>◎</span><div><strong>التحكم عبر الهاتف المقترن</strong><small>ترسل الأوامر إلى Android المفتوح فقط؛ لا يوجد تشغيل سحابي أو خلفي.</small></div></div>
         <div class="control-summary">
           <div><strong id="control-products">—</strong><span>منتجات محفوظة</span></div>
           <div><strong id="control-links">—</strong><span>روابط معرفة</span></div>
           <div><strong id="control-outbox">—</strong><span>رسائل بانتظار الإرسال</span></div>
         </div>
-        <label class="field-label" for="scan-store">المتجر المطلوب تشغيله</label>
+        <label class="field-label" for="scan-store">المتجر للروابط المحفوظة</label>
         <select id="scan-store"></select>
-        <button id="start-scan" class="primary block">طلب بدء Hunter</button>
-        <p id="scan-status" class="muted" role="status">يرسل الزر طلبًا حقيقيًا للخادم ويعرض سبب الرفض. لا يوجد Runner منشور حاليًا.</p>
+        <div class="device-command-grid">
+          <button id="start-scan" class="primary">بدء فحص Trendyol</button>
+          <button id="scan-pause" class="secondary">إيقاف مؤقت</button>
+          <button id="scan-resume" class="secondary">استئناف</button>
+          <button id="scan-stop" class="danger">إيقاف الفحص</button>
+          <button id="scan-next" class="secondary block">فتح الرابط المحفوظ التالي</button>
+        </div>
+        <button id="scan-refresh" class="secondary block">تحديث حالة الفحص</button>
+        <p id="scan-status" class="muted" role="status">افتح صفحة بحث Trendyol في Android Next واترك التطبيق ظاهرًا. الفحص يدوي داخل الصفحة؛ النتائج تُحفظ محليًا ثم تُزامن عند توفر الخادم.</p>
       </section>
       <section class="card compact-card">
         <div class="panel-head"><div><h3>إعدادات العرض على Android</h3><p>تُضبط هذه الخيارات من تطبيق Android على الجهاز نفسه لأنها تعتمد على نظام التشغيل وWebView.</p></div></div>
@@ -52,7 +59,7 @@
         <div class="feature-row"><div><b>تكبير بطاقات المنتجات</b><small>حجم البطاقات 80–140%، محلي داخل متصفح Android فقط.</small></div><span class="tag">Android</span></div>
         <div class="feature-row"><div><b>الوضع الليلي للموقع</b><small>تحكم WebView محلي؛ Telegram لا يغيّر إعداد نظام Android.</small></div><span class="tag">Android</span></div>
         <div class="feature-row"><div><b>إعدادات البطارية</b><small>تفتح من صفحة إعدادات التطبيق على Android. لا تنشئ خدمة خلفية ولا تتجاوز Doze.</small></div><span class="tag">Android</span></div>
-        <div class="readiness">الفحص بالخلفية و24/7 غير متاحين في هذا الإصدار حتى تنفيذ محرك الفحص والجدولة المعتمدة.</div>
+        <div class="readiness">الفحص يعمل أثناء ظهور صفحة Trendyol في Android. التشغيل بالخلفية و24/7 والجدولة السحابية غير مفعّلة في هذا الإصدار.</div>
       </section>
     </section>
 

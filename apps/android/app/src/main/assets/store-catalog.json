@@ -65,7 +65,7 @@
             "label": "الحد الأدنى للخصم %",
             "type": "number",
             "min": 0,
-            "max": 99.9,
+            "max": 100,
             "step": 0.1,
             "default": 70,
             "visibleWhen": {
@@ -310,7 +310,7 @@
             "label": "الحد الأدنى للخصم %",
             "type": "number",
             "min": 0,
-            "max": 99.9,
+            "max": 100,
             "step": 0.1,
             "default": 70,
             "visibleWhen": {
@@ -530,7 +530,7 @@
             "label": "الحد الأدنى للخصم %",
             "type": "number",
             "min": 0,
-            "max": 99.9,
+            "max": 100,
             "step": 0.1,
             "default": 70,
             "visibleWhen": {
@@ -750,7 +750,7 @@
             "label": "الحد الأدنى للخصم %",
             "type": "number",
             "min": 0,
-            "max": 99.9,
+            "max": 100,
             "step": 0.1,
             "default": 70,
             "visibleWhen": {
@@ -970,7 +970,7 @@
             "label": "الحد الأدنى للخصم %",
             "type": "number",
             "min": 0,
-            "max": 99.9,
+            "max": 100,
             "step": 0.1,
             "default": 70,
             "visibleWhen": {
