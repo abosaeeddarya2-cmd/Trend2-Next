@@ -2013,7 +2013,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 val status = when (personalProductsMode) { "archived" -> "archived"; "all" -> "all"; else -> "active" }
                                                 val cursor = productLibraryNextCursor
                                                 val page = if (cursor != null && !deviceToken.isNullOrBlank() && serverBase.isNotBlank()) withContext(Dispatchers.IO) {
-                                                    fetchPersonalListingsPage(serverBase, deviceToken, selectedStoreId, status, personalProductsMode == "favorites", cursor)
+                                                    fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId, status, personalProductsMode == "favorites", cursor)
                                                 } else PersonalListingsPage(emptyList(), null)
                                                 val local = if (productLibraryHasMoreLocal) withContext(Dispatchers.IO) {
                                                     loadLocalPendingListings(context, selectedStoreId, productLibraryLocalOffset)
