@@ -85,3 +85,21 @@ Only after the above gates pass:
 - Debug signing is not production release signing.
 - Worker source is not a deployed Worker; local migrations are not remote D1 migrations.
 - A visible-page scan is not 24/7 background monitoring.
+
+
+## Final consolidation result — 21 December 2026
+
+- PR #7 was merged into `main`: https://github.com/abosaeeddarya2-cmd/Trend2-Next/pull/7
+- Merge commit: `22f652d8d4adde4eefa9203e3bcd634ee5978199`
+- Consolidated PR head: `843c5258a771928f7464708862aadabb845088d8`
+- GitHub Actions run `50863521075` completed successfully on that exact head. Source/contract verification, Android debug APK build/signature/checksum, and source/Worker packaging all passed.
+- Node suite: 120/120 passed. The dedicated image-gate tests cover deferral, release, CDN scope, picture sources and markup rewriting. Android static contracts passed.
+- APK artifact: `17465042115`; SHA-256: `32482844ce3b06b4c2012eb4a9c0d960318fb5daa0c0de106b0137e24bbd696a`.
+- Source artifact: `17465815322`. Worker package artifact: `17463129846`.
+- PR #2's saved-link branch and PR #3's feature branch are both ancestors of the consolidated mainline. PR #3 was closed as superseded by PR #7; its branch is retained for recovery. No legacy branches or repositories were deleted.
+
+### Still required before retiring the legacy repository
+
+The consolidated source and APK build are verified, but this does not complete user-data migration or physical acceptance. The legacy Room v4 / `.thbackup` importer, count/history/link/outbox reconciliation, on-device install and backup/restore, live WebView image-gate behavior, Cloudflare Staging D1/Queue deployment and live Telegram pairing/delivery are still pending. Keep the old repo and user data until those gates pass.
+
+The APK is a CI Debug-signed build, not a persistent-key release APK, and it has not been installed on a physical handset as part of this CI run. Worker packaging passed; production deployment did not occur.
