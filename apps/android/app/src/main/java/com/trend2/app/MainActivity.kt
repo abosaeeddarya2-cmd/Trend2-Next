@@ -393,6 +393,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var showStoresSheet by remember { mutableStateOf(false) }
     var showImagesSheet by remember { mutableStateOf(false) }
     var showLogsSheet by remember { mutableStateOf(false) }
+    var showAppStepsSheet by remember { mutableStateOf(false) }
     var browserLogs by remember { mutableStateOf(loadBrowserLogs(context)) }
     var scannerDiagnosticLogs by remember { mutableStateOf(loadScannerDiagnosticLogs(context)) }
     val density = LocalDensity.current
@@ -2040,6 +2041,57 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         } finally { productLibraryBusy = false }
                                     }
                                 }, enabled = !productLibraryBusy, modifier = Modifier.fillMaxWidth()) { Text(if (productLibraryBusy) "جارٍ تحديث النتائج…" else "تحديث النتائج المحلية / الخادم") }
+                                if (personalProductsMode == "new") OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            if (productLibraryBusy) return@launch
+                                            productLibraryBusy = true
+                                            remoteListings = emptyList()
+                                            productLibraryNextCursor = null
+                                            productLibraryLocalOffset = 0
+                                            productLibraryHasMoreLocal = false
+                                            productLibraryMessage = "جارٍ إعادة بناء قائمة الجديدة من آخر بحث…"
+                                            try {
+                                                val cutoffMillis = productLibraryNewSinceMillis.takeIf { it > 0L } ?: ensureNewProductEpoch()
+                                                productLibraryNewSinceMillis = cutoffMillis
+                                                val discoveredAfter = java.time.Instant.ofEpochMilli(cutoffMillis).toString()
+                                                val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
+                                                productLibraryHasMoreLocal = local.size == 100
+                                                productLibraryLocalOffset = local.size
+                                                val page = if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
+                                                    withContext(Dispatchers.IO) {
+                                                        fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId,
+                                                            "active", false, discoveredAfter = discoveredAfter)
+                                                    }
+                                                } else PersonalListingsPage(emptyList(), null)
+                                                productLibraryNextCursor = page.nextCursor
+                                                val refreshed = filterNewPersonalProducts(
+                                                    mergeLocalPendingListings(page.rows, local), cutoffMillis
+                                                )
+                                                remoteListings = refreshed
+                                                withContext(Dispatchers.IO) {
+                                                    savePersonalProductsCache(context, selectedStoreId, "new", refreshed)
+                                                }
+                                                productLibraryMessage = when {
+                                                    refreshed.isEmpty() && deviceToken.isNullOrBlank() ->
+                                                        "لا توجد اكتشافات جديدة محلية منذ آخر بحث. اربط الخادم لمزامنة النتائج المؤكدة."
+                                                    refreshed.isEmpty() ->
+                                                        "تم تحديث القائمة: لا توجد منتجات جديدة في آخر بحث. المنتجات القديمة بقيت في «النشطة»."
+                                                    deviceToken.isNullOrBlank() ->
+                                                        "تم تحديث القائمة من نتائج الهاتف المحلية فقط؛ لم تُعرض المنتجات القديمة."
+                                                    else ->
+                                                        "تم تحديث القائمة من آخر بحث فقط؛ أُزيلت النتائج القديمة وبقيت المنتجات الجديدة."
+                                                }
+                                            } catch (error: Exception) {
+                                                productLibraryMessage = "تعذر تحديث قائمة الجديدة: " + (error.message ?: "خطأ")
+                                            } finally { productLibraryBusy = false }
+                                        }
+                                    },
+                                    enabled = !productLibraryBusy,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(if (productLibraryBusy) "جارٍ تحديث قائمة الجديدة…" else "تحديث قائمة الجديدة من آخر بحث")
+                                }
                                 Text(productLibraryMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 if (deviceToken.isNullOrBlank()) Text("اربط الجهاز بالخادم لمزامنة الأرشيف وسجل الأسعار بين الهاتف وتيليجرام. تبقى نتائج الفحص المحلي ظاهرة هنا.", color = Orange, style = MaterialTheme.typography.labelSmall)
                                 val newCutoffMillis = productLibraryNewSinceMillis.takeIf { it > 0L } ?: 0L
@@ -2513,8 +2565,15 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     catch (error: Exception) { updateMessage = "تعذر التثبيت: " + error.message }
                                 }, modifier = Modifier.fillMaxWidth()) { Text("تثبيت التحديث") }
                                 Text(updateMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
-                                OutlinedButton(onClick = { showLogsSheet = true }, modifier = Modifier.fillMaxWidth()) {
-                                    Text("سجل الأخطاء وخطوات الفحص (" + (browserLogs.size + scannerDiagnosticLogs.size) + ")")
+                                val errorLogCount = diagnosticErrorCount(browserLogs, scannerDiagnosticLogs)
+                                val appStepCount = (browserLogs.size + scannerDiagnosticLogs.size - errorLogCount).coerceAtLeast(0)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(onClick = { showLogsSheet = true }, modifier = Modifier.weight(1f)) {
+                                        Text("سجل الأخطاء ($errorLogCount)")
+                                    }
+                                    OutlinedButton(onClick = { showAppStepsSheet = true }, modifier = Modifier.weight(1f)) {
+                                        Text("خطوات التطبيق ($appStepCount)")
+                                    }
                                 }
                                 serverEvents.take(15).forEach { event -> PersonalProductActivityEvent(event) }
                             }
