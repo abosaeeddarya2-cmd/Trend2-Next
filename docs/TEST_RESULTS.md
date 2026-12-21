@@ -1,4 +1,30 @@
-# Test results — 2026-12-20 (Europe/Istanbul)
+# Test results — 2026-12-21 (Europe/Istanbul)
+
+## Latest stacked PR build — run 50843491741
+
+- Branch/PR layering: PR #2 `fix/saved-link-scan-retry-cycle` → PR #3 `fix/2026-12-21-offers-history-images-notifications`.
+- Tested merge commit: `2223c4159a6a6a8481c67da297b638718d175d61`; parents are PR #2 head `075792aedba3ae54c65446827cca71080b54ef8c` and PR #3 head `b1f8b273fd37b988c25260da9f30f7431dbf6116`.
+- Node + Worker tests: 116/116 PASS, 0 failures.
+- SQLite migration/constraint verification: PASS, including v7→v8→v9 and personal product/history, alert, quota, cursor, device-command/status, lease, outbox and Telegram dedupe checks.
+- Android static contracts: 190/190 PASS.
+- Control Center contracts: 91/91 PASS.
+- Operations/deployment configuration check: PASS.
+- Android Gradle `:app:testDebugUnitTest :app:assembleDebug`: BUILD SUCCESSFUL.
+- APK: `com.trend2.app`, versionName `0.2.2`, versionCode `4`; APK Signature Scheme v2 PASS; SHA-256 generated.
+- APK SHA-256: `06e40780098acc29bc28e4efb759f932003c06fe5bf0e07651a33e7e846a2f53`.
+- Workflow: https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/50843491741 — all three jobs succeeded.
+- Artifacts: APK `17456372025`; source `17457095101`; Worker/server `17455607519`.
+
+### External gates still NOT RUN
+
+- Physical handset installation, UI/touch, overlay, rotation, renderer recovery, WebView live Trendyol DOM, pairing round-trip, document-picker backup/restore, battery/Doze and long-run tests.
+- Cloudflare Staging deploy, remote D1 migration, queue operation and secret/binding configuration.
+- Live Telegram WebApp authentication, webhook registration, pairing, commands and delivery.
+- Production retailer crawling, scheduled/24×7 background scan and additional store adapters.
+
+The APK is a CI Debug build, not a persistent release-signed production APK. Android build/signature success does not prove physical-device behavior or live service operation. Do not remove an existing `com.trend2.app` installation until its local data is exported; a CI-generated debug key may differ from the existing install's key.
+
+---
 
 ## Latest feature-branch GitHub Actions run
 
