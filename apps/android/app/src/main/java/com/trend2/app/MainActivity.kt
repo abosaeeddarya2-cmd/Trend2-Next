@@ -232,6 +232,7 @@ private fun Trend2Browser() {
     val scannerScript = remember(context) {
         runCatching { context.assets.open("scanner/trendyol-runner.js").bufferedReader().use { it.readText() } }.getOrDefault("")
     }
+    val browserConsoleDeduper = remember { BrowserConsoleDeduper() }
     val pendingScannerUploads = remember { AtomicInteger(0) }
     fun recordBrowserEvent(message: String) {
         browserLogs = saveBrowserLog(context, browserLogs, message)
@@ -1217,11 +1218,13 @@ private fun Trend2Browser() {
                         android.webkit.ConsoleMessage.MessageLevel.ERROR,
                         android.webkit.ConsoleMessage.MessageLevel.WARNING
                     )) {
-                    recordBrowserEvent(
-                        "WebView " + consoleMessage.messageLevel() + ": " +
-                            consoleMessage.message().take(400) + " · " +
-                            consoleMessage.sourceId().take(180) + ":" + consoleMessage.lineNumber()
-                    )
+                    val level = consoleMessage.messageLevel().name
+                    browserConsoleDeduper.next(
+                        level = level,
+                        message = consoleMessage.message(),
+                        source = consoleMessage.sourceId(),
+                        line = consoleMessage.lineNumber()
+                    )?.let(::recordBrowserEvent)
                 }
                 return true
             }
@@ -2335,6 +2338,33 @@ private fun desktopUserAgent(context: Context): String {
     val defaultAgent = WebSettings.getDefaultUserAgent(context)
     val chromeVersion = Regex("Chrome/([0-9.]+)").find(defaultAgent)?.groupValues?.getOrNull(1) ?: "120.0.0.0"
     return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeVersion Safari/537.36"
+}
+
+private class BrowserConsoleDeduper(
+    private val suppressionWindowMs: Long = 8_000L,
+    private val maxEntries: Int = 256
+) {
+    private data class Entry(var lastLoggedAt: Long, var suppressed: Int)
+    private val entries = LinkedHashMap<String, Entry>()
+
+    @Synchronized
+    fun next(level: String, message: String, source: String, line: Int, nowMs: Long = System.currentTimeMillis()): String? {
+        val safeMessage = message.replace(Regex("\\s+"), " ").trim().take(400)
+        val safeSource = source.take(180)
+        val key = "$level|$safeSource|$line|$safeMessage"
+        val prior = entries[key]
+        if (prior != null && nowMs - prior.lastLoggedAt in 0..suppressionWindowMs) {
+            prior.suppressed += 1
+            val reportEvery = if (level.equals("ERROR", ignoreCase = true)) 10 else 25
+            if (prior.suppressed % reportEvery != 0) return null
+            return "WebView $level: تكرر التحذير نفسه ${prior.suppressed} مرة خلال ${suppressionWindowMs / 1000} ثوانٍ · $safeSource:$line"
+        }
+        val repeats = prior?.suppressed ?: 0
+        entries[key] = Entry(nowMs, 0)
+        while (entries.size > maxEntries) entries.remove(entries.keys.first())
+        val repeatNote = if (repeats > 0) " · تكرر سابقًا $repeats مرة" else ""
+        return "WebView $level: $safeMessage$repeatNote · $safeSource:$line"
+    }
 }
 
 private fun safeHostLabel(url: String): String = try {
