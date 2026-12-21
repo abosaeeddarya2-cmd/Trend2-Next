@@ -11,6 +11,19 @@ class PersonalProductFiltersTest {
     private val cutoff = Instant.parse("2026-12-21T18:00:00Z").toEpochMilli()
 
     @Test
+    fun reopeningNewOffersReusesTheLastPersistedSearchEpoch() {
+        val lastSearchStartedAt = Instant.parse("2026-12-22T00:30:00Z").toEpochMilli()
+        val reopenedLater = Instant.parse("2026-12-22T01:45:00Z").toEpochMilli()
+
+        assertEquals(lastSearchStartedAt,
+            resolveNewProductEpoch(currentEpochMillis = 0L, persistedEpochMillis = lastSearchStartedAt, nowMillis = reopenedLater))
+        assertEquals(lastSearchStartedAt,
+            resolveNewProductEpoch(currentEpochMillis = lastSearchStartedAt, persistedEpochMillis = lastSearchStartedAt, nowMillis = reopenedLater))
+        assertEquals(reopenedLater,
+            resolveNewProductEpoch(currentEpochMillis = 0L, persistedEpochMillis = 0L, nowMillis = reopenedLater))
+    }
+
+    @Test
     fun includesOnlyProductsDiscoveredInsideTheSelectedWindow() {
         assertTrue(isNewPersonalProduct("2026-12-21T18:00:00Z", "", cutoff))
         assertTrue(isNewPersonalProduct("2026-12-21T21:00:00+03:00", "", cutoff))

@@ -28,6 +28,12 @@ internal fun parsePersonalProductTimestampMillis(value: String): Long? {
         }.getOrNull()
 }
 
+/** Reuses the last persisted search epoch when the New Offers tab is reopened. */
+internal fun resolveNewProductEpoch(currentEpochMillis: Long, persistedEpochMillis: Long, nowMillis: Long): Long =
+    currentEpochMillis.takeIf { it > 0L }
+        ?: persistedEpochMillis.takeIf { it > 0L }
+        ?: nowMillis.coerceAtLeast(1L)
+
 /**
  * "New" includes a never-before-seen product and a genuine second-cycle price drop.
  * A price update by itself (including a rise) is deliberately not enough.
