@@ -432,6 +432,56 @@ test('personal product library keeps owner state and price history when a produc
   assert.equal((await updateResponse.json()).status, 'archived');
 });
 
+test('personal product and history APIs preserve cursor pagination metadata', async () => {
+  const { repository, call } = setup();
+  const listingCursor = 'next-listing-cursor';
+  const historyCursor = 'next-history-cursor';
+  repository.listPersonalListings = async (owner, options) => {
+    assert.equal(owner, '100');
+    assert.deepEqual(options, {
+      storeId: null, status: 'all', favorite: null, limit: '1', cursor: 'listing-cursor-in',
+    });
+    const rows = [{ listingKey: 'offer-1' }];
+    Object.defineProperty(rows, 'nextCursor', { value: listingCursor, enumerable: false });
+    return rows;
+  };
+  const listingResponse = await call('/api/v1/my-products?status=all&limit=1&cursor=listing-cursor-in');
+  assert.equal(listingResponse.status, 200);
+  const listingBody = await listingResponse.json();
+  assert.equal(listingBody.listings.length, 1);
+  assert.equal(listingBody.nextCursor, listingCursor);
+
+  repository.getPersonalPriceHistory = async (owner, key, options) => {
+    assert.equal(owner, '100');
+    assert.equal(key, 'storeId=trendyol&listingId=1');
+    assert.deepEqual(options, { days: '90', limit: '1', cursor: 'history-cursor-in' });
+    const rows = [{ observationId: 'obs-1', priceMinor: 9000 }];
+    Object.defineProperty(rows, 'nextCursor', { value: historyCursor, enumerable: false });
+    return rows;
+  };
+  const historyResponse = await call(
+    '/api/v1/my-products/' + encodeURIComponent('storeId=trendyol&listingId=1') +
+      '/history?days=90&limit=1&cursor=history-cursor-in'
+  );
+  assert.equal(historyResponse.status, 200);
+  const historyBody = await historyResponse.json();
+  assert.equal(historyBody.history.length, 1);
+  assert.equal(historyBody.nextCursor, historyCursor);
+});
+
+test('personal product API returns a clear client error for malformed pagination cursors', async () => {
+  const { repository, call } = setup();
+  repository.listPersonalListings = async () => { throw new Error('PERSONAL_LISTING_CURSOR_INVALID'); };
+  const listing = await call('/api/v1/my-products?status=all&cursor=bad');
+  assert.equal(listing.status, 400);
+  assert.equal((await listing.json()).error, 'PERSONAL_LISTING_CURSOR_INVALID');
+
+  repository.getPersonalPriceHistory = async () => { throw new Error('PERSONAL_HISTORY_CURSOR_INVALID'); };
+  const history = await call('/api/v1/my-products/offer-1/history?cursor=bad');
+  assert.equal(history.status, 400);
+  assert.equal((await history.json()).error, 'PERSONAL_HISTORY_CURSOR_INVALID');
+});
+
 test('personal product API validates the favorite filter and can disable one product alert', async () => {
   const { repository, call } = setup();
   repository.listPersonalListings = async (owner, options) => {

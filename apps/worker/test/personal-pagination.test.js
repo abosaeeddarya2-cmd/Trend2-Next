@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { D1StoreRepository } from '../src/repository.js';
+
+function decodeCursor(value) {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(normalized + '='.repeat((4 - normalized.length % 4) % 4));
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(binary, (character) => character.charCodeAt(0))));
+}
+
+test('personal library uses a stable owner-scoped keyset cursor and bounded page size', async () => {
+  let capturedSql = '';
+  let capturedBinds = [];
+  const rows = [
+    { listing_key: 'offer-a', store_id: 'trendyol', listing_id: '1', is_favorite: 1, last_seen_at: '2026-12-21T11:00:00.000Z' },
+    { listing_key: 'offer-b', store_id: 'trendyol', listing_id: '2', is_favorite: 1, last_seen_at: '2026-12-21T10:00:00.000Z' },
+    { listing_key: 'offer-c', store_id: 'trendyol', listing_id: '3', is_favorite: 0, last_seen_at: '2026-12-21T09:00:00.000Z' },
+  ];
+  const db = {
+    prepare(sql) {
+      capturedSql = sql;
+      return { bind(...values) { capturedBinds = values; return { async all() { return { results: rows }; } }; } };
+    },
+  };
+  const repository = new D1StoreRepository(db);
+  const page = await repository.listPersonalListings('owner-7', { status: 'all', limit: 2 });
+  assert.equal(page.length, 2);
+  assert.equal(capturedBinds[0], 'owner-7');
+  assert.match(capturedSql, /ORDER BY ps\.is_favorite DESC,l\.last_seen_at DESC,l\.listing_key ASC LIMIT \?/);
+  assert.equal(capturedBinds.at(-1), 3);
+  const cursor = decodeCursor(page.nextCursor);
+  assert.deepEqual(cursor, { favorite: 1, lastSeenAt: '2026-12-21T10:00:00.000Z', listingKey: 'offer-b' });
+
+  rows.splice(0, rows.length, { ...rows[2] });
+  await repository.listPersonalListings('owner-7', { status: 'all', limit: 2, cursor: page.nextCursor });
+  assert.match(capturedSql, /ps\.is_favorite < \? OR \(ps\.is_favorite = \?/);
+  assert.deepEqual(capturedBinds.slice(1, 6), [
+    cursor.favorite, cursor.favorite, cursor.lastSeenAt, cursor.lastSeenAt, cursor.listingKey,
+  ]);
+  assert.equal(capturedBinds.at(-1), 3);
+});
+
+test('personal library rejects malformed cursor tokens before querying the database', async () => {
+  let prepared = false;
+  const repository = new D1StoreRepository({
+    prepare() { prepared = true; throw new Error('SHOULD_NOT_QUERY'); },
+  });
+  await assert.rejects(
+    () => repository.listPersonalListings('owner-7', { cursor: 'not a cursor' }),
+    /PERSONAL_LISTING_CURSOR_INVALID/
+  );
+  assert.equal(prepared, false);
+});
+
+test('personal price history uses owner checks and stable keyset pagination', async () => {
+  let calls = 0;
+  let capturedSql = '';
+  let capturedBinds = [];
+  const db = {
+    prepare(sql) {
+      calls += 1;
+      capturedSql = sql;
+      return {
+        bind(...values) {
+          capturedBinds = values;
+          return {
+            async first() { return { owned: 1 }; },
+            async all() {
+              return { results: [
+                { observation_id: 'obs-1', observed_at: '2026-12-20T10:00:00.000Z', price_minor: 10000, currency: 'TRY', confirmed: 1 },
+                { observation_id: 'obs-2', observed_at: '2026-12-20T11:00:00.000Z', price_minor: 9000, currency: 'TRY', confirmed: 1 },
+              ] };
+            },
+          };
+        },
+      };
+    },
+  };
+  const repository = new D1StoreRepository(db);
+  const page = await repository.getPersonalPriceHistory('owner-7', 'offer-x', { days: 3650, limit: 1 });
+  assert.equal(calls, 2);
+  assert.equal(page.length, 1);
+  assert.equal(capturedBinds.at(-1), 2);
+  const cursor = decodeCursor(page.nextCursor);
+  assert.deepEqual(cursor, { observedAt: '2026-12-20T10:00:00.000Z', observationId: 'obs-1' });
+
+  await repository.getPersonalPriceHistory('owner-7', 'offer-x', { days: 3650, limit: 1, cursor: page.nextCursor });
+  assert.match(capturedSql, /observed_at > \? OR \(observed_at = \? AND observation_id > \?\)/);
+  assert.deepEqual(capturedBinds.slice(2, 5), [cursor.observedAt, cursor.observedAt, cursor.observationId]);
+});
+
