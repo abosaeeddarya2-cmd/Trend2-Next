@@ -10,6 +10,9 @@
   var nativeRemoveAttribute = Element.prototype.removeAttribute;
   var nativeSetAttributeNS = Element.prototype.setAttributeNS;
   var releasedImages = 0;
+  var deferredSourceCount = 0;
+  var releasedSourceCount = 0;
+  var cardSourceCount = 0;
   var MAX_RELEASED_IMAGES = 500;
 
   function isImage(node) {
@@ -65,6 +68,7 @@
       // as well as in the WeakMap. This lets the adoption/release path recover it even
       // when the DOM wrapper is recreated by the browser.
       nativeSetAttribute.call(node, 'data-t2-gate-srcset', text);
+      if (source) deferredSourceCount++;
       nativeRemoveAttribute.call(node, 'srcset');
     }
     return true;
@@ -252,6 +256,7 @@
       // without relying on a particular nesting shape for <picture> elements.
       var sources = [];
       try { sources = Array.from(card.querySelectorAll('source')); } catch (_) {}
+      cardSourceCount += sources.length;
       for (var sourceIndex = 0; sourceIndex < sources.length && sourceIndex < 8; sourceIndex++) {
         var sourceNode = sources[sourceIndex];
         adopt(sourceNode);
@@ -259,6 +264,7 @@
         if (sourceState && !sourceState.released) {
           sourceState.released = true;
           if (sourceState.hasSrcset) nativeSetAttribute.call(sourceNode, 'srcset', sourceState.srcset);
+          releasedSourceCount++;
         }
       }
       if (releaseImage(image)) released++;
@@ -270,6 +276,6 @@
     version: 1,
     releaseImage: releaseImage,
     releaseCard: releaseCard,
-    getStats: function () { return { releasedImages: releasedImages, maxReleasedImages: MAX_RELEASED_IMAGES }; }
+    getStats: function () { return { releasedImages: releasedImages, maxReleasedImages: MAX_RELEASED_IMAGES, deferredSourceCount: deferredSourceCount, releasedSourceCount: releasedSourceCount, cardSourceCount: cardSourceCount }; }
   });
 }());
