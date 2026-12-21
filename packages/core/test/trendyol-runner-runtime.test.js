@@ -144,3 +144,59 @@ test('scans more than 100 products in one visible-page session',async()=>{
  assert.equal(e.batches.length,13);
 });
 test('pauses hidden WebView then resumes pending extraction',async()=>{let e,hidden=false;e=env(new N('body').append(card('987654321',false)),()=>{if(hidden)return;hidden=true;e.visibility('hidden');setTimeout(()=>e.visibility('visible'),850);});assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:120000}).ok,true);await new Promise(r=>setTimeout(r,600));const s=e.window.Trend2TrendyolScanner.snapshot();assert.equal(s.running,true);assert.equal(s.paused,true);assert.equal(s.pauseReason,'PAGE_HIDDEN');const r=await done(e);assert.equal(r.reason,'SCROLL_BUDGET_REACHED');assert.equal(r.attempted,5);assert.equal(r.pendingRetry,0);assert.equal(r.priceNotFound,1);assert.equal(r.extracted,0);assert.ok(e.events.some(x=>x.type==='paused'&&x.pauseReason==='PAGE_HIDDEN'));assert.ok(e.events.some(x=>x.type==='resumed'));});
+
+
+test('finds renamed Trendyol product cards without counting hidden nested product links',async()=>{
+ const root=new N('body');
+ const wrapper=card('765432188',true,82,20000,100000);
+ wrapper.className='campaign-product-shell';
+ const hiddenRail=wrapper.append(new N('div',{class:'hidden-recommendations'}));
+ hiddenRail.hidden=true;
+ hiddenRail.append(new N('a',{href:'https://www.trendyol.com/recommended-p-765432189'}));
+ root.append(wrapper);
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000}).ok,true);
+ const result=await done(e);
+ assert.equal(result.extracted,1);
+ assert.equal(result.cardNotFound,0);
+ assert.equal(e.batches.flatMap(x=>x.items)[0].advertisedDiscountPercent,82);
+});
+
+test('recognizes a product anchor that is itself the card wrapper',async()=>{
+ const root=new N('body');
+ const anchor=new N('a',{href:'https://www.trendyol.com/ornek-p-765432187',class:'product-card'});
+ anchor.append(new N('img',{src:'https://cdn.dsmcdn.com/product.jpg'}));
+ anchor.append(new N('span',{class:'prdct-desc-cntnr-name'},'Ürün başlığı'));
+ anchor.append(new N('div',{class:'prc-box-dscntd'},'200 TL'));
+ anchor.append(new N('div',{class:'prc-box-orgnl'},'1.000 TL'));
+ anchor.append(new N('span',{class:'discount-label'},'-%80'));
+ root.append(anchor);
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000}).ok,true);
+ const result=await done(e);
+ assert.equal(result.extracted,1);
+ assert.equal(e.batches.flatMap(x=>x.items)[0].listingId,'765432187');
+ assert.equal(e.batches.flatMap(x=>x.items)[0].advertisedDiscountPercent,80);
+});
+
+test('flushes a partial batch of fewer than ten items before scrolling',async()=>{
+ const root=new N('body');
+ for(let i=0;i<8;i++) root.append(card(String(765432170+i),true,80,20000,100000));
+ let e;
+ let batchesAtFirstScroll=-1;
+ e=env(root,()=>{if(batchesAtFirstScroll<0)batchesAtFirstScroll=e.batches.length;});
+ assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000}).ok,true);
+ await new Promise(resolve=>setTimeout(resolve,100));
+ assert.ok(batchesAtFirstScroll>0,'the 8 discovered products must be submitted before the first scroll');
+ assert.equal(e.batches[0].items.length,8);
+ const result=await done(e);
+ assert.equal(result.stored,8);
+});
+
+test('reads a 70–99 percent badge from title text beside a long product name',()=>{
+ const wrapper=card('765432166',true,null);
+ wrapper.className='campaign-product-shell';
+ wrapper.append(new N('span',{class:'product-title-extra',title:'خصم خاص -%97'},'اسم منتج طويل مع وصف إضافي'));
+ const e=env(new N('body'));
+ assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(wrapper),97);
+});
