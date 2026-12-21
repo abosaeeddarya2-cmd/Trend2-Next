@@ -89,7 +89,7 @@ private class Trend2NativeScannerBridge(
     }
     @JavascriptInterface
     fun onEvent(payload: String) {
-        if (payload.length > 2048) return
+        if (payload.length > 8192) return
         try { onEvent.invoke(payload) } catch (_: Exception) { }
     }
 }
@@ -1190,7 +1190,21 @@ private fun Trend2Browser() {
                                 return uri.scheme != "https"
                             }
                         }
-                        webChromeClient = WebChromeClient()
+                        webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
+                if (consoleMessage != null && consoleMessage.messageLevel() in setOf(
+                        android.webkit.ConsoleMessage.MessageLevel.ERROR,
+                        android.webkit.ConsoleMessage.MessageLevel.WARNING
+                    )) {
+                    recordBrowserEvent(
+                        "WebView " + consoleMessage.messageLevel() + ": " +
+                            consoleMessage.message().take(400) + " · " +
+                            consoleMessage.sourceId().take(180) + ":" + consoleMessage.lineNumber()
+                    )
+                }
+                return true
+            }
+        }
                         addJavascriptInterface(scannerBridge, "Trend2NativeScanner")
                         loadUrl(currentUrl)
                         webView = this
@@ -2215,24 +2229,20 @@ private fun clearScannerDiagnosticLogs(context: Context) {
 private fun buildDiagnosticExport(browserLogs: List<String>, scannerEvents: List<String>, pageUrl: String): String {
     val generatedAt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US)
         .format(java.util.Date())
-    return buildString {
-        appendLine("Trend2-Next — Diagnostic report")
-        appendLine("Generated: $generatedAt")
-        appendLine("Current page: \${pageUrl.take(500)}")
-        appendLine("App package: com.trend2.app")
-        appendLine("Browser/application events: \${browserLogs.size}")
-        appendLine("Scanner events: \${scannerEvents.size}")
-        appendLine()
-        appendLine("=== BROWSER / APPLICATION EVENTS (oldest to newest) ===")
-        browserLogs.forEach { appendLine(it) }
-        appendLine()
-        appendLine("=== SCANNER EVENTS (structured JSON, oldest to newest) ===")
-        scannerEvents.forEachIndexed { index, raw ->
-            appendLine("--- Event \${index + 1} ---")
-            val formatted = runCatching { JSONObject(raw).toString(2) }.getOrDefault(raw)
-            appendLine(formatted)
-        }
+    val structuredEvents = org.json.JSONArray()
+    scannerEvents.forEach { raw ->
+        val row = runCatching { JSONObject(raw) }.getOrElse { JSONObject().put("raw", raw) }
+        structuredEvents.put(row)
     }
+    return JSONObject()
+        .put("format", "trend2-next-diagnostics")
+        .put("schemaVersion", 1)
+        .put("generatedAt", generatedAt)
+        .put("appPackage", "com.trend2.app")
+        .put("pageUrl", pageUrl.take(500))
+        .put("browserApplicationEvents", org.json.JSONArray(browserLogs))
+        .put("scannerEvents", structuredEvents)
+        .toString(2)
 }
 
 @Composable
@@ -2298,7 +2308,7 @@ private fun BrowserLogsSheet(
             "يحفظ أحداث المتصفح والتطبيق وماسح Trendyol: بدء الفحص، التمرير، إعادة المحاولة، سبب رفض كل بطاقة، بيانات تشخيص DOM، حفظ الدفعات وأخطاء الخادم. التقرير محلي على الهاتف.",
             color = Muted, style = MaterialTheme.typography.bodySmall
         )
-        Text("أحداث التطبيق والمتصفح: \${logs.size} · أحداث الماسح: \${scannerEvents.size}", color = Orange, style = MaterialTheme.typography.labelSmall)
+        Text("أحداث التطبيق والمتصفح: " + logs.size + " · أحداث الماسح: " + scannerEvents.size, color = Orange, style = MaterialTheme.typography.labelSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             Button(onClick = onCopy, modifier = Modifier.weight(1f)) { Text("نسخ التقرير") }
             OutlinedButton(onClick = onExport, modifier = Modifier.weight(1f)) { Text("تحميل JSON") }
