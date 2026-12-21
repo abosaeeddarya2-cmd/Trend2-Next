@@ -23,6 +23,7 @@ product_cache = Path("apps/android/app/src/main/java/com/trend2/app/PersonalProd
 room_store = Path("apps/android/app/src/main/java/com/trend2/app/RoomLocalDataStore.kt").read_text(encoding="utf-8")
 outbox_worker = Path("apps/android/app/src/main/java/com/trend2/app/ScanOutboxWorker.kt").read_text(encoding="utf-8")
 outbox_scheduler = Path("apps/android/app/src/main/java/com/trend2/app/ScanOutboxScheduler.kt").read_text(encoding="utf-8")
+notification_worker = Path("apps/android/app/src/main/java/com/trend2/app/PersonalProductNotificationWorker.kt").read_text(encoding="utf-8")
 widget_info = Path("apps/android/app/src/main/res/xml/trend2_products_widget_info.xml").read_text(encoding="utf-8")
 wrangler = Path("apps/worker/wrangler.toml").read_text(encoding="utf-8")
 checks = {
@@ -85,7 +86,7 @@ checks = {
     "android_bulk_links_retain_failed_urls_and_matching_labels_after_partial_save": "val failedEntries = mutableListOf<Pair<Int, String>>()" in source and "failedEntries += originalLine to rawUrl" in source and 'failedEntries.joinToString("\\n") { it.second }' in source and "labelLines.getOrNull(line)" in source,
     "android_bulk_links_keep_original_line_indexes_for_labels_and_errors": "SavedLinkInputParser.parse(bulkLinkUrls, bulkLinkLabels)" in source and "val originalLine = entry.lineIndex" in source and "entry.label" in source and "labels.getOrNull(index)" in link_parser and "labelLines.getOrNull(line)" in source,
     "android_pairing_token_vault_reports_durable_write": "fun save(token: String): Boolean" in source and 'putString("token", Base64.encodeToString(combined, Base64.NO_WRAP)).commit()' in source,
-    "android_offline_and_server_results_merge_without_duplicates": "mergeLocalPendingListings(remote, local)" in source and "if (id.isNotBlank() && !merged.containsKey(id))" in source,
+    "android_offline_and_server_results_merge_by_offer_identity_without_duplicates": "mergeLocalPendingListings(remote, local)" in source and 'item.optString("listingKey")' in source and "compareByDescending<JSONObject>" in source,
     "android_offline_scan_results_are_visible_without_server": "loadLocalPendingListings(context, selectedStoreId)" in source and "enabled = true, modifier = Modifier.fillMaxWidth()) { Text(\"تحديث النتائج المحلية / الخادم\") }" in source and "localPending" in source and "pendingBatches(250)" in source,
     "android_pairing_sync_does_not_race_startup_sync": "pairingSyncToken" in source and "deviceToken != pairingSyncToken" in source and "deviceToken == pairingSyncToken" in source,
     "android_links_section_has_explicit_store_picker": 'Text("اختيار المتجر: " + selectedStore.name)' in source and "showStoresSheet = true" in source,
@@ -214,6 +215,14 @@ checks = {
     "android_outbox_retry_persists_error_and_attempt_count": "recordBatchFailure" in outbox_worker and "attempts = attempts + 1" in room_store,
     "android_idempotent_duplicate_batch_is_treated_as_acknowledged": "duplicateBatch means the server already processed" in outbox_worker and "if (rejected > 0) local.markBatchRejected" in outbox_worker,
     "android_personal_cache_is_not_truncated_to_fixed_total_rows": "rows.take(" not in product_cache and "MAX_ROWS" not in product_cache and "LIMIT :limit OFFSET :offset" in room_store,
+    "android_room_offer_identity_uses_server_canonical_key": 'primaryKeys = ["storeId", "listingKey"]' in room_store and "sellerKey" in room_store and "variantKey" in room_store and "priceBasis" in room_store and "Migration(1, 2)" in room_store,
+    "android_room_history_migration_rebuilds_without_room_default_mismatch": "local_price_history_v2" in room_store and 'ALTER TABLE local_price_history ADD COLUMN' not in room_store,
+    "android_legacy_import_quarantines_invalid_json_before_deleting_preferences": "LEGACY_PENDING_ARRAY_MALFORMED" in room_store and "LEGACY_PERSONAL_CACHE_ARRAY_MALFORMED" in room_store and "parseArray(raw: String?): JSONArray?" in room_store,
+    "android_product_library_supports_cursor_pages_and_new_all_modes": "fetchPersonalListingsPage" in source and "productLibraryNextCursor" in source and "تحميل المزيد من المنتجات" in source and '"new" to "الجديدة"' in source and '"all" to "الكل"' in source,
+    "android_price_history_supports_cursor_pages": "fetchPersonalPriceHistoryPage" in source and "productHistoryNextCursor" in source and "تحميل المزيد من السجل" in source,
+    "android_product_images_are_host_allowlisted_bounded_and_downsampled": "loadSafeProductThumbnail" in source and "instanceFollowRedirects = false" in source and "2 * 1024 * 1024" in source and "inSampleSize *= 2" in source and "LruCache<String, Bitmap>(8 * 1024 * 1024)" in source,
+    "android_personal_notifications_use_permission_and_periodic_work": "POST_NOTIFICATIONS" in manifest and "ensureNotificationChecks(this)" in source and "PersonalProductNotificationWorker" in notification_worker and "15, TimeUnit.MINUTES" in outbox_scheduler,
+    "android_notifications_only_trigger_on_new_discovery_or_price_transition": "latestPriceChangedAt" in notification_worker and "latest_price_changed_at" in Path("apps/worker/src/repository.js").read_text(encoding="utf-8") and "lastSeenAt" not in notification_worker,
 }
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():
