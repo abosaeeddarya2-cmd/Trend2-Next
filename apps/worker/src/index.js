@@ -635,7 +635,10 @@ export function createHandler({ repository, authorize }) {
           }
           discoveredAfter = new Date(discoveredAfterMs).toISOString();
         }
-        const options = { storeId, status, favorite, discoveredAfter, limit: url.searchParams.get('limit') };
+        // Preserve the original options contract for every non-new-products request.
+        // The optional discovery cutoff is attached only when the caller explicitly uses it.
+        const options = { storeId, status, favorite, limit: url.searchParams.get('limit') };
+        if (discoveredAfter != null) options.discoveredAfter = discoveredAfter;
         if (url.searchParams.has('cursor')) options.cursor = url.searchParams.get('cursor');
         let listings;
         try { listings = await repository.listPersonalListings(actor.userId, options); }
