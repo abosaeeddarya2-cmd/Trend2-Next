@@ -394,3 +394,5 @@
 
 
 - CI follow-up: the PR-focused runner contract had an outdated assertion expecting 10 scroll steps / 120 seconds, while the current scanner and existing requirements intentionally use a bounded maximum of 50 scroll steps / 10 minutes. Updated only that stale contract to assert the actual current bounds; no scanner runtime behavior or total-product cap was changed.
+
+- Offline behavior refinement: after each durable Room scan-batch insert, the `الجديدة` tab now refreshes immediately from local Room rows filtered by the persisted current scan epoch, before any server acknowledgement. Earlier local rows remain excluded. This keeps first discoveries visible even when the phone has no live server connection.
