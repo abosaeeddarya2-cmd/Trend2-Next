@@ -128,6 +128,7 @@ checks = {
     "app_update_preserves_application_id": 'applicationId = "com.trend2.app"' in build,
     "android_manifest_uses_adaptive_trend2_launcher_icon": 'android:icon="@mipmap/ic_launcher"' in manifest and 'android:roundIcon="@mipmap/ic_launcher_round"' in manifest and "<adaptive-icon" in launcher_icon,
     "android_launcher_icon_has_trend2_cart_and_discount_art": 'android:strokeColor="#FFFFFF"' in launcher_foreground and 'android:fillColor="#FF8A36"' in launcher_foreground and "trend2_next_icon_background" in launcher_icon and "gradient" in launcher_background,
+    "android_default_version_is_newer_than_previous_delivery": "?: 7" in build and '?: "0.2.5"' in build,
     "app_update_increments_version_code_by_release_input": 'APP_VERSION_CODE' in build and 'APP_VERSION_NAME' in build,
     "app_update_route_runs_before_static_asset_fallback": '"/app-updates/*"' in wrangler and 'run_worker_first' in wrangler,
     "panel_width_can_shrink_below_legacy_minimum": 'getFloat("widthDp", 320f).coerceIn(190f, 420f)' in source and "minPanelWidthDp = 190f" in source,
