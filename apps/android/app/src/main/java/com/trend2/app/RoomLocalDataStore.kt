@@ -683,6 +683,7 @@ internal class RoomLocalDataStore(context: Context) {
                 .put("url", row.productUrl)
                 .put("imageUrl", row.imageUrl.ifBlank { raw.optString("image_url") })
                 .put("imageUrls", raw.optJSONArray("imageUrls") ?: raw.optJSONArray("images") ?: JSONArray())
+                .put("rawProduct", raw)
                 .put("currentPriceMinor", row.currentPriceMinor)
                 .put("referencePriceMinor", row.referencePriceMinor)
                 .put("previousPriceMinor", if (row.referencePriceMinor > row.currentPriceMinor) row.referencePriceMinor else JSONObject.NULL)
