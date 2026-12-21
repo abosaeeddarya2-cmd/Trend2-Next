@@ -71,6 +71,30 @@ test('product detail mode rejects a page with no identifiable product price scop
  assert.equal(result.otherRejected,1);
  assert.equal(e.batches.length,0);
 });
+test('extracts and prioritizes multiple product image sources without releasing deferred images',()=>{
+ const root=new N('body');
+ const wrapper=card('123456789',true,80,129990,649950);
+ const anchorNode=wrapper.querySelector('a');
+ anchorNode.append(new N('img',{'data-src':'https://cdn.dsmcdn.com/mnresize/128/192/ty1/product/media/tiny.jpg'}));
+ root.append(wrapper);
+ const e=env(root);
+ const resized='https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/large.webp';
+ const medium='https://cdn.dsmcdn.com/mnresize/400/-/ty1/product/media/medium.jpg';
+ e.window.__TREND2_IMAGE_GATE_V1__={
+   getImageSources(image){return image===anchorNode.querySelector('img')
+     ? ['https://cdn.dsmcdn.com/mnresize/128/192/ty1/product/media/tiny.jpg',medium,resized]
+     : [];}
+ };
+ const extracted=e.window.Trend2TrendyolScanner.extractProductCardForTest(
+   root.querySelector('a[href*="-p-"]'),'123456789'
+ );
+ assert.equal(extracted.item.imageUrl,resized);
+ assert.deepEqual(Array.from(extracted.item.imageUrls),[resized,medium,'https://cdn.dsmcdn.com/mnresize/128/192/ty1/product/media/tiny.jpg']);
+ assert.equal(extracted.diagnostic.imageFound,true);
+ assert.equal(extracted.diagnostic.imageSourceCount,3);
+ assert.equal(extracted.diagnostic.imageSourceKind,'resized_cdn');
+});
+
 test('extracts a product from current p-card Trendyol DOM',async()=>{
  const root=new N('body');
  root.append(card());
