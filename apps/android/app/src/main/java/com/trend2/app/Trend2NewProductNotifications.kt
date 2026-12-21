@@ -42,7 +42,7 @@ internal object Trend2NewProductNotifications {
             if (key.isNotBlank()) pending[key] = JSONObject(item.toString())
         }
         val queued = JSONArray()
-        pending.values.takeLast(MAX_PENDING).forEach { queued.put(it) }
+        pending.values.toList().takeLast(MAX_PENDING).forEach { queued.put(it) }
         val recent = runCatching { JSONArray(prefs.getString(RECENTLY_NOTIFIED_KEY, "[]")) }.getOrNull() ?: JSONArray()
         val recentKeys = LinkedHashSet<String>()
         for (index in 0 until recent.length()) recent.optString(index).takeIf { it.isNotBlank() }?.let(recentKeys::add)
@@ -50,7 +50,7 @@ internal object Trend2NewProductNotifications {
             products.optJSONObject(index)?.optString("listingKey")?.takeIf { it.isNotBlank() }?.let(recentKeys::add)
         }
         val recentJson = JSONArray()
-        recentKeys.takeLast(1_000).forEach { recentJson.put(it) }
+        recentKeys.toList().takeLast(1_000).forEach { recentJson.put(it) }
         if (!prefs.edit().putString(PENDING_KEY, queued.toString())
                 .putString(RECENTLY_NOTIFIED_KEY, recentJson.toString()).commit()) return
         flushPending(context)
