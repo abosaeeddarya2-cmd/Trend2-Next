@@ -5,6 +5,7 @@ from pathlib import Path
 source = Path("apps/android/app/src/main/java/com/trend2/app/MainActivity.kt").read_text(encoding="utf-8")
 local_store = Path("apps/android/app/src/main/java/com/trend2/app/LocalFirstStore.kt").read_text(encoding="utf-8")
 scanner = Path("apps/android/app/src/main/assets/scanner/trendyol-runner.js").read_text(encoding="utf-8")
+image_gate = Path("apps/android/app/src/main/assets/scanner/image-gate.js").read_text(encoding="utf-8")
 worker_source = Path("apps/worker/src/index.js").read_text(encoding="utf-8")
 updater = Path("apps/android/app/src/main/java/com/trend2/app/AppUpdater.kt").read_text(encoding="utf-8")
 search_policy = Path("apps/android/app/src/main/java/com/trend2/app/SearchUrlPolicy.kt").read_text(encoding="utf-8")
@@ -38,6 +39,10 @@ checks = {
     "pairing_feedback_is_visible_inside_pairing_sheet": "statusMessage = pairingMessage" in source and "busy = pairingBusy" in source and "فشل الاقتران أو مزامنة المتاجر" in source and "onRetrySync" in source,
     "android_scan_button_starts_visible_trendyol_runner": "window.Trend2TrendyolScanner.start" in source and '"/api/v1/scans/trendyol/batches"' in source and "/api/v1/scans/trendyol/batches" in worker_source,
     "android_scanner_asset_is_loaded_into_trendyol_webview": 'context.assets.open("scanner/trendyol-runner.js")' in source and "view?.evaluateJavascript(scannerScript, null)" in source,
+    "android_trendyol_image_gate_runs_at_document_start": 'context.assets.open("scanner/image-gate.js")' in source and "WebViewCompat.addDocumentStartJavaScript" in source and "WebViewFeature.DOCUMENT_START_SCRIPT" in source,
+    "android_product_images_are_released_only_after_threshold_qualification": "thresholdPassed && state.imageAfterMatch" in scanner and "imageGate.releaseCard(result.card,1)" in scanner and "imageAfterMatch:config.imageAfterMatch !== false" in scanner,
+    "android_image_gate_restricts_deferred_images_to_https_dsmcdn_products": "url.protocol === 'https:'" in image_gate and "host === 'dsmcdn.com' || host.endsWith('.dsmcdn.com')" in image_gate and "MAX_RELEASED_IMAGES = 500" in image_gate,
+    "android_image_after_match_policy_reaches_manual_auto_and_telegram_scan_paths": source.count('put("imageAfterMatch", settings.optBoolean("imageAfterMatch",true))') >= 2 and 'put("imageAfterMatch",settings.optBoolean("imageAfterMatch",true))' in source,
     "android_scanner_requires_visible_trendyol_page_and_stops_on_challenges": "document.visibilityState !== 'visible'" in scanner and "challengeDetected()" in scanner and "PAGE_HIDDEN" in scanner,
     "android_scanner_has_no_total_product_cap_but_keeps_page_time_guards": "state.steps >= state.maxScrollSteps" in scanner and "Math.min(50,maxSteps)" in scanner and "Math.min(600000,duration)" in scanner and "state.maxProducts" not in scanner and 'put("maxProducts", 100)' not in source,
     "android_scanner_deduplicates_product_anchors_and_finds_fallback_cards": "var uniqueAnchors = new Map()" in scanner and "function findProductCard(anchor, expectedId)" in scanner and "uniqueProductIds(node)" in scanner,
