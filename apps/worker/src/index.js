@@ -273,8 +273,9 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
     const listingKey = canonicalListingKey({ storeId: 'trendyol', listingId, sellerKey: identity.sellerKey,
       variantKey: identity.variantKey, condition: identity.condition, currency: identity.currency, priceBasis: identity.priceBasis });
     const parserVersion = 'trend2-visible-dom-0.1.0';
-    const imageUrl = qualification.qualified && store.settings.imageAfterMatch === true
-      ? safeTrendyolImageUrl(identity.imageUrl) : null;
+    // Persist the validated image URL for the Android personal library, history and notifications.
+    // The app loads the image lazily; this does not download it during scanning.
+    const imageUrl = safeTrendyolImageUrl(identity.imageUrl);
     const evidenceHash = await sha256Hex(JSON.stringify(evidence));
     const observationId = await sha256Hex(body.sessionId + '|' + listingKey + '|' + evidence.observedAt + '|' + identity.currentPriceMinor);
     rows.push({ listingKey, storeId: 'trendyol', listingId, sellerKey: identity.sellerKey, variantKey: identity.variantKey,
@@ -374,7 +375,11 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
   await repository.recordEvent({ actorId: actor.userId, component: 'scanner', eventType: 'trendyol.visible_batch.persisted',
     details: { sessionId: body.sessionId, received: body.items.length, extractedCount: Number(body.extractedCount) || 0,
       stored: rows.length, observationsInserted: persisted.observationsInserted, qualified: deals.length, enqueued, queuePending,
-      quietHoursSuppressed: suppressed, alertCycleSuppressed: cycleSuppressed, rejected: rejected.slice(0, 25), rejectedCount: rejected.length, parseDiagnostics } });
+      quietHoursSuppressed: suppressed, alertCycleSuppressed: cycleSuppressed, rejected: rejected.slice(0, 25), rejectedCount: rejected.length, parseDiagnostics,
+      products: rows.slice(0, 4).map((row) => ({ listingKey: row.listingKey, title: String(row.title || '').slice(0, 90),
+        imageUrl: row.imageUrl ? String(row.imageUrl).slice(0, 512) : null, productUrl: row.productUrl,
+        currentPriceMinor: row.currentPriceMinor, referencePriceMinor: row.evidence?.referencePriceMinor ?? null,
+        advertisedDiscountPercent: row.evidence?.advertisedDiscountPercent ?? null, currency: row.currency })) } });
   const completed = await repository.markVisibleScanBatchCompleted({ sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, payloadHash });
   if (!completed.ok) return response({ ok: false, error: completed.error }, 500);
   return response({ ok: true, sessionId: body.sessionId, received: body.items.length, stored: rows.length,
