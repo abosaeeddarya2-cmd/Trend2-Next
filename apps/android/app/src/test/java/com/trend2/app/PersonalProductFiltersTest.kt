@@ -31,4 +31,35 @@ class PersonalProductFiltersTest {
         assertFalse(isNewPersonalProduct("", "", cutoff))
         assertFalse(isNewPersonalProduct("not-a-date", "also-invalid", cutoff))
     }
+
+    @Test
+    fun includesOnlyRecentSecondCyclePriceDropsForPreviouslySeenProducts() {
+        val oldFirstSeen = "2026-12-19T10:00:00Z"
+        val recentAlert = "2026-12-21T19:00:00Z"
+        assertTrue(isNewPersonalProduct(oldFirstSeen, "", cutoff, 2, recentAlert, "PRICE_DROP"))
+        assertFalse(isNewPersonalProduct(oldFirstSeen, "", cutoff, 1, recentAlert, "PRICE_DROP"))
+        assertFalse(isNewPersonalProduct(oldFirstSeen, "", cutoff, 2, recentAlert, "ADVERTISED_DISCOUNT"))
+        assertFalse(isNewPersonalProduct(oldFirstSeen, "", cutoff, 2, "2026-12-21T17:59:59Z", "PRICE_DROP"))
+    }
+
+    @Test
+    fun phoneAlertsIgnorePriceUpdatesAndOnlyAcceptNewDiscoveryOrSecondCycleDrop() {
+        val checkpoint = cutoff
+        assertTrue(isPersonalProductNotificationDue("2026-12-21T18:00:01Z", checkpoint, 0, "", ""))
+        assertFalse(isPersonalProductNotificationDue("2026-12-21T18:00:01Z", checkpoint, 0, "", "", true))
+        assertTrue(isPersonalProductNotificationDue("2026-12-19T10:00:00Z", checkpoint, 2,
+            "2026-12-21T18:00:01Z", "PRICE_DROP"))
+        // Local first-discovery notification must not hide a separate repeat price-drop event.
+        assertTrue(isPersonalProductNotificationDue("2026-12-21T18:00:01Z", checkpoint, 2,
+            "2026-12-21T18:00:02Z", "PRICE_DROP", true))
+        assertFalse(isPersonalProductNotificationDue("2026-12-19T10:00:00Z", checkpoint, 1,
+            "2026-12-21T19:00:00Z", "PRICE_DROP"))
+        assertFalse(isPersonalProductNotificationDue("2026-12-19T10:00:00Z", checkpoint, 2,
+            "2026-12-21T19:00:00Z", "ADVERTISED_DISCOUNT"))
+        assertFalse(isPersonalProductNotificationDue("2026-12-19T10:00:00Z", checkpoint, 2,
+            "2026-12-21T17:59:59Z", "PRICE_DROP"))
+        assertFalse(isPersonalProductNotificationDue("2026-12-19T10:00:00Z", checkpoint, 2,
+            "", "PRICE_DROP"))
+        assertFalse(isPersonalProductNotificationDue("2026-12-21T20:00:00Z", 0L, 0, "", ""))
+    }
 }
