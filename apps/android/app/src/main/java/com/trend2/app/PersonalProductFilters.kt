@@ -103,10 +103,11 @@ internal fun isPersonalProductNotificationDue(
     alertCycleNumber: Int,
     latestAlertAt: String,
     latestAlertType: String,
-    alreadyNotifiedLocally: Boolean = false
+    alreadyNotifiedLocally: Boolean = false,
+    personalFirstSeenAt: String = ""
 ): Boolean {
     if (lastCheckedAt <= 0L) return false
-    val firstSeen = parsePersonalProductTimestampMillis(firstSeenAt)
+    val firstSeen = parsePersonalProductTimestampMillis(personalFirstSeenAt.ifBlank { firstSeenAt })
     val newDiscovery = firstSeen != null && firstSeen > lastCheckedAt && !alreadyNotifiedLocally
     val repeatDropAt = parsePersonalProductTimestampMillis(latestAlertAt)
     val repeatDrop = alertCycleNumber >= 2 && latestAlertType == "PRICE_DROP" &&
