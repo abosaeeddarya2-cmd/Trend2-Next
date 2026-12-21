@@ -190,8 +190,8 @@ internal class LocalFirstStore(context: Context) {
     suspend fun localProducts(storeId: String, limit: Int = 100, offset: Int = 0): List<JSONObject> =
         room.localProducts(storeId, limit, offset)
 
-    suspend fun priceHistory(storeId: String, listingId: String, limit: Int = 100, offset: Int = 0): List<JSONObject> =
-        room.priceHistory(storeId, listingId, limit, offset)
+    suspend fun priceHistory(storeId: String, listingKey: String, limit: Int = 100, offset: Int = 0): List<JSONObject> =
+        room.priceHistory(storeId, listingKey, limit, offset)
 
     suspend fun markBatchSynced(batchId: String): Boolean = room.markBatchSynced(batchId)
 
