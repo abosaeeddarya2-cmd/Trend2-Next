@@ -27,6 +27,9 @@ checks = {
     "auto_scan_state_is_cleared_on_navigation_errors": "autoScanStartInFlight = false" in ANDROID and "MAIN_FRAME_LOAD_ERROR" in ANDROID,
     "scheduled_readiness_does_not_claim_to_block_manual_scan": "هذه الحالة لا تمنع الفحص اليدوي" in ANDROID,
     "saved_link_advance_waits_for_clean_scan_completion": "mayAdvanceSavedLink" in ANDROID and 'event.optInt("pendingRetry",0) == 0' in ANDROID and "uploadMiss == 0" in ANDROID,
+    "android_diagnostics_persist_structured_runner_events": "recordScannerDiagnostic(event)" in ANDROID and "saveScannerDiagnosticLog" in ANDROID and "scanner_diagnostic_events" in ANDROID,
+    "android_diagnostics_copy_and_download_full_json_report": "ClipboardManager" in ANDROID and 'CreateDocument("application/json")' in ANDROID and '.put("scannerEvents", structuredEvents)' in ANDROID,
+    "android_webview_console_errors_are_recorded": "onConsoleMessage" in ANDROID and "ConsoleMessage.MessageLevel.ERROR" in ANDROID and "ConsoleMessage.MessageLevel.WARNING" in ANDROID,
 }
 failed = [name for name, passed in checks.items() if not passed]
 for name, passed in checks.items():
