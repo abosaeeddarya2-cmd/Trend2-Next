@@ -756,6 +756,8 @@
     parsePriceMinorForTest:function (value) { return amountMinor(value,false); },
     parseDiscountBadgeForTest:function (value) { return parseBadge(value); },
     readDiscountBadgeForTest:function (card) { return readBadge(card); },
+    findProductCardForTest:function (anchor,id) { return findProductCard(anchor,id); },
+    extractProductCardForTest:function (anchor,id) { return extractCard(anchor,id); },
     version:'0.1.7',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
