@@ -267,3 +267,10 @@
 - After PAGE_END_CONFIRMED and only when all product batches were acknowledged, Android advances to the next enabled saved search URL and restarts the visible-page scanner after navigation.
 - Once mode stops when the saved-link cursor wraps. Continuous mode observes scanIntervalMinutes between full cycles. Budget exits, challenge, hidden page, user stop and upload failure do not advance links.
 - This is an Android foreground cycle, not a server queue, scheduled Worker or 24/7 background service. Physical-device sequence and pause/stop behavior still require live verification.
+
+## 2026-12-21 — Streaming backup CI failures and export-state fix
+
+- Investigated two repeated Android contract failures on the offers/history/images/notifications branch. The checks still expected the pre-Room JSON snapshot API and old pending-envelope variable, while the implementation had moved to Room-backed streaming JSON.
+- Updated the contracts to assert the actual streaming path (`LocalFirstStore.writeSnapshotJson(JsonWriter)`), its local-only availability when unpaired, and the new pending metadata cleanup on Storage Access Framework cancellation.
+- Found and fixed a real lifecycle issue during the audit: the export callback had not set `backupBusy` for the actual asynchronous stream encryption/write phase. The UI now stays busy while the encrypted file is being written and clears the state in a `finally` block on success or failure, preventing overlapping exports.
+- This change is source-level only until the refreshed CI run completes. Room migration/restore and large-backup behavior still require device testing; do not infer physical-device verification from CI.
