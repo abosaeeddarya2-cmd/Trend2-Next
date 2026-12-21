@@ -730,8 +730,15 @@ export class D1StoreRepository {
     if (discoveredAfter != null) {
       const discoveredAfterMs = Date.parse(String(discoveredAfter));
       if (!Number.isFinite(discoveredAfterMs)) throw new Error('PERSONAL_LISTING_DISCOVERY_DATE_INVALID');
-      clauses.push('l.first_seen_at >= ?');
-      binds.push(new Date(discoveredAfterMs).toISOString());
+      // "New" means either a never-before-seen listing or a verified second-cycle price drop.
+      // Filter before keyset pagination so older listings reactivated by a repeat drop are not lost.
+      clauses.push(`(l.first_seen_at >= ? OR EXISTS (
+        SELECT 1 FROM listing_alert_history ah
+        WHERE ah.owner_telegram_id=ps.owner_telegram_id AND ah.listing_key=l.listing_key
+          AND ah.cycle_number >= 2 AND ah.alert_type='PRICE_DROP' AND ah.created_at >= ?
+      ))`);
+      const cutoff = new Date(discoveredAfterMs).toISOString();
+      binds.push(cutoff, cutoff);
     }
     if (cursor != null) {
       const decoded = decodePersonalCursor(cursor);
@@ -769,7 +776,16 @@ export class D1StoreRepository {
         (SELECT json_extract(p.evidence_json,'$.advertisedDiscountPercent') FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS advertised_discount_percent,
         (SELECT p.confirmed FROM price_observations p WHERE p.listing_key=l.listing_key ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS latest_confirmed,
         (SELECT c.cycle_number FROM listing_alert_cycles c WHERE c.owner_telegram_id=ps.owner_telegram_id AND c.listing_key=l.listing_key) AS alert_cycle_number,
-        (SELECT c.phase FROM listing_alert_cycles c WHERE c.owner_telegram_id=ps.owner_telegram_id AND c.listing_key=l.listing_key) AS alert_cycle_phase
+        (SELECT c.phase FROM listing_alert_cycles c WHERE c.owner_telegram_id=ps.owner_telegram_id AND c.listing_key=l.listing_key) AS alert_cycle_phase,
+        (SELECT ah.created_at FROM listing_alert_history ah WHERE ah.owner_telegram_id=ps.owner_telegram_id
+          AND ah.listing_key=l.listing_key AND ah.cycle_number >= 2 AND ah.alert_type='PRICE_DROP'
+          ORDER BY ah.cycle_number DESC,ah.created_at DESC LIMIT 1) AS latest_alert_at,
+        (SELECT ah.cycle_number FROM listing_alert_history ah WHERE ah.owner_telegram_id=ps.owner_telegram_id
+          AND ah.listing_key=l.listing_key AND ah.cycle_number >= 2 AND ah.alert_type='PRICE_DROP'
+          ORDER BY ah.cycle_number DESC,ah.created_at DESC LIMIT 1) AS latest_alert_cycle_number,
+        (SELECT ah.alert_type FROM listing_alert_history ah WHERE ah.owner_telegram_id=ps.owner_telegram_id
+          AND ah.listing_key=l.listing_key AND ah.cycle_number >= 2 AND ah.alert_type='PRICE_DROP'
+          ORDER BY ah.cycle_number DESC,ah.created_at DESC LIMIT 1) AS latest_alert_type
       FROM personal_listing_state ps JOIN listings l ON l.listing_key=ps.listing_key
       WHERE ${clauses.join(' AND ')} ORDER BY ps.is_favorite DESC,l.last_seen_at DESC,l.listing_key ASC LIMIT ?`;
     binds.push(safeLimit + 1);
@@ -797,6 +813,9 @@ export class D1StoreRepository {
         latestConfirmed: row.latest_confirmed == null ? null : Boolean(row.latest_confirmed),
         alertCycleNumber: row.alert_cycle_number == null ? 0 : Number(row.alert_cycle_number),
         alertCyclePhase: row.alert_cycle_phase ?? null,
+        latestAlertAt: row.latest_alert_at ?? null,
+        latestAlertCycleNumber: row.latest_alert_cycle_number == null ? 0 : Number(row.latest_alert_cycle_number),
+        latestAlertType: row.latest_alert_type ?? null,
       };
     });
     const last = rows.at(-1);

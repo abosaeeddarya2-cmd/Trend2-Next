@@ -27,6 +27,7 @@ room_store = Path("apps/android/app/src/main/java/com/trend2/app/RoomLocalDataSt
 outbox_worker = Path("apps/android/app/src/main/java/com/trend2/app/ScanOutboxWorker.kt").read_text(encoding="utf-8")
 outbox_scheduler = Path("apps/android/app/src/main/java/com/trend2/app/ScanOutboxScheduler.kt").read_text(encoding="utf-8")
 notification_worker = Path("apps/android/app/src/main/java/com/trend2/app/PersonalProductNotificationWorker.kt").read_text(encoding="utf-8")
+new_product_notifications = Path("apps/android/app/src/main/java/com/trend2/app/Trend2NewProductNotifications.kt").read_text(encoding="utf-8")
 widget_info = Path("apps/android/app/src/main/res/xml/trend2_products_widget_info.xml").read_text(encoding="utf-8")
 wrangler = Path("apps/worker/wrangler.toml").read_text(encoding="utf-8")
 checks = {
@@ -94,6 +95,7 @@ checks = {
     "android_bulk_links_keep_original_line_indexes_for_labels_and_errors": "SavedLinkInputParser.parse(bulkLinkUrls, bulkLinkLabels)" in source and "val originalLine = entry.lineIndex" in source and "entry.label" in source and "labels.getOrNull(index)" in link_parser and "labelLines.getOrNull(line)" in source,
     "android_pairing_token_vault_reports_durable_write": "fun save(token: String): Boolean" in source and 'putString("token", Base64.encodeToString(combined, Base64.NO_WRAP)).commit()' in source,
     "android_offline_and_server_results_merge_by_offer_identity_without_duplicates": "mergeLocalPendingListings(page.rows, local)" in source and 'item.optString("listingKey")' in source and "compareByDescending<JSONObject>" in source,
+    "android_offer_merge_preserves_server_repeat_drop_alert_fields": "Preserve server-only alert-cycle fields" in source and "latestAlertCycleNumber" in source,
     "android_offline_scan_results_are_visible_without_server": "Offline-first: use cached personal products and pending scan results before any server request." in source and "loadLocalPendingListings(context, selectedStoreId)" in source and "تحديث النتائج المحلية / الخادم" in source and '"localPending"' in room_store and "if (serverBase.isBlank() || deviceToken.isNullOrBlank()" in source,
     "android_pairing_sync_does_not_race_startup_sync": "pairingSyncToken" in source and "deviceToken != pairingSyncToken" in source and "deviceToken == pairingSyncToken" in source,
     "android_links_section_has_explicit_store_picker": 'Text("اختيار المتجر: " + selectedStore.name)' in source and "showStoresSheet = true" in source,
@@ -229,14 +231,19 @@ checks = {
     "android_product_library_supports_cursor_pages_and_new_all_modes": "fetchPersonalListingsPage" in source and "productLibraryNextCursor" in source and "تحميل المزيد من المنتجات" in source and '"new" to "الجديدة"' in source and '"all" to "الكل"' in source,
     "android_new_products_use_a_fixed_24_hour_first_discovery_window": "PERSONAL_PRODUCT_NEW_WINDOW_MILLIS = 24L * 60L * 60L * 1000L" in source and "productLibraryNewSinceMillis" in source and "isNewPersonalProduct(" in source and "discoveredAfter = discoveredAfter" in source,
     "android_new_products_send_cutoff_to_server_on_every_page": "discoveredAfter: String? = null" in source and '"&discoveredAfter="' in source and "personalProductsMode == \"new\"" in source and "cursor, discoveredAfter" in source,
-    "android_new_products_filter_rejects_missing_or_old_discovery_dates": "parsePersonalProductTimestampMillis" in personal_product_filters and "timestamp >= cutoffEpochMillis" in personal_product_filters and "return false" in personal_product_filters,
-    "worker_personal_products_query_filters_immutable_first_seen_at": "discoveredAfter" in worker_repository and "l.first_seen_at >= ?" in worker_repository and "PERSONAL_LISTING_DISCOVERY_DATE_INVALID" in worker_repository and "discoveredAfter" in worker_source,
+    "android_new_products_filter_includes_only_first_seen_or_confirmed_second_cycle_drop": "firstSeen >= cutoffEpochMillis" in personal_product_filters and "alertCycleNumber >= 2" in personal_product_filters and 'latestAlertType == "PRICE_DROP"' in personal_product_filters and "latestAlertAt" in source,
+    "android_new_products_ignore_rises_and_arbitrary_price_updates": "latestPriceChangedAt" not in notification_worker and 'latestAlertType == "PRICE_DROP"' in personal_product_filters and "isPersonalProductNotificationDue" in notification_worker,
+    "worker_personal_products_query_includes_repeat_price_drops_before_pagination": "discoveredAfter" in worker_repository and "l.first_seen_at >= ? OR EXISTS" in worker_repository and "listing_alert_history" in worker_repository and "ah.cycle_number >= 2 AND ah.alert_type='PRICE_DROP'" in worker_repository and "latest_alert_at" in worker_repository and "PERSONAL_LISTING_DISCOVERY_DATE_INVALID" in worker_repository and "discoveredAfter" in worker_source,
     "android_offer_filter_buttons_reflow_into_two_tappable_rows": "offerModes.take(3)" in source and "offerModes.drop(3)" in source and "defaultMinSize(minWidth = 0.dp, minHeight = 42.dp)" in source and "contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)" in source,
     "android_offer_card_actions_fit_compact_width_without_overlapping": source.count("defaultMinSize(minWidth = 0.dp, minHeight = 46.dp)") >= 2 and "fontSize = 10.sp" in source and "maxLines = 2, overflow = TextOverflow.Ellipsis" in source,
     "android_price_history_supports_cursor_pages": "fetchPersonalPriceHistoryPage" in source and "productHistoryNextCursor" in source and "تحميل المزيد من السجل" in source,
     "android_product_images_are_host_allowlisted_bounded_and_downsampled": "loadSafeProductThumbnail" in source and "instanceFollowRedirects = false" in source and "2 * 1024 * 1024" in source and "inSampleSize *= 2" in source and "LruCache<String, Bitmap>(8 * 1024 * 1024)" in source,
     "android_personal_notifications_use_permission_and_periodic_work": "POST_NOTIFICATIONS" in manifest and "ensureNotificationChecks(this)" in source and "PersonalProductNotificationWorker" in notification_worker and "15, TimeUnit.MINUTES" in outbox_scheduler,
-    "android_notifications_only_trigger_on_new_discovery_or_price_transition": "latestPriceChangedAt" in notification_worker and "latest_price_changed_at" in Path("apps/worker/src/repository.js").read_text(encoding="utf-8") and "lastSeenAt" not in notification_worker,
+    "android_notifications_only_trigger_on_new_discovery_or_confirmed_repeat_drop": "latestAlertAt" in notification_worker and "latestAlertCycleNumber" in notification_worker and 'latestAlertType = item.optString("latestAlertType")' in notification_worker and "latestPriceChangedAt" not in notification_worker,
+    "android_newly_inserted_products_notify_immediately_after_room_commit": "newProducts" in room_store and "previous == null && state == \"pending\"" in room_store and "notifyDiscovered(context, local.optJSONArray(\"newProducts\"))" in source,
+    "android_new_product_notifications_queue_until_permission_is_available": "pending_new_products_json" in new_product_notifications and "flushPending(context)" in new_product_notifications and "POST_NOTIFICATIONS" in new_product_notifications and "NotificationManagerCompat.from(context).notify" in new_product_notifications,
+    "android_local_discovery_notifications_do_not_duplicate_server_poll_notifications": "recent_local_notified_listing_keys" in new_product_notifications and "alreadyNotifiedLocally" in notification_worker and "clearRecentlyNotifiedListingKeys" in notification_worker,
+    "android_repeat_drop_check_runs_after_successful_scan_upload": "enqueueNotificationCheckNow(context)" in source and "NOTIFICATION_ONE_TIME_NAME" in outbox_scheduler,
 }
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():

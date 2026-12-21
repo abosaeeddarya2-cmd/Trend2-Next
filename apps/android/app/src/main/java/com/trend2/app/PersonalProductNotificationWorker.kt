@@ -17,7 +17,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.time.Instant
 import java.util.Locale
 
 /**
@@ -43,6 +42,7 @@ internal class PersonalProductNotificationWorker(
             val now = System.currentTimeMillis()
             var updatedCount = 0
             val summaries = mutableListOf<String>()
+            val locallyNotified = Trend2NewProductNotifications.recentlyNotifiedListingKeys(applicationContext)
             var cursor: String? = null
             val seenCursors = mutableSetOf<String>()
 
@@ -58,10 +58,15 @@ internal class PersonalProductNotificationWorker(
                 val rows = page.optJSONArray("listings") ?: JSONArray()
                 for (index in 0 until rows.length()) {
                     val item = rows.optJSONObject(index) ?: continue
-                    val discoveredAt = parseTime(item.optString("firstSeenAt"))
-                    val priceChangedAt = parseTime(item.optString("latestPriceChangedAt"))
-                    // Do not notify for every scan of an unchanged product.
-                    if (lastCheckedAt > 0L && (discoveredAt > lastCheckedAt || priceChangedAt > lastCheckedAt)) {
+                    val notificationDue = isPersonalProductNotificationDue(
+                        firstSeenAt = item.optString("firstSeenAt"),
+                        lastCheckedAt = lastCheckedAt,
+                        alertCycleNumber = item.optInt("latestAlertCycleNumber", 0),
+                        latestAlertAt = item.optString("latestAlertAt"),
+                        latestAlertType = item.optString("latestAlertType"),
+                        alreadyNotifiedLocally = item.optString("listingKey") in locallyNotified
+                    )
+                    if (notificationDue) {
                         updatedCount += 1
                         if (summaries.size < MAX_SUMMARIES) summaries += formatSummary(item)
                     }
@@ -76,13 +81,16 @@ internal class PersonalProductNotificationWorker(
 
             if (isStopped) return@withContext Result.retry()
             // A first successful run establishes a baseline instead of notifying the entire archive.
-            if (lastCheckedAt > 0L && updatedCount > 0 && canNotify()) {
+            if (lastCheckedAt > 0L && updatedCount > 0) {
+                // Do not advance the checkpoint while notifications are blocked; the next run retries these events.
+                if (!canNotify()) return@withContext Result.success()
                 postSummaryNotification(updatedCount, summaries)
             }
-            // Advance only after all pages were read successfully to avoid silently skipping pages.
+            // Advance only after all pages were read successfully and any due notification was posted.
             check(state.edit().putLong("last_checked_at", now).commit()) {
                 "PERSONAL_NOTIFICATION_CHECKPOINT_SAVE_FAILED"
             }
+            Trend2NewProductNotifications.clearRecentlyNotifiedListingKeys(applicationContext)
             Result.success()
         } catch (error: Exception) {
             val message = error.message.orEmpty()
@@ -97,6 +105,10 @@ internal class PersonalProductNotificationWorker(
 
     private fun canNotify(): Boolean {
         if (!NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) return false
+        }
         return Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
@@ -139,9 +151,6 @@ internal class PersonalProductNotificationWorker(
         val kind = if (previous > current && current > 0L) "انخفاض سعر" else "منتج أو تحديث جديد"
         return "$kind: $title — $price"
     }
-
-    private fun parseTime(raw: String): Long =
-        runCatching { Instant.parse(raw).toEpochMilli() }.getOrDefault(0L)
 
     companion object {
         private const val STATE_PREFS = "trend2_notification_state"

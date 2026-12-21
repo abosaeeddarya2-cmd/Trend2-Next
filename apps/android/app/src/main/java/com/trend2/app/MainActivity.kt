@@ -249,6 +249,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ScanOutboxScheduler.ensurePeriodic(this)
         ScanOutboxScheduler.ensureNotificationChecks(this)
+        Trend2NewProductNotifications.flushPending(this)
         val savedServerBase = getSharedPreferences("trend2_server", Context.MODE_PRIVATE).getString("base", "").orEmpty()
         if (savedServerBase.isNotBlank() && !DeviceTokenVault(this).load().isNullOrBlank()) {
             ScanOutboxScheduler.enqueueNow(this)
@@ -283,7 +284,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var localDiagnosticsBusy by remember { mutableStateOf(false) }
     var localDiagnosticsMessage by remember { mutableStateOf("لم يتم تحديث التشخيص بعد.") }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        notificationPermissionMessage = if (granted) "تم السماح بإشعارات Trend2 على الهاتف." else "لم تُمنح صلاحية الإشعارات؛ يمكنك تفعيلها من إعدادات Android."
+        notificationPermissionMessage = if (granted) {
+            Trend2NewProductNotifications.flushPending(context)
+            "تم السماح بإشعارات Trend2 على الهاتف؛ ستظهر المنتجات الجديدة المحفوظة أثناء الفحص."
+        } else "لم تُمنح صلاحية الإشعارات؛ يمكنك تفعيلها من إعدادات Android."
     }
     val localFirstStore = remember(context) { LocalFirstStore(context) }
     var webView by remember { mutableStateOf<WebView?>(null) }
@@ -809,6 +813,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             // Commit to the local outbox first. A scan batch is only acknowledged
                             // after this durable local write succeeds, even when the server is offline.
                             val local = withContext(Dispatchers.IO) { localFirstStore.enqueueScanBatch(rawPayload) }
+                            // Notify once, immediately after the first durable local insertion of each product.
+                            Trend2NewProductNotifications.notifyDiscovered(context, local.optJSONArray("newProducts"))
                             val storedLocal = local.optInt("stored", 0)
                             acknowledgement = JSONObject().put("ok", true).put("stored", storedLocal)
                                 .put("serverStored", 0).put("queuedLocal", true)
@@ -833,6 +839,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     } else {
                                         withContext(Dispatchers.IO) { localFirstStore.markBatchSynced(batchId) }
                                     }
+                                    // Refresh remote price-cycle events as soon as this scan batch is accepted.
+                                    ScanOutboxScheduler.enqueueNotificationCheckNow(context)
                                     scannerMessage = "حُفظ محليًا " + storedLocal + "؛ قبله الخادم " + serverStored +
                                         "؛ خصم مؤكد " + qualified + "؛ Telegram " + enqueued +
                                         (if (rejected > 0) "؛ رُفض " + rejected + " واحتُفظ بها محليًا للمراجعة" +
@@ -1941,7 +1949,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 }
                                             }
                                             productLibraryMessage = if (cacheMode == "new") {
-                                                "تعرض القائمة المنتجات التي اكتُشفت خلال آخر 24 ساعة فقط."
+                                                "تعرض المنتجات المكتشفة لأول مرة أو التي عاد انخفاض سعرها بعد ارتفاعه خلال آخر 24 ساعة."
                                             } else "تم تحديث منتجاتك. يمكنك إضافة أداة Trend2 من قائمة أدوات الشاشة الرئيسية في Android."
                                         } catch (error: Exception) {
                                             productLibraryMessage = "تعذر التحديث: " + (error.message ?: "خطأ اتصال")
@@ -1959,14 +1967,17 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         isNewPersonalProduct(
                                             item.optString("firstSeenAt"),
                                             item.optString("discoveredAt"),
-                                            newCutoffMillis
+                                            newCutoffMillis,
+                                            item.optInt("latestAlertCycleNumber", 0),
+                                            item.optString("latestAlertAt"),
+                                            item.optString("latestAlertType")
                                         )
                                     }
                                 } else remoteListings
                                 if (displayedPersonalListings.isEmpty()) Text(
                                     when (personalProductsMode) {
                                         "archived" -> "لا توجد منتجات مؤرشفة."
-                                        "new" -> "لا توجد منتجات اكتُشفت خلال آخر 24 ساعة."
+                                        "new" -> "لا توجد منتجات جديدة أو عادت أسعارها للانخفاض خلال آخر 24 ساعة."
                                         else -> "لا توجد منتجات في هذه القائمة بعد. ستضاف المنتجات التي يكتشفها الماسح تلقائيًا."
                                     },
                                     color = Muted, style = MaterialTheme.typography.bodySmall
@@ -2245,7 +2256,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 ) {
                                     Column(Modifier.weight(1f)) {
                                         Text("تنبيهات المنتجات وتغيرات الأسعار", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                                        Text("تحديث دوري من بيانات الخادم؛ لا يشغّل ماسح المتجر في الخلفية.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        Text("إشعار فوري عند أول حفظ للمنتج على الهاتف، وتنبيه عند عودة انخفاض السعر بعد ارتفاعه. الفحص الدوري للخادم قد يتأخر حسب Android.", color = Muted, style = MaterialTheme.typography.labelSmall)
                                     }
                                     Switch(
                                         checked = notificationChecksEnabled,
@@ -2254,10 +2265,12 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             notificationPrefs.edit().putBoolean("enabled", enabled).apply()
                                             if (enabled) {
                                                 ScanOutboxScheduler.ensureNotificationChecks(context)
-                                                notificationPermissionMessage = "تم تفعيل الفحص الدوري؛ قد يؤخر Android وقت الإشعار."
+                                                Trend2NewProductNotifications.flushPending(context)
+                                                notificationPermissionMessage = "تم تفعيل إشعارات الاكتشاف والفحص الدوري؛ قد يؤخر Android الفحص الدوري فقط."
                                             } else {
                                                 ScanOutboxScheduler.cancelNotificationChecks(context)
-                                                notificationPermissionMessage = "تم إيقاف فحص الإشعارات الدوري."
+                                                Trend2NewProductNotifications.clearPending(context)
+                                                notificationPermissionMessage = "تم إيقاف إشعارات المنتجات والفحص الدوري."
                                             }
                                         }
                                     )
@@ -3293,7 +3306,20 @@ private fun mergeLocalPendingListings(
         val key = identity(item)
         if (key.isNotBlank() && key != "||||||") {
             val previous = merged[key]
-            if (previous == null || observedAt(item) >= observedAt(previous)) merged[key] = item
+            if (previous == null) {
+                merged[key] = JSONObject(item.toString())
+            } else {
+                val newer = if (observedAt(item) >= observedAt(previous)) item else previous
+                val older = if (newer === item) previous else item
+                // Preserve server-only alert-cycle fields when a newer local cache row wins.
+                merged[key] = JSONObject(older.toString()).apply {
+                    val keys = newer.keys()
+                    while (keys.hasNext()) {
+                        val field = keys.next()
+                        put(field, newer.opt(field))
+                    }
+                }
+            }
         }
     }
     return merged.values.sortedWith(
