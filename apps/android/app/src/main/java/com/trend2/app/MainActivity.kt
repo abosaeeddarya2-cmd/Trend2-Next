@@ -2005,15 +2005,15 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         }
                                     }
                                 }
-                                if ((productLibraryNextCursor != null || productLibraryHasMoreLocal) && !deviceToken.isNullOrBlank()) {
+                                if (productLibraryNextCursor != null || productLibraryHasMoreLocal) {
                                     OutlinedButton(onClick = {
                                         scope.launch {
                                             productLibraryBusy = true
                                             try {
                                                 val status = when (personalProductsMode) { "archived" -> "archived"; "all" -> "all"; else -> "active" }
                                                 val cursor = productLibraryNextCursor
-                                                val page = if (cursor != null) withContext(Dispatchers.IO) {
-                                                    fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId, status, personalProductsMode == "favorites", cursor)
+                                                val page = if (cursor != null && !deviceToken.isNullOrBlank() && serverBase.isNotBlank()) withContext(Dispatchers.IO) {
+                                                    fetchPersonalListingsPage(serverBase, deviceToken, selectedStoreId, status, personalProductsMode == "favorites", cursor)
                                                 } else PersonalListingsPage(emptyList(), null)
                                                 val local = if (productLibraryHasMoreLocal) withContext(Dispatchers.IO) {
                                                     loadLocalPendingListings(context, selectedStoreId, productLibraryLocalOffset)
