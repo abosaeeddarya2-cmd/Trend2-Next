@@ -205,8 +205,12 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
     if (body.items.length !== 1 || suppliedId !== detailId) {
       return response({ ok: false, error: 'PRODUCT_DETAIL_PAGE_REQUIRES_EXACTLY_ITS_OWN_PRODUCT' }, 400);
     }
-    const itemUrl = typeof body.items[0]?.productUrl === 'string' ? new URL(body.items[0].productUrl) : null;
-    if (!itemUrl || productIdFromPath(itemUrl.pathname) !== detailId) {
+    let itemProductId = '';
+    try {
+      const rawItemUrl = typeof body.items[0]?.productUrl === 'string' ? body.items[0].productUrl : '';
+      if (rawItemUrl && isTrendyolHost(rawItemUrl)) itemProductId = productIdFromPath(new URL(rawItemUrl).pathname);
+    } catch { itemProductId = ''; }
+    if (itemProductId !== detailId) {
       return response({ ok: false, error: 'PRODUCT_DETAIL_PAGE_ID_MISMATCH' }, 400);
     }
   }
