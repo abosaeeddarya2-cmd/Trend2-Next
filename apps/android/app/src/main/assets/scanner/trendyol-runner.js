@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.6') return;
+  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.7') return;
 
   var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
   var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,.p-card-chldrn-cntnr,.prdct-cntnr-wrppr,.p-card-wrppr,[data-testid="product-card"],[data-testid*="product-card"],article';
@@ -187,7 +187,7 @@
       if (dataKeys.some(function (key) { return card.hasAttribute && card.hasAttribute(key); }) && explicit.indexOf(card) < 0) explicit.push(card);
     } catch (_) {}
     try { explicit = explicit.concat(Array.from(card.querySelectorAll(DISCOUNT_SELECTOR))); } catch (_) {}
-    try { fallback = Array.from(card.querySelectorAll('span,small,strong,b,em,i,div,p,label')); } catch (_) {}
+    try { fallback = Array.from(card.querySelectorAll('span,small,strong,b,em,i,div,p,label,a')); } catch (_) {}
     var nodes = [];
     var seenNodes = new Set();
     explicit.concat(fallback).forEach(function (node) {
@@ -197,7 +197,7 @@
     var bestScore = -1;
     function consider(rawText, semantic) {
       var text = normalizeDigits(rawText).replace(/[٪％]/g,'%').replace(/[−–—]/g,'-').replace(/\s+/g,' ').trim();
-      if (!text || text.length > 100 || NON_PRODUCT_CONTEXT.test(text) || NON_DISCOUNT_CONTEXT.test(text)) return;
+      if (!text || text.length > 180 || NON_PRODUCT_CONTEXT.test(text) || NON_DISCOUNT_CONTEXT.test(text)) return;
       var found = parseBadge(text);
       if (found == null && semantic && /^\s*\d{1,2}(?:[.,]\d{1,2})?\s*$/.test(text)) {
         var numeric = Number(text.replace(',','.'));
@@ -205,13 +205,13 @@
       }
       if (found == null) return;
       var score = semantic ? 100 : (/%/.test(text) ? 24 : 0);
-      score += text.length <= 14 ? 12 : (text.length <= 32 ? 6 : 0);
+      score += text.length <= 14 ? 12 : (text.length <= 48 ? 6 : 0);
       if (score > bestScore || (score === bestScore && found > best)) {
         best = found;
         bestScore = score;
       }
     }
-    for (var i = 0; i < nodes.length && i < 240; i++) {
+    for (var i = 0; i < nodes.length && i < 260; i++) {
       var node = nodes[i];
       if (isHidden(node)) continue;
       var className = '';
@@ -222,27 +222,27 @@
         /discount|indirim|badge|campaign|flash/.test(testId) ||
         dataKeys.some(function (key) { return node.hasAttribute && node.hasAttribute(key); });
       var visibleText = String(node.innerText || node.textContent || '');
-      visibleText.split(/[\r\n]+/).forEach(function (line) { consider(line,semantic); });
-      if (visibleText.indexOf('\n') < 0 && visibleText.length <= 40) consider(visibleText,semantic);
+      visibleText.split(/[\r\n|•·]+/).forEach(function (line) { consider(line,semantic); });
+      if (visibleText.length <= 120) consider(visibleText,semantic);
+      // Includes title, ARIA description and generated ::before/::after labels.
+      consider(badgeNodeText(node),semantic);
       dataKeys.forEach(function (key) {
         var value = node.getAttribute && node.getAttribute(key);
         if (value != null) consider(String(value),true);
       });
-      try {
-        ['::before','::after'].forEach(function (pseudo) {
-          var style = window.getComputedStyle(node,pseudo);
-          var content = style && style.content ? String(style.content) : '';
-          if (content && content !== 'none' && content !== 'normal') consider(content.replace(/^["']|["']$/g,''),semantic);
-        });
-      } catch (_) {}
     }
-    // Some Trendyol card variants render the percentage as a direct wrapper text node.
-    String(card.innerText || card.textContent || '').split(/[\r\n]+/).slice(0,100).forEach(function (line) {
-      if (line.length <= 80 && /[%٪％]/.test(line)) consider(line,false);
+    // Some Trendyol templates put the percentage directly beside the product name,
+    // not in a dedicated badge node or a separate line.
+    var cardText = String(card.innerText || card.textContent || '');
+    cardText.split(/[\r\n|•·]+/).slice(0,140).forEach(function (line) {
+      if (line.length <= 180 && /[%٪％]/.test(line)) consider(line,false);
     });
+    var completeText = cardText.replace(/\s+/g,' ').trim();
+    if (completeText.length <= 420 && /[%٪％]/.test(completeText)) consider(completeText,false);
     return best;
   }
   function fallbackDiscount(card) { return readBadge(card); }
+    function fallbackDiscount(card) { return readBadge(card); }
   function productIdFromUrl(url) {
     var match = String(url || '').match(/-p-(\d+)/i);
     return match ? match[1] : '';
@@ -257,8 +257,14 @@
   }
   function uniqueProductIds(root) {
     var links = [];
-    try { links = Array.from(root.querySelectorAll(PRODUCT_LINK_SELECTOR)); } catch (_) {}
-    return Array.from(new Set(links.map(function (link) {
+    try {
+      if (root && root.matches && root.matches(PRODUCT_LINK_SELECTOR)) links.push(root);
+      if (root && root.querySelectorAll) links = links.concat(Array.from(root.querySelectorAll(PRODUCT_LINK_SELECTOR)));
+    } catch (_) {}
+    return Array.from(new Set(links.filter(function (link) {
+      // Ignore hidden carousel/recommendation clones when identifying the card boundary.
+      return link && !isHidden(link);
+    }).map(function (link) {
       var parsed = allowedProductUrl(link.href || link.getAttribute('href'));
       return parsed ? productIdFromUrl(parsed.pathname) : '';
     }).filter(Boolean)));
@@ -267,27 +273,47 @@
     var node = anchor;
     var fallback = null;
     var depth = 0;
-    while (node && node !== document.body && depth < 16) {
+    // A few Trendyol layouts place the card itself on the product anchor.
+    while (node && node !== document.body && depth < 18) {
+      if (!isHidden(node)) {
+        var ids = uniqueProductIds(node);
+        if (ids.indexOf(expectedId) >= 0) {
+          var productWrapper = false;
+          try { productWrapper = typeof node.matches === 'function' && node.matches(CARD_SELECTOR); } catch (_) {}
+          // Prefer a recognized card boundary; otherwise keep the highest ancestor
+          // before another visible product enters the subtree to retain sibling price
+          // and badge nodes after a retailer CSS rename.
+          if (ids.length === 1) fallback = node;
+          if (productWrapper && ids.length === 1) return node;
+        }
+      }
       node = node.parentElement;
       depth++;
-      if (!node || isHidden(node)) continue;
-      var ids = uniqueProductIds(node);
-      if (ids.indexOf(expectedId) < 0) continue;
-      var className = '';
-      try { className = String(node.className && node.className.baseVal || node.className || '').toLowerCase(); } catch (_) {}
-      var testId = '';
-      try { testId = String(node.getAttribute('data-testid') || '').toLowerCase(); } catch (_) {}
-      var productWrapper = /(?:^|\s)(?:p-card-wrppr|product-card|productcard|product-card-wrapper|product-card-container)(?:\s|$)/i.test(className) ||
-        /product-card/.test(testId) ||
-        (typeof node.matches === 'function' && node.matches('article'));
-      // Keep the outermost ancestor that still contains exactly this product. This
-      // retains sibling badges even when Trendyol changes the wrapper class name.
-      if (ids.length === 1) fallback = node;
-      if (productWrapper) return node;
     }
     return fallback;
   }
-  function fallbackPriceCandidates(card) {
+  function describeCardAncestors(anchor, expectedId) {
+    var rows = [];
+    var node = anchor;
+    for (var depth = 0; node && node !== document.body && depth < 7; depth++, node = node.parentElement) {
+      if (isHidden(node)) continue;
+      var cls = '';
+      var testId = '';
+      var text = '';
+      var images = 0;
+      var links = 0;
+      try { cls = String(node.getAttribute('class') || '').slice(0,100); } catch (_) {}
+      try { testId = String(node.getAttribute('data-testid') || '').slice(0,60); } catch (_) {}
+      try { text = String(node.innerText || node.textContent || '').replace(/\s+/g,' ').trim().slice(0,100); } catch (_) {}
+      try { images = node.querySelectorAll ? node.querySelectorAll('img').length : 0; } catch (_) {}
+      try { links = uniqueProductIds(node).length; } catch (_) {}
+      rows.push({depth:depth,tag:String(node.tagName || '').toLowerCase(),className:cls,testId:testId,
+        visibleProductIds:links,hasTargetProduct:links === 1 || uniqueProductIds(node).indexOf(expectedId) >= 0,
+        images:images,textSample:text});
+    }
+    return rows;
+  }
+    function fallbackPriceCandidates(card) {
     var nodes = [];
     try {
       nodes = Array.from(card.querySelectorAll('span,div,p,strong,b,del,s,[itemprop="price"],[data-sale-price],[data-current-price],[data-discounted-price]'));
@@ -331,7 +357,7 @@
     var productId = productIdFromUrl(productUrl.pathname);
     if (!productId || (expectedId && productId !== expectedId)) return {item:null,reason:'PRODUCT_ID_INVALID'};
     var card = findProductCard(anchor, productId);
-    if (!card) return {item:null,reason:'CARD_NOT_FOUND'};
+    if (!card) return {item:null,reason:'CARD_NOT_FOUND',diagnostic:describeCardAncestors(anchor,productId)};
     var current = firstPrice(card, CURRENT_PRICE_SELECTORS);
     var original = firstPrice(card, ORIGINAL_PRICE_SELECTORS);
     var candidates = fallbackPriceCandidates(card);
@@ -349,7 +375,12 @@
         .sort(function (a,b) { return b.minor - a.minor; })[0];
       if (higher) original = {minor:higher.minor,text:higher.text};
     }
-    if (!current) return {item:null,reason:'PRICE_NOT_FOUND'};
+    if (!current) return {item:null,reason:'PRICE_NOT_FOUND',diagnostic:{
+      cardClass:String(card.getAttribute('class') || '').slice(0,100),
+      cardTestId:String(card.getAttribute('data-testid') || '').slice(0,60),
+      textSample:String(card.innerText || card.textContent || '').replace(/\s+/g,' ').trim().slice(0,180),
+      currencyCandidates:candidates.slice(0,5).map(function (item) { return item.text; })
+    }};
     if (original && original.minor <= current.minor) original = null;
     var discount = readBadge(card);
     if (discount == null) discount = fallbackDiscount(card);
@@ -455,7 +486,32 @@
     else record.resolve(result);
     return true;
   }
-  function cleanup() {
+  async function flushBuffer(buffer, state) {
+    if (!buffer.length) return true;
+    var batch = buffer.slice(0,10);
+    try {
+      var outcome = await sendBatch(batch,state);
+      buffer.splice(0,batch.length);
+      state.stored += Number(outcome.stored || 0);
+      state.serverStored += Number(outcome.serverStored || 0);
+      state.qualified += Number(outcome.qualified || 0);
+      state.enqueued += Number(outcome.enqueued || 0);
+      event('batch-saved',Object.assign({
+        batchSize:batch.length,localStored:Number(outcome.stored || 0),
+        serverStored:Number(outcome.serverStored || 0),qualified:Number(outcome.qualified || 0),
+        enqueued:Number(outcome.enqueued || 0),queuedLocal:outcome.queuedLocal === true
+      },progressPayload(state)));
+      event('progress',progressPayload(state));
+      return true;
+    } catch (error) {
+      state.reason = 'BATCH_UPLOAD_FAILED';
+      state.uploadFailed = buffer.length;
+      state.uploadError = String(error && error.message || 'BATCH_UPLOAD_FAILED').slice(0,160);
+      event('upload-error',Object.assign({uploadError:state.uploadError},progressPayload(state)));
+      return false;
+    }
+  }
+    function cleanup() {
     try { document.removeEventListener('visibilitychange',onVisibilityChange); } catch (_) {}
   }
   function enterPause(state, reason) {
@@ -556,7 +612,7 @@
       for (var ai = 0; ai < anchors.length && ai < 1200; ai++) {
         var candidateUrl = allowedProductUrl(anchors[ai].href || anchors[ai].getAttribute('href'));
         var candidateId = candidateUrl ? productIdFromUrl(candidateUrl.pathname) : '';
-        if (!candidateId || state.completed.has(candidateId) || state.ignored.has(candidateId)) continue;
+        if (!candidateId || isHidden(anchors[ai]) || state.completed.has(candidateId) || state.ignored.has(candidateId)) continue;
         if (!state.discovered.has(candidateId)) {
           state.discovered.add(candidateId);
           state.discoveredAt.set(candidateId,Date.now());
@@ -612,39 +668,31 @@
           var firstSeen = state.discoveredAt.get(id) || state.startedAt;
           if (attemptNo < 5 && now - firstSeen < 30000) {
             var retryDelays = [700,1300,2100,3200];
-            state.nextAttemptAt.set(id,now + retryDelays[Math.min(attemptNo - 1,retryDelays.length - 1)]);
+            var retryDelay = retryDelays[Math.min(attemptNo - 1,retryDelays.length - 1)];
+            state.nextAttemptAt.set(id,now + retryDelay);
+            if (attemptNo === 1 || attemptNo === 4) event('retry-scheduled',{listingId:id,reason:reason,attempt:attemptNo,nextRetryMs:retryDelay});
           } else {
             if (reason === 'CARD_NOT_FOUND') state.cardNotFound++;
             else if (reason === 'PRICE_NOT_FOUND') state.priceNotFound++;
             else state.otherRejected++;
             state.ignored.add(id);
             state.unresolved.set(id,reason);
-            if (state.unresolvedSamples.length < 12) state.unresolvedSamples.push({listingId:id,reason:reason,url:String(anchor.href || anchor.getAttribute('href') || '').slice(0,120)});
+            var sample = {listingId:id,reason:reason,attempts:attemptNo,
+              url:String(anchor.href || anchor.getAttribute('href') || '').slice(0,180),
+              diagnostic:result && result.diagnostic ? result.diagnostic : null};
+            if (state.unresolvedSamples.length < 24) state.unresolvedSamples.push(sample);
+            event('card-rejected',sample);
           }
         }
 
-        if (buffer.length >= 10) {
-          var batch = buffer.slice(0,10);
-          try {
-            var outcome = await sendBatch(batch,state);
-            buffer.splice(0,batch.length);
-            state.stored += Number(outcome.stored || 0);
-            state.serverStored += Number(outcome.serverStored || 0);
-            state.qualified += Number(outcome.qualified || 0);
-            state.enqueued += Number(outcome.enqueued || 0);
-            event('progress',progressPayload(state));
-          } catch (error) {
-            // Keep this batch in memory until the cycle terminates; never silently count it as saved.
-            state.reason = 'BATCH_UPLOAD_FAILED';
-            state.uploadFailed = buffer.length;
-            state.uploadError = String(error && error.message || 'BATCH_UPLOAD_FAILED').slice(0,120);
-            event('upload-error',progressPayload(state));
-            break;
-          }
-        }
+        if (buffer.length >= 10 && !(await flushBuffer(buffer,state))) break;
       }
       if (state.paused) continue;
+            if (state.paused) continue;
       if (state.reason === 'BATCH_UPLOAD_FAILED') break;
+      // Flush a small partial batch before the next scroll. One to nine matching
+      // products become locally durable without waiting for page end.
+      if (buffer.length && !(await flushBuffer(buffer,state))) break;
       if (state.steps >= state.maxScrollSteps) {
         var pendingRetry = pendingRetryCount(state);
         if (pendingRetry > 0 && Date.now() - state.startedAt < state.maxDurationMs) {
@@ -671,20 +719,7 @@
       if (bottomStable >= 4) { state.reason='PAGE_END_CONFIRMED'; break; }
       event('progress',progressPayload(state));
     }
-    if (buffer.length && state.reason !== 'BATCH_UPLOAD_FAILED') {
-      var lastBatch = buffer.slice(0,10);
-      try {
-        var lastOutcome = await sendBatch(lastBatch,state);
-        buffer.splice(0,lastBatch.length);
-        state.stored += Number(lastOutcome.stored || 0);
-        state.serverStored += Number(lastOutcome.serverStored || 0);
-        state.qualified += Number(lastOutcome.qualified || 0);
-        state.enqueued += Number(lastOutcome.enqueued || 0);
-      } catch (error) {
-        state.reason = state.reason || 'BATCH_UPLOAD_FAILED';
-        state.uploadError = String(error && error.message || 'BATCH_UPLOAD_FAILED').slice(0,120);
-      }
-    }
+    if (buffer.length && state.reason !== 'BATCH_UPLOAD_FAILED') await flushBuffer(buffer,state);
     state.uploadFailed = buffer.length;
     state.running = false;
     event('finished',Object.assign({reason:state.reason || 'COMPLETED',uploadError:state.uploadError || '',unresolvedSamples:state.unresolvedSamples},progressPayload(state)));
@@ -713,10 +748,13 @@
       discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
     document.addEventListener('visibilitychange',onVisibilityChange);
-    event('started',{sessionId:run.sessionId,speedLevel:speed,maxScrollSteps:maxSteps});
+    event('started',{sessionId:run.sessionId,speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,
+      minimumDiscountPercent:run.minimumDiscountPercent,applyDiscountThreshold:run.applyDiscountThreshold,
+      pageUrl:String(location.href || '').slice(0,240)});
     runLoop(run).catch(function (error) {
       if (run) { run.running=false; run.reason=String(error && error.message || 'SCANNER_ERROR'); }
       cleanup();
+      event('fatal-error',{message:run && run.reason || 'SCANNER_ERROR'});
       event('finished',{reason:run.reason,scanned:run.scanned,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,pages:run.steps});
     });
     return {ok:true,sessionId:run.sessionId};
@@ -726,7 +764,7 @@
     parsePriceMinorForTest:function (value) { return amountMinor(value,false); },
     parseDiscountBadgeForTest:function (value) { return parseBadge(value); },
     readDiscountBadgeForTest:function (card) { return readBadge(card); },
-    version:'0.1.6',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    version:'0.1.7',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }
