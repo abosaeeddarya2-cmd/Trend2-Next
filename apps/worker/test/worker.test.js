@@ -847,7 +847,7 @@ test('visible-page Trendyol scan ingestion rejects owner-only calls and unsafe p
   const unsafe = await callDevice('/api/v1/scans/trendyol/batches', { method: 'POST',
     body: JSON.stringify({ ...payload, pageUrl: 'https://evil.example/sr' }) });
   assert.equal(unsafe.status, 400);
-  assert.equal((await unsafe.json()).error, 'TRENDYOL_LISTING_PAGE_REQUIRED');
+  assert.equal((await unsafe.json()).error, 'TRENDYOL_PAGE_REQUIRED');
 });
 
 test('visible-page Trendyol batch is bounded, validated and persisted before delivery enqueue', async () => {
@@ -1210,7 +1210,7 @@ test('visible Trendyol scan rejects non-HTTPS origins', async () => {
     })
   });
   assert.equal(response.status, 400);
-  assert.equal((await response.json()).error, 'TRENDYOL_LISTING_PAGE_REQUIRED');
+  assert.equal((await response.json()).error, 'TRENDYOL_PAGE_REQUIRED');
 });
 
 
