@@ -1918,6 +1918,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                         val newCutoff = if (mode == "new") ensureNewProductEpoch() else 0L
                                                         personalProductsMode = mode
                                                         productLibraryNewSinceMillis = newCutoff
+                                                        if (mode == "new") {
+                                                            // Never leave the previous Active results visible while the New query is loading.
+                                                            remoteListings = emptyList()
+                                                            productLibraryMessage = "جارٍ تحميل المنتجات الجديدة لهذا الفحص فقط…"
+                                                        }
                                                         productLibraryNextCursor = null
                                                         productLibraryLocalOffset = 0
                                                         productLibraryHasMoreLocal = false
