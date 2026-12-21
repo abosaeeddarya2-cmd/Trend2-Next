@@ -1,6 +1,7 @@
 package com.trend2.app
 
 import android.content.Context
+import android.util.JsonWriter
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -215,6 +216,21 @@ internal class LocalFirstStore(context: Context) {
                 .put("savedLinks", links).put("cursors", cursors)
         }
         return room.buildSnapshot(metadata)
+    }
+
+    suspend fun writeSnapshotJson(writer: JsonWriter) {
+        val metadata = synchronized(lock) {
+            val cursors = JSONObject()
+            val links = readLinks()
+            (0 until links.length()).mapNotNull { links.optJSONObject(it)?.optString("storeId") }
+                .filter { it.isNotBlank() }.toSet().forEach { store ->
+                    cursors.put("cursor:" + store, prefs.getString("cursor:" + store, ""))
+                    cursors.put("cycle:" + store, prefs.getLong("cycle:" + store, 0L))
+                }
+            JSONObject().put("format", "trend2-next-local-first")
+                .put("savedLinks", links).put("cursors", cursors)
+        }
+        room.writeSnapshotJson(writer, metadata)
     }
 
     suspend fun restoreSnapshot(snapshot: JSONObject) {
