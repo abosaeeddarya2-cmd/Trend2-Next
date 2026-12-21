@@ -413,29 +413,36 @@
     } catch (_) {}
     var priceContext = (current.text || '') + ' ' + (original ? original.text : '');
     if (NON_PRODUCT_CONTEXT.test(priceContext)) return {item:null,reason:'NON_PRODUCT_PRICE_CONTEXT'};
-    var badgeEvidence = [];
-    try {
-      card.querySelectorAll(DISCOUNT_SELECTOR + ',span,small,strong,b,em,i,div,p,label,a').forEach(function (node) {
-        if (badgeEvidence.length >= 8 || isHidden(node)) return;
-        var raw = badgeNodeText(node);
-        if (/%/.test(raw) || /discount|indirim|badge|campaign|flash|promotion/i.test(String(node.className || ''))) {
-          badgeEvidence.push({className:String(node.className || '').slice(0,80),text:raw.slice(0,120),parsed:parseBadge(raw)});
-        }
-      });
-    } catch (_) {}
-    var percentageLines = String(card.innerText || card.textContent || '').split(/[\\r\\n|•·]+/)
-      .filter(function (line) { return /[%٪％]/.test(line); }).slice(0,6).map(function (line) { return line.slice(0,120); });
+    var diagnostic = {
+      cardClass:String(card.getAttribute('class') || '').slice(0,100),
+      badgeText:discount
+    };
+    // Keep verbose DOM evidence only for products whose badge is missing. Healthy
+    // products should not inflate native bridge traffic or the diagnostic history.
+    if (discount == null) {
+      var badgeEvidence = [];
+      try {
+        card.querySelectorAll(DISCOUNT_SELECTOR + ',span,small,strong,b,em,i,div,p,label,a').forEach(function (node) {
+          if (badgeEvidence.length >= 8 || isHidden(node)) return;
+          var raw = badgeNodeText(node);
+          if (/%/.test(raw) || /discount|indirim|badge|campaign|flash|promotion/i.test(String(node.className || ''))) {
+            badgeEvidence.push({className:String(node.className || '').slice(0,80),text:raw.slice(0,120),parsed:parseBadge(raw)});
+          }
+        });
+      } catch (_) {}
+      var percentageLines = String(card.innerText || card.textContent || '').split(/[\\r\\n|•·]+/)
+        .filter(function (line) { return /[%٪％]/.test(line); }).slice(0,6).map(function (line) { return line.slice(0,120); });
+      diagnostic.percentageLines = percentageLines;
+      diagnostic.badgeEvidence = badgeEvidence;
+      diagnostic.cardAncestors = describeCardAncestors(anchor,productId);
+    }
     return {item:{
       listingId: productId, title: title, productUrl: productUrl.href.split('#')[0],
       currentPriceMinor: current.minor, referencePriceMinor: original ? original.minor : null,
       advertisedDiscountPercent: discount, currency: 'TRY', sellerKey: 'unknown',
       variantKey: 'default', condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW',
       priceContextText: priceContext.slice(0,240), imageUrl: image, observedAt: new Date().toISOString()
-    },diagnostic:{
-      cardClass:String(card.getAttribute('class') || '').slice(0,100),
-      badgeText:discount,percentageLines:percentageLines,badgeEvidence:badgeEvidence,
-      cardAncestors:describeCardAncestors(anchor,productId)
-    },reason:null};
+    },diagnostic:diagnostic,reason:null};
   }
   function delay(ms) { return new Promise(function (resolve) { setTimeout(resolve,ms); }); }
   function event(type, extra) {
