@@ -124,19 +124,50 @@ private data class PersonalListingsPage(val rows: List<JSONObject>, val nextCurs
 private data class PersonalHistoryPage(val rows: List<JSONObject>, val nextCursor: String?)
 
 
+private fun JSONObject.productImageUrls(): List<String> {
+    val candidates = linkedSetOf<String>()
+    val keys = listOf("imageUrl", "image_url", "imageURL", "image", "thumbnailUrl", "thumbnail",
+        "mainImageUrl", "pictureUrl", "productImageUrl")
+    fun collect(source: JSONObject?) {
+        if (source == null) return
+        keys.forEach { key ->
+            val value = source.optString(key).trim()
+            if (value.isNotBlank() && value != "null") candidates.add(value)
+        }
+    }
+    collect(this)
+    listOf("evidence", "metadata", "product", "details", "listing").forEach { key ->
+        collect(optJSONObject(key))
+    }
+    return candidates.mapNotNull { raw ->
+        val value = raw.trim()
+        when {
+            value.startsWith("//") -> "https:$value"
+            value.startsWith("https://", ignoreCase = true) -> value
+            else -> null
+        }
+    }.distinct()
+}
+
 @Composable
-private fun ProductThumbnail(url: String?, size: androidx.compose.ui.unit.Dp = 112.dp) {
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = url) {
-        value = withContext(Dispatchers.IO) { Trend2ProductImages.load(url) }
+private fun ProductThumbnail(url: String?, size: androidx.compose.ui.unit.Dp = 112.dp) =
+    ProductThumbnail(listOfNotNull(url), size)
+
+@Composable
+private fun ProductThumbnail(urls: List<String>, size: androidx.compose.ui.unit.Dp = 112.dp) {
+    val imageKey = urls.joinToString("|")
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = imageKey) {
+        value = withContext(Dispatchers.IO) { Trend2ProductImages.loadFirst(urls) }
     }
     if (bitmap != null) {
         Image(bitmap = bitmap!!.asImageBitmap(), contentDescription = "صورة المنتج",
-            modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp)),
+            modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp)).background(Color.White),
             contentScale = ContentScale.Fit)
     } else {
         Box(modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp))
             .background(Color(0xFF243448)), contentAlignment = Alignment.Center) {
-            Text("صورة المنتج", color = Muted, style = MaterialTheme.typography.labelSmall)
+            Text(if (urls.isEmpty()) "لا توجد صورة" else "تعذر تحميل الصورة",
+                color = Muted, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -157,7 +188,7 @@ private fun PersonalProductActivityEvent(event: JSONObject) {
                     val old = personalProductPreviousPriceMinor(item, current)
                     val discount = personalProductDiscountPercent(item, current)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ProductThumbnail(item.optString("imageUrl").takeIf { it.isNotBlank() }, size = 64.dp)
+                        ProductThumbnail(item.productImageUrls(), size = 88.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(item.optString("title", "منتج").take(72), color = Color.White,
                                 fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
@@ -362,6 +393,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var showStoresSheet by remember { mutableStateOf(false) }
     var showImagesSheet by remember { mutableStateOf(false) }
     var showLogsSheet by remember { mutableStateOf(false) }
+    var showAppStepsSheet by remember { mutableStateOf(false) }
     var browserLogs by remember { mutableStateOf(loadBrowserLogs(context)) }
     var scannerDiagnosticLogs by remember { mutableStateOf(loadScannerDiagnosticLogs(context)) }
     val density = LocalDensity.current
@@ -2009,6 +2041,56 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         } finally { productLibraryBusy = false }
                                     }
                                 }, enabled = !productLibraryBusy, modifier = Modifier.fillMaxWidth()) { Text(if (productLibraryBusy) "جارٍ تحديث النتائج…" else "تحديث النتائج المحلية / الخادم") }
+                                if (personalProductsMode == "new") OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            if (productLibraryBusy) return@launch
+                                            productLibraryBusy = true
+                                            remoteListings = emptyList()
+                                            productLibraryNextCursor = null
+                                            productLibraryLocalOffset = 0
+                                            productLibraryHasMoreLocal = false
+                                            productLibraryMessage = "جارٍ إعادة بناء قائمة الجديدة من آخر بحث…"
+                                            try {
+                                                val cutoffMillis = productLibraryNewSinceMillis.takeIf { it > 0L } ?: ensureNewProductEpoch()
+                                                productLibraryNewSinceMillis = cutoffMillis
+                                                val discoveredAfter = java.time.Instant.ofEpochMilli(cutoffMillis).toString()
+                                                val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
+                                                productLibraryHasMoreLocal = local.size == 100
+                                                productLibraryLocalOffset = local.size
+                                                val page = if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
+                                                    withContext(Dispatchers.IO) {
+                                                        fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId,
+                                                            "active", false, discoveredAfter = discoveredAfter)
+                                                    }
+                                                } else PersonalListingsPage(emptyList(), null)
+                                                productLibraryNextCursor = page.nextCursor
+                                                val mergedPage = mergeLocalPendingListings(page.rows, local)
+                                                val refreshed = filterNewPersonalProducts(mergedPage, cutoffMillis)
+                                                remoteListings = refreshed
+                                                withContext(Dispatchers.IO) {
+                                                    savePersonalProductsCache(context, selectedStoreId, "new", refreshed)
+                                                }
+                                                productLibraryMessage = when {
+                                                    refreshed.isEmpty() && deviceToken.isNullOrBlank() ->
+                                                        "لا توجد اكتشافات جديدة محلية منذ آخر بحث. اربط الخادم لمزامنة النتائج المؤكدة."
+                                                    refreshed.isEmpty() ->
+                                                        "تم تحديث القائمة: لا توجد منتجات جديدة في آخر بحث. المنتجات القديمة بقيت في «النشطة»."
+                                                    deviceToken.isNullOrBlank() ->
+                                                        "تم تحديث القائمة من نتائج الهاتف المحلية فقط؛ لم تُعرض المنتجات القديمة."
+                                                    else ->
+                                                        "تم تحديث القائمة من آخر بحث فقط؛ أُزيلت النتائج القديمة وبقيت المنتجات الجديدة."
+                                                }
+                                            } catch (error: Exception) {
+                                                productLibraryMessage = "تعذر تحديث قائمة الجديدة: " + (error.message ?: "خطأ")
+                                            } finally { productLibraryBusy = false }
+                                        }
+                                    },
+                                    enabled = !productLibraryBusy,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(if (productLibraryBusy) "جارٍ تحديث قائمة الجديدة…" else "تحديث قائمة الجديدة من آخر بحث")
+                                }
                                 Text(productLibraryMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 if (deviceToken.isNullOrBlank()) Text("اربط الجهاز بالخادم لمزامنة الأرشيف وسجل الأسعار بين الهاتف وتيليجرام. تبقى نتائج الفحص المحلي ظاهرة هنا.", color = Orange, style = MaterialTheme.typography.labelSmall)
                                 val newCutoffMillis = productLibraryNewSinceMillis.takeIf { it > 0L } ?: 0L
@@ -2033,8 +2115,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             // when only the advertised percentage or reference price is available.
                                             val oldPriceMinor = personalProductPreviousPriceMinor(item, currentMinor)
                                             val visibleDiscount = personalProductDiscountPercent(item, currentMinor)
-                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
-                                                ProductThumbnail(item.optString("imageUrl").takeIf { it.isNotBlank() }, size = 112.dp)
+                                            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                                val thumbnailSize = (maxWidth * 0.48f).coerceAtMost(240.dp)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+                                                ProductThumbnail(item.productImageUrls(), size = thumbnailSize)
                                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                     Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
                                                     if (visibleDiscount in 1.0..100.0) {
@@ -2051,6 +2135,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             color = Muted, style = MaterialTheme.typography.titleSmall,
                                                             textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
                                                     }
+                                                }
                                                 }
                                             }
                                             if (referenceMinor > currentMinor && currentMinor > 0 && oldPriceMinor != referenceMinor) Text(
@@ -2225,7 +2310,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         text = {
                                             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 productHistoryListing?.let { selected ->
-                                                    ProductThumbnail(selected.optString("imageUrl").takeIf { it.isNotBlank() }, size = 144.dp)
+                                                    ProductThumbnail(selected.productImageUrls(), size = 176.dp)
                                                     Text(selected.optString("title", "المنتج"), fontWeight = FontWeight.Bold)
                                                 }
                                                 if (productHistoryRows.isEmpty()) Text("لا توجد ملاحظات أسعار محفوظة خلال الفترة المحددة.", color = Muted)
@@ -2479,8 +2564,15 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     catch (error: Exception) { updateMessage = "تعذر التثبيت: " + error.message }
                                 }, modifier = Modifier.fillMaxWidth()) { Text("تثبيت التحديث") }
                                 Text(updateMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
-                                OutlinedButton(onClick = { showLogsSheet = true }, modifier = Modifier.fillMaxWidth()) {
-                                    Text("سجل الأخطاء وخطوات الفحص (" + (browserLogs.size + scannerDiagnosticLogs.size) + ")")
+                                val errorLogCount = diagnosticErrorCount(browserLogs, scannerDiagnosticLogs)
+                                val appStepCount = (browserLogs.size + scannerDiagnosticLogs.size - errorLogCount).coerceAtLeast(0)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(onClick = { showLogsSheet = true }, modifier = Modifier.weight(1f)) {
+                                        Text("سجل الأخطاء ($errorLogCount)")
+                                    }
+                                    OutlinedButton(onClick = { showAppStepsSheet = true }, modifier = Modifier.weight(1f)) {
+                                        Text("خطوات التطبيق ($appStepCount)")
+                                    }
                                 }
                                 serverEvents.take(15).forEach { event -> PersonalProductActivityEvent(event) }
                             }
@@ -2679,6 +2771,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         if (showLogsSheet) {
             ModalBottomSheet(onDismissRequest = { showLogsSheet = false }, containerColor = Panel) {
                 BrowserLogsSheet(
+                    mode = "errors",
                     logs = browserLogs,
                     scannerEvents = scannerDiagnosticLogs,
                     onCopy = {
@@ -2697,6 +2790,31 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         clearScannerDiagnosticLogs(context)
                     },
                     onDismiss = { showLogsSheet = false }
+                )
+            }
+        }
+        if (showAppStepsSheet) {
+            ModalBottomSheet(onDismissRequest = { showAppStepsSheet = false }, containerColor = Panel) {
+                BrowserLogsSheet(
+                    mode = "steps",
+                    logs = browserLogs,
+                    scannerEvents = scannerDiagnosticLogs,
+                    onCopy = {
+                        val report = buildDiagnosticExport(browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl)
+                        runCatching {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Trend2-Next diagnostics", report))
+                        }.onSuccess { recordBrowserEvent("تم نسخ تقرير التشخيص إلى الحافظة.") }
+                            .onFailure { recordBrowserEvent("تعذر نسخ تقرير التشخيص: " + (it.message ?: "خطأ")) }
+                    },
+                    onExport = { diagnosticExportLauncher.launch("trend2-next-diagnostics.json") },
+                    onClear = {
+                        browserLogs = emptyList()
+                        saveBrowserLog(context, emptyList(), null)
+                        scannerDiagnosticLogs = emptyList()
+                        clearScannerDiagnosticLogs(context)
+                    },
+                    onDismiss = { showAppStepsSheet = false }
                 )
             }
         }
@@ -3040,8 +3158,29 @@ private fun ImagesGallerySheet(onDismiss: () -> Unit) {
     }
 }
 
+private fun isDiagnosticErrorLine(value: String): Boolean {
+    val normalized = value.lowercase(java.util.Locale.ROOT)
+    return listOf("error", "fatal", "exception", "failed", "failure", "timeout", "timed out",
+        "تعذر", "فشل", "خطأ", "مرفوض", "رفض", "not_found", "not found", "invalid", "denied", "crash")
+        .any { normalized.contains(it) }
+}
+
+private fun isScannerDiagnosticError(raw: String): Boolean {
+    val event = runCatching { JSONObject(raw) }.getOrNull() ?: return isDiagnosticErrorLine(raw)
+    val severity = event.optString("severity").lowercase(java.util.Locale.ROOT)
+    return severity in setOf("error", "fatal", "critical") ||
+        isDiagnosticErrorLine(event.optString("eventType")) ||
+        isDiagnosticErrorLine(event.optString("message")) ||
+        isDiagnosticErrorLine(event.optString("reason")) ||
+        isDiagnosticErrorLine(event.optJSONObject("details")?.toString().orEmpty())
+}
+
+private fun diagnosticErrorCount(logs: List<String>, scannerEvents: List<String>): Int =
+    logs.count(::isDiagnosticErrorLine) + scannerEvents.count(::isScannerDiagnosticError)
+
 @Composable
 private fun BrowserLogsSheet(
+    mode: String,
     logs: List<String>,
     scannerEvents: List<String>,
     onCopy: () -> Unit,
@@ -3049,39 +3188,51 @@ private fun BrowserLogsSheet(
     onClear: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val showingErrors = mode == "errors"
+    val visibleLogs = logs.filter { isDiagnosticErrorLine(it) == showingErrors }
+    val visibleScannerEvents = scannerEvents.filter { isScannerDiagnosticError(it) == showingErrors }
     Column(
         Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("سجل الأخطاء وخطوات التطبيق", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(if (showingErrors) "سجل الأخطاء" else "خطوات التطبيق", color = Color.White,
+            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(
-            "يحفظ أحداث المتصفح والتطبيق وماسح Trendyol: بدء الفحص، التمرير، إعادة المحاولة، سبب رفض كل بطاقة، بيانات تشخيص DOM، حفظ الدفعات وأخطاء الخادم. التقرير محلي على الهاتف.",
+            if (showingErrors)
+                "يعرض هذا القسم الأخطاء والاستثناءات وفشل الطلبات فقط. خطوات التشغيل العادية موجودة في شاشة «خطوات التطبيق»."
+            else
+                "يعرض هذا القسم تسلسل التشغيل العادي: بدء الفحص، التمرير، إعادة المحاولة، قراءة البطاقات وحفظ النتائج. الأخطاء موجودة في شاشة مستقلة.",
             color = Muted, style = MaterialTheme.typography.bodySmall
         )
-        Text("أحداث التطبيق والمتصفح: " + logs.size + " · أحداث الماسح: " + scannerEvents.size, color = Orange, style = MaterialTheme.typography.labelSmall)
+        Text("أحداث المتصفح والتطبيق: " + visibleLogs.size + " · أحداث الماسح: " + visibleScannerEvents.size,
+            color = Orange, style = MaterialTheme.typography.labelSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(onClick = onCopy, modifier = Modifier.weight(1f)) { Text("نسخ التقرير") }
+            Button(onClick = onCopy, modifier = Modifier.weight(1f)) { Text("نسخ التقرير الكامل") }
             OutlinedButton(onClick = onExport, modifier = Modifier.weight(1f)) { Text("تحميل JSON") }
         }
-        Text("أحدث أحداث التطبيق والمتصفح", color = Color.White, fontWeight = FontWeight.Bold)
-        if (logs.isEmpty()) Text("لا توجد أحداث تطبيق مسجلة.", color = Muted, style = MaterialTheme.typography.bodySmall)
-        logs.asReversed().take(50).forEach { line ->
+        Text(if (showingErrors) "أخطاء التطبيق والمتصفح" else "خطوات التطبيق والمتصفح",
+            color = Color.White, fontWeight = FontWeight.Bold)
+        if (visibleLogs.isEmpty()) Text(
+            if (showingErrors) "لا توجد أخطاء مسجلة." else "لا توجد خطوات تطبيق مسجلة.",
+            color = Muted, style = MaterialTheme.typography.bodySmall)
+        visibleLogs.asReversed().take(80).forEach { line ->
             Text(line, color = Color.White, style = MaterialTheme.typography.bodySmall)
             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
         }
-        Text("تفاصيل الماسح (الأحدث أولًا)", color = Color.White, fontWeight = FontWeight.Bold)
-        if (scannerEvents.isEmpty()) Text("لم يبدأ ماسح المنتجات بعد.", color = Muted, style = MaterialTheme.typography.bodySmall)
-        scannerEvents.asReversed().take(100).forEach { raw ->
+        Text(if (showingErrors) "أخطاء الماسح" else "خطوات الماسح",
+            color = Color.White, fontWeight = FontWeight.Bold)
+        if (visibleScannerEvents.isEmpty()) Text(
+            if (showingErrors) "لا توجد أخطاء ماسح مسجلة." else "لا توجد خطوات ماسح مسجلة بعد.",
+            color = Muted, style = MaterialTheme.typography.bodySmall)
+        visibleScannerEvents.asReversed().take(120).forEach { raw ->
             val formatted = runCatching { JSONObject(raw).toString(2) }.getOrDefault(raw)
             Text(formatted, color = Color.White, style = MaterialTheme.typography.labelSmall)
             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
         }
-        Text(
-            "يُحتفظ بآخر 300 حدث للماسح وبحجم تخزين محدود. النسخ والتنزيل يتضمنان السجل المخزن كاملًا، وليس العناصر المعروضة فقط.",
-            color = Muted, style = MaterialTheme.typography.labelSmall
-        )
+        Text("النسخ والتنزيل يتضمنان التقرير الكامل، حتى العناصر غير الظاهرة في هذه الشاشة.",
+            color = Muted, style = MaterialTheme.typography.labelSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = onClear, modifier = Modifier.weight(1f)) { Text("مسح السجل") }
+            OutlinedButton(onClick = onClear, modifier = Modifier.weight(1f)) { Text("مسح جميع السجلات") }
             Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("إغلاق") }
         }
     }
