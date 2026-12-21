@@ -75,13 +75,17 @@ test('extracts and prioritizes multiple product image sources without releasing 
  const root=new N('body');
  const wrapper=card('123456789',true,80,129990,649950);
  const anchorNode=wrapper.querySelector('a');
- anchorNode.append(new N('img',{'data-src':'https://cdn.dsmcdn.com/mnresize/128/192/ty1/product/media/tiny.jpg'}));
+ const image=anchorNode.querySelector('img');
+ image.attributes.src='';
+ image.src='';
+ image.currentSrc='';
+ image.attributes['data-src']='https://cdn.dsmcdn.com/mnresize/128/192/ty1/product/media/tiny.jpg';
  root.append(wrapper);
  const e=env(root);
  const resized='https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/large.webp';
  const medium='https://cdn.dsmcdn.com/mnresize/400/-/ty1/product/media/medium.jpg';
  e.window.__TREND2_IMAGE_GATE_V1__={
-   getImageSources(image){return image===anchorNode.querySelector('img')
+   getImageSources(candidate){return candidate===image
      ? ['https://cdn.dsmcdn.com/mnresize/128/192/ty1/product/media/tiny.jpg',medium,resized]
      : [];}
  };
