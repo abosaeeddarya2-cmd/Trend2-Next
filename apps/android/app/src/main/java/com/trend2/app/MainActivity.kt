@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
 import android.view.WindowManager
 import android.content.Context
 import android.content.ContextWrapper
@@ -40,6 +42,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
@@ -62,7 +65,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -76,6 +82,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.net.HttpURLConnection
+import java.net.URL
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 
 private class Trend2NativeScannerBridge(
@@ -100,6 +109,73 @@ private val Orange = Color(0xFFFF8A36)
 private val Muted = Color(0xFFACB9C9)
 
 private data class PersonalListingsPage(val rows: List<JSONObject>, val nextCursor: String?)
+
+
+private object ProductThumbnailMemoryCache {
+    private val cache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
+    }
+    fun get(key: String): Bitmap? = cache.get(key)
+    fun put(key: String, value: Bitmap) { cache.put(key, value) }
+}
+
+private fun loadSafeProductThumbnail(rawUrl: String?): Bitmap? {
+    if (rawUrl.isNullOrBlank() || rawUrl.length > 2048) return null
+    val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return null
+    val host = uri.host?.lowercase() ?: return null
+    val trusted = host == "cdn.dsmcdn.com" || host.endsWith(".dsmcdn.com") || host == "cdn.trendyol.com"
+    if (uri.scheme != "https" || !trusted || uri.userInfo != null || uri.port != -1) return null
+    val normalized = uri.toASCIIString()
+    ProductThumbnailMemoryCache.get(normalized)?.let { return it }
+    val connection = runCatching { URL(normalized).openConnection() as? HttpURLConnection }.getOrNull() ?: return null
+    return try {
+        connection.instanceFollowRedirects = false
+        connection.connectTimeout = 5_000
+        connection.readTimeout = 5_000
+        connection.setRequestProperty("Accept", "image/avif,image/webp,image/png,image/jpeg")
+        connection.setRequestProperty("User-Agent", "Trend2-Next-Android")
+        if (connection.responseCode !in 200..299) return null
+        val contentType = connection.contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        if (!contentType.startsWith("image/") || connection.contentLengthLong > 2L * 1024L * 1024L) return null
+        val output = ByteArrayOutputStream()
+        connection.inputStream.use { input ->
+            val buffer = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > 2 * 1024 * 1024) return null
+                output.write(buffer, 0, count)
+            }
+        }
+        val bytes = output.toByteArray()
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        ProductThumbnailMemoryCache.put(normalized, bitmap)
+        bitmap
+    } catch (_: Exception) {
+        null
+    } finally {
+        connection.disconnect()
+    }
+}
+
+@Composable
+private fun ProductThumbnail(url: String?) {
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = url) {
+        value = withContext(Dispatchers.IO) { loadSafeProductThumbnail(url) }
+    }
+    if (bitmap != null) {
+        Image(bitmap = bitmap!!.asImageBitmap(), contentDescription = "صورة المنتج",
+            modifier = Modifier.size(76.dp).clip(RoundedCornerShape(9.dp)),
+            contentScale = ContentScale.Crop)
+    } else {
+        Box(modifier = Modifier.size(76.dp).clip(RoundedCornerShape(9.dp))
+            .background(Color(0xFF243448)), contentAlignment = Alignment.Center) {
+            Text("صورة", color = Muted, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
 
 private enum class PanelResizeCorner(val left: Boolean, val top: Boolean) {
     TOP_START(true, true),
@@ -1769,8 +1845,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     }
                                     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)), modifier = Modifier.fillMaxWidth()) {
                                         Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
-                                            Text(if (currentMinor > 0) String.format(java.util.Locale.US, "السعر الحالي: %.2f %s", currentMinor / 100.0, item.optString("currency", "TRY")) else "السعر غير متاح", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+                                                ProductThumbnail(item.optString("imageUrl").takeIf { it.isNotBlank() })
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
+                                                    Text(if (currentMinor > 0) String.format(java.util.Locale.US, "السعر الحالي: %.2f %s", currentMinor / 100.0, item.optString("currency", "TRY")) else "السعر غير متاح", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                                                }
+                                            }
                                             if (previousMinor > 0) Text(String.format(java.util.Locale.US, "السعر السابق: %.2f %s", previousMinor / 100.0, item.optString("currency", "TRY")), color = Muted, style = MaterialTheme.typography.bodySmall)
                                             if (referenceMinor > currentMinor && currentMinor > 0) Text(String.format(java.util.Locale.US, "السعر الأصلي: %.2f %s", referenceMinor / 100.0, item.optString("currency", "TRY")), color = Muted, style = MaterialTheme.typography.bodySmall)
                                             if (discount > 0) Text("نسبة الخصم المؤكدة: " + String.format(java.util.Locale.US, "%.1f", discount) + "%", color = Color(0xFF4ADE80), style = MaterialTheme.typography.bodySmall)
