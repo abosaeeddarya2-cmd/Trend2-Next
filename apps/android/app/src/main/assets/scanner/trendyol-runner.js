@@ -242,7 +242,6 @@
     return best;
   }
   function fallbackDiscount(card) { return readBadge(card); }
-    function fallbackDiscount(card) { return readBadge(card); }
   function productIdFromUrl(url) {
     var match = String(url || '').match(/-p-(\d+)/i);
     return match ? match[1] : '';
@@ -338,19 +337,7 @@
     }
     return found;
   }
-  function fallbackDiscount(card) {
-    var nodes = [];
-    try { nodes = Array.from(card.querySelectorAll('[class*="discount"],[class*="Discount"],[aria-label*="%"],[data-testid*="discount"],span,strong,b')); } catch (_) {}
-    var best = null;
-    for (var i = 0; i < nodes.length && i < 120; i++) {
-      if (isHidden(nodes[i])) continue;
-      var raw = String(nodes[i].textContent || '') + ' ' + String(nodes[i].getAttribute('aria-label') || '');
-      if (raw.length > 100 || NON_PRODUCT_CONTEXT.test(raw)) continue;
-      var value = parseBadge(raw);
-      if (value != null) best = best == null ? value : Math.max(best,value);
-    }
-    return best;
-  }
+  function fallbackDiscount(card) { return readBadge(card); }
   function extractCard(anchor, expectedId) {
     var productUrl = allowedProductUrl(anchor.href || anchor.getAttribute('href'));
     if (!productUrl) return {item:null,reason:'PRODUCT_URL_INVALID'};
