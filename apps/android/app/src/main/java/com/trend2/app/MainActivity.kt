@@ -2772,6 +2772,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         if (showLogsSheet) {
             ModalBottomSheet(onDismissRequest = { showLogsSheet = false }, containerColor = Panel) {
                 BrowserLogsSheet(
+                    mode = "errors",
                     logs = browserLogs,
                     scannerEvents = scannerDiagnosticLogs,
                     onCopy = {
@@ -2790,6 +2791,31 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         clearScannerDiagnosticLogs(context)
                     },
                     onDismiss = { showLogsSheet = false }
+                )
+            }
+        }
+        if (showAppStepsSheet) {
+            ModalBottomSheet(onDismissRequest = { showAppStepsSheet = false }, containerColor = Panel) {
+                BrowserLogsSheet(
+                    mode = "steps",
+                    logs = browserLogs,
+                    scannerEvents = scannerDiagnosticLogs,
+                    onCopy = {
+                        val report = buildDiagnosticExport(browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl)
+                        runCatching {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Trend2-Next diagnostics", report))
+                        }.onSuccess { recordBrowserEvent("تم نسخ تقرير التشخيص إلى الحافظة.") }
+                            .onFailure { recordBrowserEvent("تعذر نسخ تقرير التشخيص: " + (it.message ?: "خطأ")) }
+                    },
+                    onExport = { diagnosticExportLauncher.launch("trend2-next-diagnostics.json") },
+                    onClear = {
+                        browserLogs = emptyList()
+                        saveBrowserLog(context, emptyList(), null)
+                        scannerDiagnosticLogs = emptyList()
+                        clearScannerDiagnosticLogs(context)
+                    },
+                    onDismiss = { showAppStepsSheet = false }
                 )
             }
         }
@@ -3133,8 +3159,29 @@ private fun ImagesGallerySheet(onDismiss: () -> Unit) {
     }
 }
 
+private fun isDiagnosticErrorLine(value: String): Boolean {
+    val normalized = value.lowercase(java.util.Locale.ROOT)
+    return listOf("error", "fatal", "exception", "failed", "failure", "timeout", "timed out",
+        "تعذر", "فشل", "خطأ", "مرفوض", "رفض", "not_found", "not found", "invalid", "denied", "crash")
+        .any { normalized.contains(it) }
+}
+
+private fun isScannerDiagnosticError(raw: String): Boolean {
+    val event = runCatching { JSONObject(raw) }.getOrNull() ?: return isDiagnosticErrorLine(raw)
+    val severity = event.optString("severity").lowercase(java.util.Locale.ROOT)
+    return severity in setOf("error", "fatal", "critical") ||
+        isDiagnosticErrorLine(event.optString("eventType")) ||
+        isDiagnosticErrorLine(event.optString("message")) ||
+        isDiagnosticErrorLine(event.optString("reason")) ||
+        isDiagnosticErrorLine(event.optJSONObject("details")?.toString().orEmpty())
+}
+
+private fun diagnosticErrorCount(logs: List<String>, scannerEvents: List<String>): Int =
+    logs.count(::isDiagnosticErrorLine) + scannerEvents.count(::isScannerDiagnosticError)
+
 @Composable
 private fun BrowserLogsSheet(
+    mode: String,
     logs: List<String>,
     scannerEvents: List<String>,
     onCopy: () -> Unit,
@@ -3142,39 +3189,51 @@ private fun BrowserLogsSheet(
     onClear: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val showingErrors = mode == "errors"
+    val visibleLogs = logs.filter { isDiagnosticErrorLine(it) == showingErrors }
+    val visibleScannerEvents = scannerEvents.filter { isScannerDiagnosticError(it) == showingErrors }
     Column(
         Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("سجل الأخطاء وخطوات التطبيق", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(if (showingErrors) "سجل الأخطاء" else "خطوات التطبيق", color = Color.White,
+            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(
-            "يحفظ أحداث المتصفح والتطبيق وماسح Trendyol: بدء الفحص، التمرير، إعادة المحاولة، سبب رفض كل بطاقة، بيانات تشخيص DOM، حفظ الدفعات وأخطاء الخادم. التقرير محلي على الهاتف.",
+            if (showingErrors)
+                "يعرض هذا القسم الأخطاء والاستثناءات وفشل الطلبات فقط. خطوات التشغيل العادية موجودة في شاشة «خطوات التطبيق»."
+            else
+                "يعرض هذا القسم تسلسل التشغيل العادي: بدء الفحص، التمرير، إعادة المحاولة، قراءة البطاقات وحفظ النتائج. الأخطاء موجودة في شاشة مستقلة.",
             color = Muted, style = MaterialTheme.typography.bodySmall
         )
-        Text("أحداث التطبيق والمتصفح: " + logs.size + " · أحداث الماسح: " + scannerEvents.size, color = Orange, style = MaterialTheme.typography.labelSmall)
+        Text("أحداث المتصفح والتطبيق: " + visibleLogs.size + " · أحداث الماسح: " + visibleScannerEvents.size,
+            color = Orange, style = MaterialTheme.typography.labelSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(onClick = onCopy, modifier = Modifier.weight(1f)) { Text("نسخ التقرير") }
+            Button(onClick = onCopy, modifier = Modifier.weight(1f)) { Text("نسخ التقرير الكامل") }
             OutlinedButton(onClick = onExport, modifier = Modifier.weight(1f)) { Text("تحميل JSON") }
         }
-        Text("أحدث أحداث التطبيق والمتصفح", color = Color.White, fontWeight = FontWeight.Bold)
-        if (logs.isEmpty()) Text("لا توجد أحداث تطبيق مسجلة.", color = Muted, style = MaterialTheme.typography.bodySmall)
-        logs.asReversed().take(50).forEach { line ->
+        Text(if (showingErrors) "أخطاء التطبيق والمتصفح" else "خطوات التطبيق والمتصفح",
+            color = Color.White, fontWeight = FontWeight.Bold)
+        if (visibleLogs.isEmpty()) Text(
+            if (showingErrors) "لا توجد أخطاء مسجلة." else "لا توجد خطوات تطبيق مسجلة.",
+            color = Muted, style = MaterialTheme.typography.bodySmall)
+        visibleLogs.asReversed().take(80).forEach { line ->
             Text(line, color = Color.White, style = MaterialTheme.typography.bodySmall)
             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
         }
-        Text("تفاصيل الماسح (الأحدث أولًا)", color = Color.White, fontWeight = FontWeight.Bold)
-        if (scannerEvents.isEmpty()) Text("لم يبدأ ماسح المنتجات بعد.", color = Muted, style = MaterialTheme.typography.bodySmall)
-        scannerEvents.asReversed().take(100).forEach { raw ->
+        Text(if (showingErrors) "أخطاء الماسح" else "خطوات الماسح",
+            color = Color.White, fontWeight = FontWeight.Bold)
+        if (visibleScannerEvents.isEmpty()) Text(
+            if (showingErrors) "لا توجد أخطاء ماسح مسجلة." else "لا توجد خطوات ماسح مسجلة بعد.",
+            color = Muted, style = MaterialTheme.typography.bodySmall)
+        visibleScannerEvents.asReversed().take(120).forEach { raw ->
             val formatted = runCatching { JSONObject(raw).toString(2) }.getOrDefault(raw)
             Text(formatted, color = Color.White, style = MaterialTheme.typography.labelSmall)
             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
         }
-        Text(
-            "يُحتفظ بآخر 300 حدث للماسح وبحجم تخزين محدود. النسخ والتنزيل يتضمنان السجل المخزن كاملًا، وليس العناصر المعروضة فقط.",
-            color = Muted, style = MaterialTheme.typography.labelSmall
-        )
+        Text("النسخ والتنزيل يتضمنان التقرير الكامل، حتى العناصر غير الظاهرة في هذه الشاشة.",
+            color = Muted, style = MaterialTheme.typography.labelSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = onClear, modifier = Modifier.weight(1f)) { Text("مسح السجل") }
+            OutlinedButton(onClick = onClear, modifier = Modifier.weight(1f)) { Text("مسح جميع السجلات") }
             Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("إغلاق") }
         }
     }
