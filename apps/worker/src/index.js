@@ -615,18 +615,35 @@ export function createHandler({ repository, authorize }) {
         const favoriteRaw = url.searchParams.get('favorite');
         if (favoriteRaw != null && !['true','false'].includes(favoriteRaw)) return response({ ok: false, error: 'PERSONAL_LISTING_FAVORITE_INVALID' }, 400);
         const favorite = favoriteRaw == null ? null : favoriteRaw === 'true';
-        const listings = await repository.listPersonalListings(actor.userId, { storeId, status, favorite, limit: url.searchParams.get('limit') });
-        return response({ ok: true, listings, generatedAt: new Date().toISOString() });
+        const options = { storeId, status, favorite, limit: url.searchParams.get('limit') };
+        if (url.searchParams.has('cursor')) options.cursor = url.searchParams.get('cursor');
+        let listings;
+        try { listings = await repository.listPersonalListings(actor.userId, options); }
+        catch (error) {
+          if (String(error?.message ?? error).includes('PERSONAL_LISTING_CURSOR_INVALID')) {
+            return response({ ok: false, error: 'PERSONAL_LISTING_CURSOR_INVALID' }, 400);
+          }
+          throw error;
+        }
+        return response({ ok: true, listings, nextCursor: listings.nextCursor ?? null, generatedAt: new Date().toISOString() });
       }
       const personalHistoryRoute = url.pathname.match(/^\/api\/v1\/my-products\/([^/]+)\/history$/);
       if (personalHistoryRoute && request.method === 'GET') {
         let listingKey;
         try { listingKey = decodeURIComponent(personalHistoryRoute[1]); } catch { return response({ ok: false, error: 'LISTING_KEY_INVALID' }, 400); }
         if (listingKey.length > 1024) return response({ ok: false, error: 'LISTING_KEY_INVALID' }, 400);
-        const history = await repository.getPersonalPriceHistory(actor.userId, listingKey, {
-          days: url.searchParams.get('days'), limit: url.searchParams.get('limit'),
-        });
-        return history == null ? response({ ok: false, error: 'PERSONAL_LISTING_NOT_FOUND' }, 404) : response({ ok: true, history });
+        const historyOptions = { days: url.searchParams.get('days'), limit: url.searchParams.get('limit') };
+        if (url.searchParams.has('cursor')) historyOptions.cursor = url.searchParams.get('cursor');
+        let history;
+        try { history = await repository.getPersonalPriceHistory(actor.userId, listingKey, historyOptions); }
+        catch (error) {
+          if (String(error?.message ?? error).includes('PERSONAL_HISTORY_CURSOR_INVALID')) {
+            return response({ ok: false, error: 'PERSONAL_HISTORY_CURSOR_INVALID' }, 400);
+          }
+          throw error;
+        }
+        return history == null ? response({ ok: false, error: 'PERSONAL_LISTING_NOT_FOUND' }, 404)
+          : response({ ok: true, history, nextCursor: history.nextCursor ?? null });
       }
       const personalProductRoute = url.pathname.match(/^\/api\/v1\/my-products\/([^/]+)$/);
       if (personalProductRoute && request.method === 'PATCH') {
