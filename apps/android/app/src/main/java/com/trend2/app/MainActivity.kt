@@ -2100,7 +2100,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 val latest = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
                                                                     if (personalProductsMode == "archived") "archived" else "active",
                                                                     personalProductsMode == "favorites", newSince) }
-                                                                remoteListings = latest
+                                                                remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(latest, productLibraryNewSinceMillis) else latest
                                                                 withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest) }
                                                                 val activeRows = if (personalProductsMode == "active") latest else withContext(Dispatchers.IO) {
                                                                     fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", false)
@@ -2125,10 +2125,20 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                     updatePersonalListing(serverBase, deviceToken!!, listingKey, JSONObject().put("status", target))
                                                                 }
                                                                 if (!statusSaved) error("PERSONAL_LISTING_STATUS_NOT_SAVED")
-                                                                remoteListings = withContext(Dispatchers.IO) {
-                                                                    fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, target, false)
+                                                                val currentModeStatus = when (personalProductsMode) {
+                                                                    "archived" -> "archived"
+                                                                    "all" -> "all"
+                                                                    else -> "active"
                                                                 }
-                                                                withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, target, remoteListings) }
+                                                                val currentModeCutoff = if (personalProductsMode == "new") productLibraryNewSinceMillis.takeIf { it > 0L }
+                                                                    ?.let { java.time.Instant.ofEpochMilli(it).toString() } else null
+                                                                val refreshedModeRows = withContext(Dispatchers.IO) {
+                                                                    fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
+                                                                        currentModeStatus, personalProductsMode == "favorites", currentModeCutoff)
+                                                                }
+                                                                remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(refreshedModeRows, productLibraryNewSinceMillis)
+                                                                    else refreshedModeRows
+                                                                withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, refreshedModeRows) }
                                                                 val activeRows = if (target == "active") remoteListings else withContext(Dispatchers.IO) {
                                                                     fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", false)
                                                                 }
@@ -2159,7 +2169,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 ?.let { java.time.Instant.ofEpochMilli(it).toString() }
                                                             val latest = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
                                                                 "active", personalProductsMode == "favorites", newSince) }
-                                                            remoteListings = latest
+                                                            remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(latest, productLibraryNewSinceMillis) else latest
                                                             withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest) }
                                                             if (personalProductsMode == "active") {
                                                                 savePersonalWidgetSnapshot(context, latest)
@@ -2196,7 +2206,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 productLibraryLocalOffset += local.size
                                                 productLibraryHasMoreLocal = local.size == 100
                                                 productLibraryNextCursor = page.nextCursor
-                                                remoteListings = mergeLocalPendingListings(remoteListings + page.rows, local)
+                                                val mergedPage = mergeLocalPendingListings(remoteListings + page.rows, local)
+                                                remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedPage, productLibraryNewSinceMillis)
+                                                    else mergedPage
                                                 if (page.rows.isEmpty() && local.isEmpty()) productLibraryMessage = "لا توجد صفحات إضافية."
                                             } catch (error: Exception) {
                                                 productLibraryMessage = "تعذر تحميل الصفحة التالية: " + (error.message ?: "خطأ")
@@ -2724,8 +2736,16 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     val localListingsNow = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
                                     remoteListings = localListingsNow
                                     try {
-                                        val remoteListingsNow = withContext(Dispatchers.IO) { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
-                                        remoteListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
+                                        val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
+                                        ?.let { java.time.Instant.ofEpochMilli(it).toString() }
+                                    val remoteListingsNow = runCatching {
+                                        fetchPersonalListings(normalizedBase, token, selectedStoreId,
+                                            if (personalProductsMode == "archived") "archived" else if (personalProductsMode == "all") "all" else "active",
+                                            personalProductsMode == "favorites", newSince)
+                                    }.getOrElse { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
+                                        val mergedListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
+                                        remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedListings, productLibraryNewSinceMillis)
+                                            else mergedListings
                                     } catch (_: Exception) { }
                                 }
                                 stores = synced.profiles
@@ -2772,8 +2792,16 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 val localListingsNow = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
                                 remoteListings = localListingsNow
                                 try {
-                                    val remoteListingsNow = withContext(Dispatchers.IO) { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
-                                    remoteListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
+                                    val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
+                                        ?.let { java.time.Instant.ofEpochMilli(it).toString() }
+                                    val remoteListingsNow = runCatching {
+                                        fetchPersonalListings(normalizedBase, token, selectedStoreId,
+                                            if (personalProductsMode == "archived") "archived" else if (personalProductsMode == "all") "all" else "active",
+                                            personalProductsMode == "favorites", newSince)
+                                    }.getOrElse { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
+                                    val mergedListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
+                                        remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedListings, productLibraryNewSinceMillis)
+                                            else mergedListings
                                 } catch (_: Exception) { }
                             }
                             stores = synced.profiles
