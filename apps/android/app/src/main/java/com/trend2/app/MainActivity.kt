@@ -99,6 +99,8 @@ private val Panel = Color(0xFF142237)
 private val Orange = Color(0xFFFF8A36)
 private val Muted = Color(0xFFACB9C9)
 
+private data class PersonalListingsPage(val rows: List<JSONObject>, val nextCursor: String?)
+
 private enum class PanelResizeCorner(val left: Boolean, val top: Boolean) {
     TOP_START(true, true),
     TOP_END(false, true),
@@ -209,6 +211,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var productHistoryRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var productLibraryMessage by remember { mutableStateOf("قائمة المنتجات الشخصية وسجل الأسعار.") }
     var productLibraryBusy by remember { mutableStateOf(false) }
+    var productLibraryNextCursor by remember { mutableStateOf<String?>(null) }
+    var productLibraryLocalOffset by remember { mutableIntStateOf(100) }
     var dashboardSummary by remember { mutableStateOf<JSONObject?>(null) }
     var serverEvents by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var backupPassword by remember { mutableStateOf("") }
@@ -973,7 +977,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         }
         if (selectedPanelTab == "offers") {
             // Offline-first: use cached personal products and pending scan results before any server request.
-            val status = if (personalProductsMode == "archived") "archived" else "active"
+            val status = when (personalProductsMode) { "archived" -> "archived"; "all" -> "all"; else -> "active" }
             val cached = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, personalProductsMode) }
             val pending = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
             remoteListings = mergeLocalPendingListings(cached, pending)
@@ -1003,15 +1007,17 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         localCursor.optInt("total") + " · الدورة " + localCursor.optInt("cycleCount")
                 }
                 "offers" -> {
-                    val status = if (personalProductsMode == "archived") "archived" else "active"
+                    val status = when (personalProductsMode) { "archived" -> "archived"; "all" -> "all"; else -> "active" }
                     val favorite = personalProductsMode == "favorites"
-                    val remote = withContext(Dispatchers.IO) {
-                        fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, status, favorite)
+                    val page = withContext(Dispatchers.IO) {
+                        fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId, status, favorite)
                     }
-                    val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
-                    remoteListings = mergeLocalPendingListings(remote, local)
-                    withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, remote) }
-                    savePersonalWidgetSnapshot(context, remote)
+                    productLibraryNextCursor = page.nextCursor
+                    productLibraryLocalOffset = 100
+                    val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
+                    remoteListings = mergeLocalPendingListings(page.rows, local)
+                    withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, page.rows) }
+                    savePersonalWidgetSnapshot(context, page.rows)
                     productLibraryMessage = "تم تحديث مكتبة منتجاتك من سجل الأسعار المؤكد."
                     scope.launch { runCatching { refreshTrend2ProductsWidget(context) } }
                 }
@@ -2880,8 +2886,8 @@ private fun mergeLocalPendingListings(
     return merged.values.toList()
 }
 
-private suspend fun loadLocalPendingListings(context: Context, storeId: String): List<JSONObject> =
-    LocalFirstStore(context).localProducts(storeId, limit = 100, offset = 0)
+private suspend fun loadLocalPendingListings(context: Context, storeId: String, offset: Int = 0): List<JSONObject> =
+    LocalFirstStore(context).localProducts(storeId, limit = 100, offset = offset)
 
 */
 
@@ -2922,14 +2928,20 @@ private fun fetchRemoteListings(base: String, token: String, storeId: String): L
     return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
 }
 
-private fun fetchPersonalListings(base: String, token: String, storeId: String, status: String, favorite: Boolean): List<JSONObject> {
+private fun fetchPersonalListingsPage(base: String, token: String, storeId: String, status: String, favorite: Boolean, cursor: String? = null): PersonalListingsPage {
     val encodedStore = java.net.URLEncoder.encode(storeId, "UTF-8")
     val safeStatus = if (status in setOf("active", "archived", "all")) status else "active"
-    val suffix = if (favorite) "&favorite=true" else ""
+    val suffix = (if (favorite) "&favorite=true" else "") +
+        (if (cursor.isNullOrBlank()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8"))
     val response = apiRequest(base, "/api/v1/my-products?storeId=$encodedStore&status=$safeStatus&limit=100$suffix", "GET", token)
-    val array = response.optJSONArray("listings") ?: return emptyList()
-    return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+    val array = response.optJSONArray("listings") ?: JSONArray()
+    val rows = (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+    val next = if (response.isNull("nextCursor")) null else response.optString("nextCursor").takeIf { it.isNotBlank() && it != "null" }
+    return PersonalListingsPage(rows, next)
 }
+
+private fun fetchPersonalListings(base: String, token: String, storeId: String, status: String, favorite: Boolean): List<JSONObject> =
+    fetchPersonalListingsPage(base, token, storeId, status, favorite).rows
 
 private fun fetchPersonalPriceHistory(base: String, token: String, listingKey: String, days: Int): List<JSONObject> {
     val encodedKey = java.net.URLEncoder.encode(listingKey, "UTF-8").replace("+", "%20")
