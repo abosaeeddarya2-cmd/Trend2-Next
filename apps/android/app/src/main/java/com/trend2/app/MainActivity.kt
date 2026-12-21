@@ -140,6 +140,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ScanOutboxScheduler.ensurePeriodic(this)
+        val savedServerBase = getSharedPreferences("trend2_server", Context.MODE_PRIVATE).getString("base", "").orEmpty()
+        if (savedServerBase.isNotBlank() && !DeviceTokenVault(this).load().isNullOrBlank()) {
+            ScanOutboxScheduler.enqueueNow(this)
+        }
         Trend2HomeActions.publishSavedLinksShortcut(this)
         if (intent?.action == Trend2HomeActions.ACTION_START_SAVED_LINK_SCAN) savedLinksScanRequest += 1
         setContent {
@@ -668,7 +673,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             list.optJSONObject(index)?.optString("reason")?.takeIf { it.isNotBlank() }
                                         }.distinct().joinToString("، ")
                                     }.orEmpty()
-                                    if (result.optBoolean("duplicateBatch", false) || rejected > 0) {
+                                    if (rejected > 0) {
                                         withContext(Dispatchers.IO) { localFirstStore.markBatchRejected(batchId, result) }
                                     } else {
                                         withContext(Dispatchers.IO) { localFirstStore.markBatchSynced(batchId) }
@@ -687,6 +692,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 } catch (syncError: Exception) {
                                     scannerMessage = "حُفظت الدفعة محليًا؛ تنتظر المزامنة: " + (syncError.message ?: "انقطاع الاتصال")
                                     recordBrowserEvent("حُفظت دفعة فحص محليًا بانتظار المزامنة")
+                                    ScanOutboxScheduler.enqueueNow(context)
                                 }
                             } else {
                                 scannerMessage = "حُفظت الدفعة محليًا دون خادم؛ ستتم مزامنتها بعد الإقران."
@@ -1004,7 +1010,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                     }
                     val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
                     remoteListings = mergeLocalPendingListings(remote, local)
-                    savePersonalProductsCache(context, selectedStoreId, personalProductsMode, remote)
+                    withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, remote) }
                     savePersonalWidgetSnapshot(context, remote)
                     productLibraryMessage = "تم تحديث مكتبة منتجاتك من سجل الأسعار المؤكد."
                     scope.launch { runCatching { refreshTrend2ProductsWidget(context) } }
@@ -1710,7 +1716,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                         if (personalProductsMode == "archived") "archived" else "active", personalProductsMode == "favorites")
                                                 }
                                                 remoteListings = mergeLocalPendingListings(remote, local)
-                                                savePersonalProductsCache(context, selectedStoreId, cacheMode, remote)
+                                                withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, cacheMode, remote) }
                                                 if (cacheMode == "active") {
                                                     savePersonalWidgetSnapshot(context, remote)
                                                     refreshTrend2ProductsWidget(context)
@@ -1779,7 +1785,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 val latest = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
                                                                     if (personalProductsMode == "archived") "archived" else "active", personalProductsMode == "favorites") }
                                                                 remoteListings = latest
-                                                                savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest)
+                                                                withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest) }
                                                                 val activeRows = if (personalProductsMode == "active") latest else withContext(Dispatchers.IO) {
                                                                     fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", false)
                                                                 }
@@ -1795,7 +1801,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 val target = if (personalProductsMode == "archived") "active" else "archived"
                                                                 withContext(Dispatchers.IO) { updatePersonalListing(serverBase, deviceToken!!, listingKey, JSONObject().put("status", target)) }
                                                                 remoteListings = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, target, false) }
-                                                                savePersonalProductsCache(context, selectedStoreId, target, remoteListings)
+                                                                withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, target, remoteListings) }
                                                                 val activeRows = if (target == "active") remoteListings else withContext(Dispatchers.IO) {
                                                                     fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", false)
                                                                 }
@@ -1818,7 +1824,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             if (!updated) error("PERSONAL_ALERT_SETTING_NOT_SAVED")
                                                             val latest = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", personalProductsMode == "favorites") }
                                                             remoteListings = latest
-                                                            savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest)
+                                                            withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest) }
                                                             if (personalProductsMode == "active") {
                                                                 savePersonalWidgetSnapshot(context, latest)
                                                                 refreshTrend2ProductsWidget(context)
@@ -2209,6 +2215,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             }
                             serverBase = normalizedBase
                             deviceToken = token
+                            ScanOutboxScheduler.enqueueNow(context)
                             pairingMessage = "تم إقران الجهاز. جارٍ مزامنة المتاجر والروابط المحلية…"
                             try {
                                 val remote = withContext(Dispatchers.IO) { fetchRemoteStores(normalizedBase, token) }
@@ -2780,7 +2787,7 @@ private fun validateApiBase(base: String): String {
     return uri.toString().trimEnd('/')
 }
 
-private fun apiRequest(base: String, path: String, method: String, token: String? = null, body: JSONObject? = null, ifMatch: Int? = null): JSONObject {
+internal fun apiRequest(base: String, path: String, method: String, token: String? = null, body: JSONObject? = null, ifMatch: Int? = null): JSONObject {
     val normalized = validateApiBase(base)
     val connection = (URI("$normalized$path").toURL().openConnection() as java.net.HttpURLConnection).apply {
         instanceFollowRedirects = false
@@ -2873,59 +2880,24 @@ private fun mergeLocalPendingListings(
     return merged.values.toList()
 }
 
-private fun loadLocalPendingListings(context: Context, storeId: String): List<JSONObject> {
-    val mapped = linkedMapOf<String, JSONObject>()
-    fun appendProduct(product: JSONObject, localPending: Boolean, rejectionReason: String? = null) {
-        val listingId = product.optString("listingId")
-        if (listingId.isBlank()) return
-        mapped[listingId] = JSONObject()
-            .put("listingId", listingId)
-            .put("title", product.optString("title", listingId))
-            .put("latestPriceMinor", product.optLong("currentPriceMinor", -1L))
-            .put("currency", product.optString("currency", "TRY"))
-            .put("latestConfirmed", false)
-            .put("localPending", localPending)
-            .put("localRejected", !rejectionReason.isNullOrBlank())
-            .put("rejectionReason", rejectionReason ?: JSONObject.NULL)
-            .put("url", product.optString("productUrl"))
-            .put("imageUrl", product.optString("imageUrl"))
-            .put("observedAt", product.optString("observedAt"))
-    }
-    val local = LocalFirstStore(context)
-    local.pendingBatches(250).forEach { batch ->
-        val payload = batch.optJSONObject("payload") ?: return@forEach
-        if (payload.optString("storeId", "trendyol") != storeId) return@forEach
-        val items = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: return@forEach
-        for (index in 0 until items.length()) items.optJSONObject(index)?.let { appendProduct(it, true) }
-    }
-    local.rejectedBatches(50).forEach { batch ->
-        val payload = batch.optJSONObject("payload") ?: return@forEach
-        if (payload.optString("storeId", "trendyol") != storeId) return@forEach
-        val items = payload.optJSONArray("items") ?: return@forEach
-        for (index in 0 until items.length()) {
-            val item = items.optJSONObject(index) ?: continue
-            appendProduct(item, false, item.optString("localRejectionReason", "SERVER_REJECTED"))
-        }
-    }
-    return mapped.values.toList()
-}
+private suspend fun loadLocalPendingListings(context: Context, storeId: String): List<JSONObject> =
+    LocalFirstStore(context).localProducts(storeId, limit = 100, offset = 0)
 
-private fun syncPendingScanBatches(context: Context, base: String, token: String, limit: Int = 2): Int {
+*/
+
+private suspend fun syncPendingScanBatches(context: Context, base: String, token: String, limit: Int = 2): Int {
     val local = LocalFirstStore(context)
     var synced = 0
-    local.pendingBatches(limit).forEach { row ->
+    for (row in local.pendingBatches(limit)) {
         val id = row.optString("batchId")
-        val payload = row.optJSONObject("payload") ?: return@forEach
+        val payload = row.optJSONObject("payload") ?: continue
         try {
             val result = apiRequest(base, "/api/v1/scans/trendyol/batches", "POST", token, payload)
             val rejected = result.optJSONArray("rejected")?.length() ?: 0
-            if (result.optBoolean("duplicateBatch", false) || rejected > 0) {
-                local.markBatchRejected(id, result)
-            } else if (local.markBatchSynced(id)) {
-                synced++
-            }
-        } catch (_: Exception) {
-            // Keep the batch on device for a later retry.
+            if (rejected > 0) local.markBatchRejected(id, result)
+            else if (local.markBatchSynced(id)) synced++
+        } catch (error: Exception) {
+            local.recordBatchFailure(id, error.message ?: "SCAN_BATCH_SYNC_FAILED")
         }
     }
     return synced
@@ -3095,7 +3067,7 @@ private fun updateRemoteStoreSettings(base: String, token: String, store: StoreP
     return store.copy(settingsJson = settings.toString(), settingsVersion = saved.optInt("settingsVersion", store.settingsVersion + 1))
 }
 
-private class DeviceTokenVault(private val context: Context) {
+internal class DeviceTokenVault(private val context: Context) {
     private val alias = "trend2-next-device-token-key"
     private val prefs = context.getSharedPreferences("trend2_secure_session", Context.MODE_PRIVATE)
     private fun key(): SecretKey {

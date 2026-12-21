@@ -20,6 +20,9 @@ build = Path("apps/android/app/build.gradle.kts").read_text(encoding="utf-8")
 widget = Path("apps/android/app/src/main/java/com/trend2/app/Trend2ProductsWidget.kt").read_text(encoding="utf-8")
 home_actions = Path("apps/android/app/src/main/java/com/trend2/app/Trend2HomeActions.kt").read_text(encoding="utf-8")
 product_cache = Path("apps/android/app/src/main/java/com/trend2/app/PersonalProductsCache.kt").read_text(encoding="utf-8")
+room_store = Path("apps/android/app/src/main/java/com/trend2/app/RoomLocalDataStore.kt").read_text(encoding="utf-8")
+outbox_worker = Path("apps/android/app/src/main/java/com/trend2/app/ScanOutboxWorker.kt").read_text(encoding="utf-8")
+outbox_scheduler = Path("apps/android/app/src/main/java/com/trend2/app/ScanOutboxScheduler.kt").read_text(encoding="utf-8")
 widget_info = Path("apps/android/app/src/main/res/xml/trend2_products_widget_info.xml").read_text(encoding="utf-8")
 wrangler = Path("apps/worker/wrangler.toml").read_text(encoding="utf-8")
 checks = {
@@ -187,13 +190,25 @@ checks = {
     "android_widget_shows_only_active_confirmed_bounded_snapshot": 'it.optString("status", "active") == "active"' in widget and 'it.optBoolean("latestConfirmed", false)' in widget and ".take(3)" in widget,
     "android_widget_is_declared_as_home_screen_widget": "Trend2ProductsWidgetReceiver" in manifest and 'android:resource="@xml/trend2_products_widget_info"' in manifest and 'android:widgetCategory="home_screen"' in widget_info,
     "android_widget_refresh_is_foreground_triggered_not_claimed_as_scanner": "updatePeriodMillis=\"0\"" in widget_info and "updateAll(context)" in widget,
-    "android_widget_dependency_and_product_cache_are_bounded": "androidx.glance:glance-appwidget:1.1.1" in build and "MAX_ROWS = 200" in product_cache,
+    "android_widget_and_product_cache_use_room_without_a_total_row_ceiling": "androidx.glance:glance-appwidget:1.1.1" in build and "androidx.room:room-runtime:2.8.5" in build and "RoomLocalDataStore" in product_cache and "MAX_ROWS" not in product_cache,
 
 
     "android_home_widget_has_one_tap_saved_link_scan_action": "بدء فحص الروابط المحفوظة" in widget and "startSavedLinksIntent(currentContext)" in widget and 'android:minHeight="150dp"' in widget_info,
     "android_launcher_long_press_exposes_saved_link_scan_shortcut": "ShortcutManagerCompat.addDynamicShortcuts" in home_actions and "بدء فحص الروابط" in home_actions and "R.mipmap.ic_launcher" in home_actions,
     "android_home_scan_action_is_consumed_on_cold_and_warm_activity_launch": "onNewIntent(intent: Intent)" in source and "ACTION_START_SAVED_LINK_SCAN" in source and "savedLinksScanRequest" in source,
     "android_home_scan_waits_for_webview_and_selects_trendyol_saved_links": "LaunchedEffect(startSavedLinksRequest, selectedStoreId, webView)" in source and "handledHomeScanRequest" in source and 'selectedStoreId = "trendyol"' in source and "startSavedLinkCycle()" in source,
+    "android_room_has_durable_product_price_and_outbox_tables": all(token in room_store for token in ('@Entity(tableName = "local_products"', '@Entity(tableName = "local_price_history"', '@Entity(tableName = "pending_scan_batches"', '@Entity(tableName = "rejected_scan_batches"'))),
+    "android_room_preserves_first_discovery_last_seen_and_last_update": all(token in room_store for token in ("firstDiscoveredAt", "lastSeenAt", "lastUpdatedAt", "parseTimestampValue(item.opt(\"discoveredAt\"))")),
+    "android_room_legacy_import_uses_one_process_wide_migration_mutex": "GLOBAL_MIGRATION_MUTEX.withLock" in room_store and "@Volatile private var isLegacyImported" in room_store,
+    "android_room_imports_legacy_preferences_before_clearing_them": all(token in room_store for token in ('"pending_batches"', '"rejected_scan_batches"', "legacy.edit().remove", "legacy_shared_preferences_to_room_v1")),
+    "android_local_outbox_has_no_total_byte_or_batch_count_cap": all(token not in local_store for token in ("MAX_PENDING_SCAN_QUEUE_BYTES", "MAX_LOCAL_PENDING_BATCHES_FOR_DISPLAY", "LOCAL_SCAN_QUEUE_STORAGE_LIMIT")) and "MAX_BATCH_BYTES" in room_store and "MAX_PRODUCTS_PER_BATCH" in room_store,
+    "android_rejected_batch_archive_has_no_truncating_tail": "bounded = JSONArray()" not in local_store and "archive.length() - 50" not in local_store,
+    "android_background_outbox_uses_network_constrained_workmanager": "androidx.work:work-runtime-ktx:2.12.0" in build and "enqueueUniqueWork" in outbox_scheduler and "enqueueUniquePeriodicWork" in outbox_scheduler and "NetworkType.CONNECTED" in outbox_scheduler,
+    "android_background_worker_only_delivers_persisted_batches": '"/api/v1/scans/trendyol/batches"' in outbox_worker and "android.webkit.WebView" not in outbox_worker and "scannerScript" not in outbox_worker and "Result.retry()" in outbox_worker,
+    "android_workmanager_sync_is_periodic_and_never_claims_background_scanning": "15, TimeUnit.MINUTES" in outbox_scheduler and "ScanOutboxScheduler.ensurePeriodic(this)" in source,
+    "android_outbox_retry_persists_error_and_attempt_count": "recordBatchFailure" in outbox_worker and "attempts = attempts + 1" in room_store,
+    "android_idempotent_duplicate_batch_is_treated_as_acknowledged": "duplicateBatch means the server already processed" in outbox_worker and "if (rejected > 0) local.markBatchRejected" in outbox_worker,
+    "android_personal_cache_is_not_truncated_to_fixed_total_rows": "rows.take(" not in product_cache and "MAX_ROWS" not in product_cache and "LIMIT :limit OFFSET :offset" in room_store,
 }
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():

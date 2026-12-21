@@ -1,0 +1,659 @@
+package com.trend2.app
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Upsert
+import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.time.OffsetDateTime
+
+@Entity(tableName = "pending_scan_batches", indices = [Index(value = ["createdAt"])])
+internal data class PendingScanBatchEntity(
+    @PrimaryKey val batchId: String,
+    val payloadJson: String,
+    val productCount: Int,
+    val createdAt: Long,
+    val attempts: Int = 0,
+    val lastError: String = ""
+)
+
+@Entity(tableName = "rejected_scan_batches", indices = [Index(value = ["archivedAt"])])
+internal data class RejectedScanBatchEntity(
+    @PrimaryKey val batchId: String,
+    val recordJson: String,
+    val archivedAt: Long
+)
+
+@Entity(
+    tableName = "local_products",
+    primaryKeys = ["storeId", "listingId"],
+    indices = [Index(value = ["storeId", "lastSeenAt"])]
+)
+internal data class LocalProductEntity(
+    val storeId: String,
+    val listingId: String,
+    val title: String,
+    val productUrl: String,
+    val imageUrl: String,
+    val currentPriceMinor: Long,
+    val referencePriceMinor: Long,
+    val currency: String,
+    val firstDiscoveredAt: Long,
+    val lastSeenAt: Long,
+    val lastUpdatedAt: Long,
+    val syncState: String,
+    val rejectionReason: String,
+    val listingKey: String,
+    val rawJson: String
+)
+
+@Entity(
+    tableName = "local_price_history",
+    indices = [Index(value = ["storeId", "listingId", "observedAt"])]
+)
+internal data class LocalPriceHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val storeId: String,
+    val listingId: String,
+    val priceMinor: Long,
+    val referencePriceMinor: Long,
+    val currency: String,
+    val discountPercent: Double,
+    val observedAt: Long,
+    val source: String
+)
+
+@Entity(
+    tableName = "personal_product_cache",
+    primaryKeys = ["storeId", "mode", "listingId"],
+    indices = [Index(value = ["storeId", "mode", "updatedAt"])]
+)
+internal data class PersonalProductCacheEntity(
+    val storeId: String,
+    val mode: String,
+    val listingId: String,
+    val rawJson: String,
+    val updatedAt: Long
+)
+
+@Entity(tableName = "local_migration_state")
+internal data class LocalMigrationStateEntity(@PrimaryKey val migrationId: String, val completedAt: Long)
+
+@Dao
+internal interface PendingScanBatchDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(row: PendingScanBatchEntity): Long
+
+    @Query("SELECT * FROM pending_scan_batches WHERE batchId = :batchId")
+    suspend fun get(batchId: String): PendingScanBatchEntity?
+
+    @Query("SELECT * FROM pending_scan_batches ORDER BY createdAt ASC LIMIT :limit")
+    suspend fun page(limit: Int): List<PendingScanBatchEntity>
+
+    @Query("SELECT * FROM pending_scan_batches ORDER BY createdAt ASC")
+    suspend fun all(): List<PendingScanBatchEntity>
+
+    @Query("SELECT COUNT(*) FROM pending_scan_batches")
+    suspend fun count(): Int
+
+    @Query("DELETE FROM pending_scan_batches WHERE batchId = :batchId")
+    suspend fun delete(batchId: String): Int
+
+    @Query("DELETE FROM pending_scan_batches")
+    suspend fun clearAll()
+
+    @Query("UPDATE pending_scan_batches SET attempts = attempts + 1, lastError = :error WHERE batchId = :batchId")
+    suspend fun recordFailure(batchId: String, error: String): Int
+}
+
+@Dao
+internal interface RejectedScanBatchDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(row: RejectedScanBatchEntity)
+
+    @Query("SELECT * FROM rejected_scan_batches ORDER BY archivedAt DESC LIMIT :limit OFFSET :offset")
+    suspend fun page(limit: Int, offset: Int): List<RejectedScanBatchEntity>
+
+    @Query("SELECT * FROM rejected_scan_batches ORDER BY archivedAt DESC")
+    suspend fun all(): List<RejectedScanBatchEntity>
+
+    @Query("DELETE FROM rejected_scan_batches")
+    suspend fun clearAll()
+}
+
+@Dao
+internal interface LocalProductDao {
+    @Query("SELECT * FROM local_products WHERE storeId = :storeId AND listingId = :listingId")
+    suspend fun get(storeId: String, listingId: String): LocalProductEntity?
+
+    @Upsert
+    suspend fun upsert(row: LocalProductEntity)
+
+    @Upsert
+    suspend fun upsertAll(rows: List<LocalProductEntity>)
+
+    @Query("UPDATE local_products SET syncState = 'synced', rejectionReason = '' WHERE storeId = :storeId AND listingId = :listingId")
+    suspend fun markSynced(storeId: String, listingId: String): Int
+
+    @Query("UPDATE local_products SET syncState = 'rejected', rejectionReason = :reason WHERE storeId = :storeId AND listingId = :listingId")
+    suspend fun markRejected(storeId: String, listingId: String, reason: String): Int
+
+    @Query("SELECT * FROM local_products WHERE storeId = :storeId ORDER BY lastSeenAt DESC LIMIT :limit OFFSET :offset")
+    suspend fun page(storeId: String, limit: Int, offset: Int): List<LocalProductEntity>
+
+    @Query("SELECT * FROM local_products ORDER BY storeId, listingId")
+    suspend fun all(): List<LocalProductEntity>
+
+    @Query("DELETE FROM local_products")
+    suspend fun clearAll()
+}
+
+@Dao
+internal interface LocalPriceHistoryDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(row: LocalPriceHistoryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(rows: List<LocalPriceHistoryEntity>)
+
+    @Query("SELECT * FROM local_price_history WHERE storeId = :storeId AND listingId = :listingId ORDER BY observedAt DESC LIMIT :limit OFFSET :offset")
+    suspend fun page(storeId: String, listingId: String, limit: Int, offset: Int): List<LocalPriceHistoryEntity>
+
+    @Query("SELECT * FROM local_price_history ORDER BY observedAt")
+    suspend fun all(): List<LocalPriceHistoryEntity>
+
+    @Query("DELETE FROM local_price_history")
+    suspend fun clearAll()
+}
+
+@Dao
+internal interface PersonalProductCacheDao {
+    @Upsert
+    suspend fun upsertAll(rows: List<PersonalProductCacheEntity>)
+
+    @Query("SELECT * FROM personal_product_cache WHERE storeId = :storeId AND mode = :mode ORDER BY updatedAt DESC LIMIT :limit OFFSET :offset")
+    suspend fun page(storeId: String, mode: String, limit: Int, offset: Int): List<PersonalProductCacheEntity>
+
+    @Query("SELECT * FROM personal_product_cache ORDER BY storeId, mode, updatedAt DESC")
+    suspend fun all(): List<PersonalProductCacheEntity>
+
+    @Query("DELETE FROM personal_product_cache")
+    suspend fun clearAll()
+}
+
+@Dao
+internal interface LocalMigrationDao {
+    @Query("SELECT * FROM local_migration_state WHERE migrationId = :id")
+    suspend fun get(id: String): LocalMigrationStateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(row: LocalMigrationStateEntity)
+}
+
+@Database(
+    entities = [
+        PendingScanBatchEntity::class,
+        RejectedScanBatchEntity::class,
+        LocalProductEntity::class,
+        LocalPriceHistoryEntity::class,
+        PersonalProductCacheEntity::class,
+        LocalMigrationStateEntity::class
+    ],
+    version = 1,
+    exportSchema = false
+)
+internal abstract class Trend2Database : RoomDatabase() {
+    abstract fun pendingBatches(): PendingScanBatchDao
+    abstract fun rejectedBatches(): RejectedScanBatchDao
+    abstract fun products(): LocalProductDao
+    abstract fun priceHistory(): LocalPriceHistoryDao
+    abstract fun personalCache(): PersonalProductCacheDao
+    abstract fun migrations(): LocalMigrationDao
+
+    companion object {
+        @Volatile private var instance: Trend2Database? = null
+
+        fun get(context: Context): Trend2Database = instance ?: synchronized(this) {
+            instance ?: Room.databaseBuilder(
+                context.applicationContext,
+                Trend2Database::class.java,
+                "trend2_local_v2.db"
+            ).setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING).build().also { instance = it }
+        }
+    }
+}
+
+/**
+ * Durable local catalogue and outbox. Product history is independent from delivery state:
+ * acknowledging a batch never deletes the product or its price observations.
+ */
+internal class RoomLocalDataStore(context: Context) {
+    private val appContext = context.applicationContext
+    private val db = Trend2Database.get(appContext)
+    suspend fun ensureLegacyImported() = withContext(Dispatchers.IO) {
+        if (isLegacyImported) return@withContext
+        GLOBAL_MIGRATION_MUTEX.withLock {
+            if (isLegacyImported) return@withLock
+            if (db.migrations().get(LEGACY_MIGRATION) != null) {
+                isLegacyImported = true
+                return@withLock
+            }
+            val legacy = appContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+            val pending = parseArray(legacy.getString("pending_batches", "[]"))
+            val rejected = parseArray(legacy.getString("rejected_scan_batches", "[]"))
+            val cachePrefs = appContext.getSharedPreferences(PERSONAL_CACHE_PREFS, Context.MODE_PRIVATE)
+            val cacheRows = cachePrefs.all
+            db.withTransaction {
+                for (i in 0 until pending.length()) {
+                    val row = pending.optJSONObject(i) ?: continue
+                    val id = row.optString("batchId")
+                    val payload = row.optJSONObject("payload") ?: continue
+                    if (id.isBlank()) continue
+                    val inserted = db.pendingBatches().insert(
+                        PendingScanBatchEntity(id, payload.toString(), row.optInt("productCount"), row.optLong("createdAt", now()))
+                    )
+                    if (inserted >= 0L) indexPayload(payload, "pending")
+                }
+                for (i in 0 until rejected.length()) {
+                    val row = rejected.optJSONObject(i) ?: continue
+                    val id = row.optString("batchId")
+                    if (id.isBlank()) continue
+                    db.rejectedBatches().insert(
+                        RejectedScanBatchEntity(id, row.toString(), row.optLong("archivedAt", now()))
+                    )
+                    val payload = row.optJSONObject("payload") ?: continue
+                    val items = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: JSONArray()
+                    for (j in 0 until items.length()) {
+                        val item = items.optJSONObject(j) ?: continue
+                        val reason = item.optString("localRejectionReason", "SERVER_REJECTED")
+                        upsertProduct(payload.optString("storeId", "trendyol"), item, "rejected", reason)
+                    }
+                }
+                cacheRows.forEach { (key, value) ->
+                    val raw = value as? String ?: return@forEach
+                    val separator = key.lastIndexOf(':')
+                    if (separator <= 0) return@forEach
+                    val storeId = key.substring(0, separator)
+                    val mode = key.substring(separator + 1)
+                    if (mode !in CACHE_MODES) return@forEach
+                    val rows = parseArray(raw)
+                    for (i in 0 until rows.length()) {
+                        val item = rows.optJSONObject(i) ?: continue
+                        val id = item.optString("listingId").ifBlank { item.optString("listingKey") }
+                        if (id.isBlank()) continue
+                        db.personalCache().upsertAll(listOf(PersonalProductCacheEntity(storeId, mode, id, item.toString(), now())))
+                        upsertProduct(storeId, item, "synced", "")
+                    }
+                }
+                db.migrations().insert(LocalMigrationStateEntity(LEGACY_MIGRATION, now()))
+            }
+            // Only remove the legacy payload keys after the Room transaction and marker commit.
+            legacy.edit().remove("pending_batches").remove("rejected_scan_batches").commit()
+            cachePrefs.edit().clear().commit()
+            isLegacyImported = true
+        }
+    }
+
+    suspend fun enqueueScanBatch(raw: String): JSONObject {
+        require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BATCH_BYTES) { "LOCAL_BATCH_TOO_LARGE" }
+        val payload = JSONObject(raw)
+        val id = payload.optString("batchId")
+        require(id.matches(Regex("[A-Za-z0-9_-]{1,100}"))) { "LOCAL_BATCH_ID_INVALID" }
+        val storeId = payload.optString("storeId", "trendyol")
+        require(storeId == "trendyol") { "LOCAL_SCAN_STORE_UNSUPPORTED" }
+        val items = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: JSONArray()
+        require(items.length() in 1..MAX_PRODUCTS_PER_BATCH) { "LOCAL_BATCH_PRODUCT_LIMIT" }
+        ensureLegacyImported()
+        val inserted = db.withTransaction {
+            if (db.pendingBatches().get(id) != null) false
+            else {
+                db.pendingBatches().insert(PendingScanBatchEntity(id, payload.toString(), items.length(), now()))
+                indexPayload(payload, "pending")
+                true
+            }
+        }
+        return JSONObject().put("duplicate", !inserted).put("stored", items.length())
+            .put("pendingBatches", db.pendingBatches().count())
+    }
+
+    suspend fun pendingBatches(limit: Int = 2): List<JSONObject> {
+        ensureLegacyImported()
+        return db.pendingBatches().page(limit.coerceAtLeast(1)).map { row ->
+            JSONObject().put("batchId", row.batchId).put("payload", JSONObject(row.payloadJson))
+                .put("productCount", row.productCount).put("createdAt", row.createdAt)
+                .put("attempts", row.attempts).put("lastError", row.lastError)
+        }
+    }
+
+    suspend fun hasPendingBatches(): Boolean {
+        ensureLegacyImported()
+        return db.pendingBatches().count() > 0
+    }
+
+    suspend fun recordBatchFailure(batchId: String, error: String) {
+        ensureLegacyImported()
+        db.pendingBatches().recordFailure(batchId, error.take(500))
+    }
+
+    suspend fun markBatchSynced(batchId: String): Boolean {
+        ensureLegacyImported()
+        return db.withTransaction {
+            val row = db.pendingBatches().get(batchId) ?: return@withTransaction false
+            val payload = JSONObject(row.payloadJson)
+            val storeId = payload.optString("storeId", "trendyol")
+            val items = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: JSONArray()
+            for (i in 0 until items.length()) {
+                val item = items.optJSONObject(i) ?: continue
+                val id = item.optString("listingId")
+                if (id.isNotBlank()) db.products().markSynced(storeId, id)
+            }
+            db.pendingBatches().delete(batchId) > 0
+        }
+    }
+
+    suspend fun rejectedBatches(limit: Int = 50): List<JSONObject> {
+        ensureLegacyImported()
+        return db.rejectedBatches().page(limit.coerceAtLeast(1), 0).map { JSONObject(it.recordJson) }
+    }
+
+    suspend fun markBatchRejected(batchId: String, serverResponse: JSONObject): Boolean {
+        ensureLegacyImported()
+        return db.withTransaction {
+            val row = db.pendingBatches().get(batchId) ?: return@withTransaction false
+            val payload = JSONObject(row.payloadJson)
+            val storeId = payload.optString("storeId", "trendyol")
+            val sourceItems = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: JSONArray()
+            val serverRejected = serverResponse.optJSONArray("rejected")
+            val rejectedItems = JSONArray()
+            val rejectedReasons = JSONArray()
+            val rejectedIndexes = mutableSetOf<Int>()
+            if (serverRejected != null) {
+                for (i in 0 until serverRejected.length()) {
+                    val rejection = serverRejected.optJSONObject(i) ?: continue
+                    val index = rejection.optInt("index", -1)
+                    val item = sourceItems.optJSONObject(index) ?: continue
+                    rejectedIndexes += index
+                    val reason = rejection.optString("reason", "SERVER_REJECTED")
+                    rejectedItems.put(JSONObject(item.toString()).put("localRejectionReason", reason))
+                    rejectedReasons.put(JSONObject(rejection.toString()))
+                    val productId = item.optString("listingId")
+                    if (productId.isNotBlank()) db.products().markRejected(storeId, productId, reason)
+                }
+            }
+            for (i in 0 until sourceItems.length()) {
+                if (i in rejectedIndexes) continue
+                val item = sourceItems.optJSONObject(i) ?: continue
+                val productId = item.optString("listingId")
+                if (productId.isNotBlank()) db.products().markSynced(storeId, productId)
+            }
+            val archivedPayload = JSONObject(payload.toString()).apply {
+                remove("products")
+                put("items", rejectedItems)
+            }
+            val record = JSONObject().put("batchId", batchId).put("payload", archivedPayload)
+                .put("rejections", rejectedReasons).put("serverStored", serverResponse.optInt("stored", 0))
+                .put("serverQualified", serverResponse.optInt("qualified", 0)).put("archivedAt", now())
+            db.rejectedBatches().insert(RejectedScanBatchEntity(batchId, record.toString(), now()))
+            db.pendingBatches().delete(batchId)
+            true
+        }
+    }
+
+    suspend fun localProducts(storeId: String, limit: Int = 100, offset: Int = 0): List<JSONObject> {
+        ensureLegacyImported()
+        return db.products().page(storeId, limit.coerceAtLeast(1), offset.coerceAtLeast(0)).map { row ->
+            val raw = JSONObject(row.rawJson)
+            JSONObject()
+                .put("listingId", row.listingId).put("title", row.title)
+                .put("latestPriceMinor", row.currentPriceMinor).put("currency", row.currency)
+                .put("latestConfirmed", row.syncState == "synced")
+                .put("localPending", row.syncState == "pending")
+                .put("localRejected", row.syncState == "rejected").put("rejectionReason", row.rejectionReason)
+                .put("url", row.productUrl).put("imageUrl", row.imageUrl)
+                .put("observedAt", raw.optString("observedAt")).put("discoveredAt", row.firstDiscoveredAt)
+                .put("lastSeenAt", row.lastSeenAt).put("lastUpdatedAt", row.lastUpdatedAt)
+                .put("listingKey", row.listingKey)
+        }
+    }
+
+    suspend fun priceHistory(storeId: String, listingId: String, limit: Int = 100, offset: Int = 0): List<JSONObject> {
+        ensureLegacyImported()
+        return db.priceHistory().page(storeId, listingId, limit.coerceAtLeast(1), offset.coerceAtLeast(0)).map { row ->
+            JSONObject().put("priceMinor", row.priceMinor).put("referencePriceMinor", row.referencePriceMinor)
+                .put("currency", row.currency).put("discountPercent", row.discountPercent)
+                .put("observedAt", row.observedAt).put("source", row.source)
+        }
+    }
+
+    suspend fun savePersonalCache(storeId: String, mode: String, rows: List<JSONObject>) {
+        require(mode in CACHE_MODES)
+        ensureLegacyImported()
+        val timestamp = now()
+        val entries = rows.mapNotNull { row ->
+            val id = row.optString("listingId").ifBlank { row.optString("listingKey") }
+            if (id.isBlank()) null else {
+                upsertProduct(storeId, row, "synced", "")
+                PersonalProductCacheEntity(storeId, mode, id, row.toString(), timestamp)
+            }
+        }
+        if (entries.isNotEmpty()) db.personalCache().upsertAll(entries)
+    }
+
+    suspend fun loadPersonalCache(storeId: String, mode: String, limit: Int = 100, offset: Int = 0): List<JSONObject> {
+        require(mode in CACHE_MODES)
+        ensureLegacyImported()
+        return db.personalCache().page(storeId, mode, limit.coerceAtLeast(1), offset.coerceAtLeast(0))
+            .map { JSONObject(it.rawJson) }
+    }
+
+    suspend fun buildSnapshot(metadata: JSONObject): JSONObject {
+        ensureLegacyImported()
+        val pending = JSONArray()
+        db.pendingBatches().all().forEach { row ->
+            pending.put(JSONObject().put("batchId", row.batchId).put("payload", JSONObject(row.payloadJson))
+                .put("productCount", row.productCount).put("createdAt", row.createdAt)
+                .put("attempts", row.attempts).put("lastError", row.lastError))
+        }
+        val rejected = JSONArray()
+        db.rejectedBatches().all().forEach { rejected.put(JSONObject(it.recordJson)) }
+        val products = JSONArray()
+        db.products().all().forEach { row -> products.put(productToJson(row)) }
+        val history = JSONArray()
+        db.priceHistory().all().forEach { row ->
+            history.put(JSONObject().put("storeId", row.storeId).put("listingId", row.listingId)
+                .put("priceMinor", row.priceMinor).put("referencePriceMinor", row.referencePriceMinor)
+                .put("currency", row.currency).put("discountPercent", row.discountPercent)
+                .put("observedAt", row.observedAt).put("source", row.source))
+        }
+        val cache = JSONArray()
+        db.personalCache().all().forEach { row ->
+            cache.put(JSONObject().put("storeId", row.storeId).put("mode", row.mode)
+                .put("listingId", row.listingId).put("rawJson", row.rawJson).put("updatedAt", row.updatedAt))
+        }
+        return JSONObject(metadata.toString()).put("schemaVersion", 2)
+            .put("pendingScanBatches", pending).put("rejectedScanBatches", rejected)
+            .put("localProducts", products).put("localPriceHistory", history)
+            .put("personalProductCache", cache)
+    }
+
+    suspend fun restoreSnapshot(snapshot: JSONObject) {
+        ensureLegacyImported()
+        val pending = snapshot.optJSONArray("pendingScanBatches") ?: JSONArray()
+        val rejected = snapshot.optJSONArray("rejectedScanBatches") ?: JSONArray()
+        val products = snapshot.optJSONArray("localProducts") ?: JSONArray()
+        val history = snapshot.optJSONArray("localPriceHistory") ?: JSONArray()
+        val cache = snapshot.optJSONArray("personalProductCache") ?: JSONArray()
+        db.withTransaction {
+            if (snapshot.optInt("schemaVersion") >= 2) {
+                db.pendingBatches().clearAll()
+                db.rejectedBatches().clearAll()
+                db.products().clearAll()
+                db.priceHistory().clearAll()
+                db.personalCache().clearAll()
+            } else {
+                db.pendingBatches().clearAll()
+                db.rejectedBatches().clearAll()
+            }
+            for (i in 0 until pending.length()) {
+                val row = pending.optJSONObject(i) ?: continue
+                val payload = row.optJSONObject("payload") ?: continue
+                val id = row.optString("batchId")
+                if (id.isBlank()) continue
+                val items = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: JSONArray()
+                require(items.length() in 1..MAX_PRODUCTS_PER_BATCH) { "LOCAL_BACKUP_BATCH_INVALID" }
+                require(payload.toString().toByteArray(Charsets.UTF_8).size <= MAX_BATCH_BYTES) { "LOCAL_BACKUP_BATCH_TOO_LARGE" }
+                db.pendingBatches().insert(PendingScanBatchEntity(
+                    id, payload.toString(), items.length(), row.optLong("createdAt", now()),
+                    row.optInt("attempts"), row.optString("lastError")
+                ))
+                indexPayload(payload, "pending")
+            }
+            for (i in 0 until rejected.length()) {
+                val row = rejected.optJSONObject(i) ?: continue
+                val id = row.optString("batchId")
+                if (id.isNotBlank()) db.rejectedBatches().insert(RejectedScanBatchEntity(id, row.toString(), row.optLong("archivedAt", now())))
+            }
+            val importedProducts = mutableListOf<LocalProductEntity>()
+            for (i in 0 until products.length()) {
+                val row = products.optJSONObject(i) ?: continue
+                importedProducts += productFromJson(row)
+            }
+            if (importedProducts.isNotEmpty()) db.products().upsertAll(importedProducts)
+            val importedHistory = mutableListOf<LocalPriceHistoryEntity>()
+            for (i in 0 until history.length()) {
+                val row = history.optJSONObject(i) ?: continue
+                importedHistory += LocalPriceHistoryEntity(
+                    storeId = row.optString("storeId"), listingId = row.optString("listingId"),
+                    priceMinor = row.optLong("priceMinor"), referencePriceMinor = row.optLong("referencePriceMinor"),
+                    currency = row.optString("currency", "TRY"), discountPercent = row.optDouble("discountPercent", 0.0),
+                    observedAt = row.optLong("observedAt", now()), source = row.optString("source", "backup")
+                )
+            }
+            if (importedHistory.isNotEmpty()) db.priceHistory().insertAll(importedHistory)
+            val importedCache = mutableListOf<PersonalProductCacheEntity>()
+            for (i in 0 until cache.length()) {
+                val row = cache.optJSONObject(i) ?: continue
+                if (row.optString("mode") !in CACHE_MODES) continue
+                importedCache += PersonalProductCacheEntity(
+                    row.optString("storeId"), row.optString("mode"), row.optString("listingId"),
+                    row.optString("rawJson"), row.optLong("updatedAt", now())
+                )
+            }
+            if (importedCache.isNotEmpty()) db.personalCache().upsertAll(importedCache)
+        }
+    }
+
+    private suspend fun indexPayload(payload: JSONObject, state: String) {
+        val storeId = payload.optString("storeId", "trendyol")
+        val items = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: JSONArray()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            upsertProduct(storeId, item, state, "")
+        }
+    }
+
+    private suspend fun upsertProduct(storeId: String, item: JSONObject, state: String, rejectionReason: String) {
+        val listingId = item.optString("listingId").ifBlank { item.optString("listingKey") }
+        if (listingId.isBlank()) return
+        val observedAt = parseTimestampValue(item.opt("observedAt")).takeIf { it > 0L } ?: now()
+        val currentPrice = item.optLong("currentPriceMinor", item.optLong("latestPriceMinor", 0L))
+        val referencePrice = item.optLong("referencePriceMinor", item.optLong("originalPriceMinor", 0L))
+        val previous = db.products().get(storeId, listingId)
+        val sourceFirstSeen = parseTimestampValue(item.opt("firstDiscoveredAt"))
+            .takeIf { it > 0L } ?: parseTimestampValue(item.opt("discoveredAt")).takeIf { it > 0L } ?: observedAt
+        val sourceLastSeen = parseTimestampValue(item.opt("lastSeenAt")).takeIf { it > 0L } ?: observedAt
+        val firstSeen = previous?.firstDiscoveredAt ?: sourceFirstSeen
+        val lastSeen = maxOf(previous?.lastSeenAt ?: 0L, sourceLastSeen, observedAt)
+        val merged = if (previous == null) JSONObject(item.toString()) else JSONObject(previous.rawJson).apply {
+            val keys = item.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                put(key, item.opt(key))
+            }
+        }
+        val row = LocalProductEntity(
+            storeId = storeId, listingId = listingId,
+            title = item.optString("title").ifBlank { previous?.title.orEmpty() },
+            productUrl = item.optString("productUrl").ifBlank { item.optString("url", previous?.productUrl.orEmpty()) },
+            imageUrl = item.optString("imageUrl").ifBlank { previous?.imageUrl.orEmpty() },
+            currentPriceMinor = if (currentPrice > 0L) currentPrice else previous?.currentPriceMinor ?: 0L,
+            referencePriceMinor = if (referencePrice > 0L) referencePrice else previous?.referencePriceMinor ?: 0L,
+            currency = item.optString("currency").ifBlank { previous?.currency ?: "TRY" },
+            firstDiscoveredAt = firstSeen, lastSeenAt = lastSeen, lastUpdatedAt = now(),
+            syncState = if (state == "pending" && previous?.syncState == "synced") "synced" else state,
+            rejectionReason = rejectionReason,
+            listingKey = item.optString("listingKey").ifBlank { previous?.listingKey.orEmpty() },
+            rawJson = merged.toString()
+        )
+        db.products().upsert(row)
+        if (currentPrice > 0L && (previous == null || previous.currentPriceMinor != currentPrice ||
+                previous.referencePriceMinor != referencePrice)) {
+            db.priceHistory().insert(
+                LocalPriceHistoryEntity(
+                    storeId = storeId, listingId = listingId, priceMinor = currentPrice,
+                    referencePriceMinor = referencePrice, currency = row.currency,
+                    discountPercent = item.optDouble("calculatedDiscountPercent", item.optDouble("advertisedDiscountPercent", 0.0)),
+                    observedAt = observedAt, source = "visible_scan"
+                )
+            )
+        }
+    }
+
+    private fun productToJson(row: LocalProductEntity): JSONObject = JSONObject()
+        .put("storeId", row.storeId).put("listingId", row.listingId).put("title", row.title)
+        .put("productUrl", row.productUrl).put("imageUrl", row.imageUrl)
+        .put("currentPriceMinor", row.currentPriceMinor).put("referencePriceMinor", row.referencePriceMinor)
+        .put("currency", row.currency).put("firstDiscoveredAt", row.firstDiscoveredAt)
+        .put("lastSeenAt", row.lastSeenAt).put("lastUpdatedAt", row.lastUpdatedAt)
+        .put("syncState", row.syncState).put("rejectionReason", row.rejectionReason)
+        .put("listingKey", row.listingKey).put("rawJson", row.rawJson)
+
+    private fun productFromJson(row: JSONObject): LocalProductEntity = LocalProductEntity(
+        storeId = row.optString("storeId"), listingId = row.optString("listingId"),
+        title = row.optString("title"), productUrl = row.optString("productUrl"), imageUrl = row.optString("imageUrl"),
+        currentPriceMinor = row.optLong("currentPriceMinor"), referencePriceMinor = row.optLong("referencePriceMinor"),
+        currency = row.optString("currency", "TRY"), firstDiscoveredAt = row.optLong("firstDiscoveredAt", now()),
+        lastSeenAt = row.optLong("lastSeenAt", now()), lastUpdatedAt = row.optLong("lastUpdatedAt", now()),
+        syncState = row.optString("syncState", "synced"), rejectionReason = row.optString("rejectionReason"),
+        listingKey = row.optString("listingKey"), rawJson = row.optString("rawJson").ifBlank { "{}" }
+    )
+
+    private fun parseTimestampValue(rawValue: Any?): Long {
+        if (rawValue == null || rawValue == JSONObject.NULL) return 0L
+        if (rawValue is Number) return rawValue.toLong().takeIf { it > 0L } ?: 0L
+        val raw = rawValue.toString().trim()
+        if (raw.isBlank()) return 0L
+        raw.toLongOrNull()?.let { return it.takeIf { value -> value > 0L } ?: 0L }
+        return runCatching { OffsetDateTime.parse(raw).toInstant().toEpochMilli() }
+            .getOrElse { runCatching { Instant.parse(raw).toEpochMilli() }.getOrDefault(0L) }
+    }
+
+    private fun parseArray(raw: String?): JSONArray = runCatching { JSONArray(raw ?: "[]") }.getOrDefault(JSONArray())
+    private fun now() = System.currentTimeMillis()
+
+    companion object {
+        private val GLOBAL_MIGRATION_MUTEX = Mutex()
+        @Volatile private var isLegacyImported = false
+        private const val LEGACY_PREFS = "trend2_local_first_v1"
+        private const val PERSONAL_CACHE_PREFS = "trend2_personal_products_cache_v1"
+        private const val LEGACY_MIGRATION = "legacy_shared_preferences_to_room_v1"
+        private const val MAX_BATCH_BYTES = 32 * 1024
+        private const val MAX_PRODUCTS_PER_BATCH = 10
+        private val CACHE_MODES = setOf("active", "favorites", "archived")
+    }
+}
