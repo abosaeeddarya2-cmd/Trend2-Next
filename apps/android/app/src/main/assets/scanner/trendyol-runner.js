@@ -495,7 +495,7 @@
       diagnostic.badgeEvidence = badgeEvidence;
       diagnostic.cardAncestors = describeCardAncestors(anchor,productId);
     }
-    return {item:{
+    return {card:card,item:{
       listingId: productId, title: title, productUrl: productUrl.href.split('#')[0],
       currentPriceMinor: current.minor, referencePriceMinor: original ? original.minor : null,
       advertisedDiscountPercent: discount, currency: 'TRY', sellerKey: productUrl.searchParams.get('merchantId') || 'unknown',
@@ -748,6 +748,12 @@
             referencePricePresent:Number.isSafeInteger(result.item.referencePriceMinor),
             badgePresent:badgePercent != null,diagnostic:result.diagnostic || null
           });
+          if (thresholdPassed && state.imageAfterMatch) {
+            try {
+              var imageGate = window.__TREND2_IMAGE_GATE_V1__;
+              if (imageGate && typeof imageGate.releaseCard === 'function') imageGate.releaseCard(result.card,1);
+            } catch (_) {}
+          }
           if (state.applyDiscountThreshold && state.minimumDiscountPercent > 0 && filterPercent == null) {
             state.discountUnknownFiltered++;
           } else if (state.applyDiscountThreshold && state.minimumDiscountPercent > 0 && filterPercent < state.minimumDiscountPercent) {
@@ -854,7 +860,7 @@
       speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,productDetailMode:/-p-\d+/i.test(location.pathname),
       startedAt:Date.now(),lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,
       minimumDiscountPercent:normalizeDiscountPercent(config.minimumDiscountPercent),
-      applyDiscountThreshold:config.applyDiscountThreshold !== false,thresholdMatched:0,belowThreshold:0,discountUnknownFiltered:0,
+      applyDiscountThreshold:config.applyDiscountThreshold !== false,imageAfterMatch:config.imageAfterMatch !== false,thresholdMatched:0,belowThreshold:0,discountUnknownFiltered:0,
       discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
     document.addEventListener('visibilitychange',onVisibilityChange);
