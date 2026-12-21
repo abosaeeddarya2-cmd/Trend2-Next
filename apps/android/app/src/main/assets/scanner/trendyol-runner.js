@@ -416,12 +416,27 @@
     } catch (_) {}
     var priceContext = (current.text || '') + ' ' + (original ? original.text : '');
     if (NON_PRODUCT_CONTEXT.test(priceContext)) return {item:null,reason:'NON_PRODUCT_PRICE_CONTEXT'};
+    var badgeEvidence = [];
+    try {
+      card.querySelectorAll(DISCOUNT_SELECTOR + ',span,small,strong,b,em,i,div,p,label,a').forEach(function (node) {
+        if (badgeEvidence.length >= 8 || isHidden(node)) return;
+        var raw = badgeNodeText(node);
+        if (/%/.test(raw) || /discount|indirim|badge|campaign|flash|promotion/i.test(String(node.className || ''))) {
+          badgeEvidence.push({className:String(node.className || '').slice(0,80),text:raw.slice(0,120),parsed:parseBadge(raw)});
+        }
+      });
+    } catch (_) {}
+    var percentageLines = String(card.innerText || card.textContent || '').split(/[\\r\\n|•·]+/)
+      .filter(function (line) { return /[%٪％]/.test(line); }).slice(0,6).map(function (line) { return line.slice(0,120); });
     return {item:{
       listingId: productId, title: title, productUrl: productUrl.href.split('#')[0],
       currentPriceMinor: current.minor, referencePriceMinor: original ? original.minor : null,
       advertisedDiscountPercent: discount, currency: 'TRY', sellerKey: 'unknown',
       variantKey: 'default', condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW',
       priceContextText: priceContext.slice(0,240), imageUrl: image, observedAt: new Date().toISOString()
+    },diagnostic:{
+      cardClass:String(card.getAttribute('class') || '').slice(0,100),
+      badgeText:discount,percentageLines:percentageLines,badgeEvidence:badgeEvidence
     },reason:null};
   }
   function delay(ms) { return new Promise(function (resolve) { setTimeout(resolve,ms); }); }
@@ -487,7 +502,9 @@
       event('batch-saved',Object.assign({
         batchSize:batch.length,localStored:Number(outcome.stored || 0),
         serverStored:Number(outcome.serverStored || 0),qualified:Number(outcome.qualified || 0),
-        enqueued:Number(outcome.enqueued || 0),queuedLocal:outcome.queuedLocal === true
+        enqueued:Number(outcome.enqueued || 0),rejected:Number(outcome.rejected || 0),
+        rejectionSummary:String(outcome.rejectionSummary || '').slice(0,200),
+        queuedLocal:outcome.queuedLocal === true
       },progressPayload(state)));
       event('progress',progressPayload(state));
       return true;
@@ -641,6 +658,16 @@
             ? ((result.item.referencePriceMinor - result.item.currentPriceMinor) / result.item.referencePriceMinor) * 100
             : null;
           var filterPercent = badgePercent != null ? badgePercent : pairPercent;
+          var thresholdPassed = !state.applyDiscountThreshold || state.minimumDiscountPercent <= 0 ||
+            (filterPercent != null && filterPercent >= state.minimumDiscountPercent);
+          event('product-extracted',{
+            listingId:id,currentPriceMinor:result.item.currentPriceMinor,
+            referencePriceMinor:result.item.referencePriceMinor,
+            advertisedDiscountPercent:badgePercent,calculatedDiscountPercent:pairPercent,
+            thresholdMetric:filterPercent,thresholdPassed:thresholdPassed,
+            referencePricePresent:Number.isSafeInteger(result.item.referencePriceMinor),
+            badgePresent:badgePercent != null,diagnostic:result.diagnostic || null
+          });
           if (state.applyDiscountThreshold && state.minimumDiscountPercent > 0 && filterPercent == null) {
             state.discountUnknownFiltered++;
           } else if (state.applyDiscountThreshold && state.minimumDiscountPercent > 0 && filterPercent < state.minimumDiscountPercent) {
