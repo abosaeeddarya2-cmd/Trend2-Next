@@ -241,7 +241,6 @@
     if (completeText.length <= 420 && /[%٪％]/.test(completeText)) consider(completeText,false);
     return best;
   }
-  function fallbackDiscount(card) { return readBadge(card); }
   function productIdFromUrl(url) {
     var match = String(url || '').match(/-p-(\d+)/i);
     return match ? match[1] : '';
@@ -277,8 +276,9 @@
       if (!isHidden(node)) {
         var ids = uniqueProductIds(node);
         if (ids.indexOf(expectedId) >= 0) {
-          var productWrapper = false;
-          try { productWrapper = typeof node.matches === 'function' && node.matches(CARD_SELECTOR); } catch (_) {}
+          var productWrapper = /(?:^|\\s)(?:p-card-wrppr|p-card|product-card|productcard|product-card-wrapper|product-card-container)(?:\\s|$)/i.test(
+            String(node.className && node.className.baseVal || node.className || '')
+          ) || (typeof node.matches === 'function' && node.matches('article'));
           // Prefer a recognized card boundary; otherwise keep the highest ancestor
           // before another visible product enters the subtree to retain sibling price
           // and badge nodes after a retailer CSS rename.
