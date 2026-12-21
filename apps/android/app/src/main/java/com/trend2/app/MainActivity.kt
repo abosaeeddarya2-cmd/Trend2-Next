@@ -2021,6 +2021,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 displayedPersonalListings.forEach { item ->
                                     val listingKey = item.optString("listingKey")
                                     val currentMinor = item.optLong("latestPriceMinor", -1L)
+                                    val referenceMinor = item.optLong("referencePriceMinor", -1L)
                                     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)), modifier = Modifier.fillMaxWidth()) {
                                         Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                             // Use one shared price resolver so cards never silently lose the old price
