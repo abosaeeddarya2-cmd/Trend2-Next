@@ -50,23 +50,8 @@ internal fun savePersonalWidgetSnapshot(context: Context, products: List<JSONObj
         .mapNotNull { item ->
             val price = item.optLong("latestPriceMinor", item.optLong("currentPriceMinor", 0L))
             if (price <= 0L) return@mapNotNull null
-            val previous = item.optLong("previousPriceMinor", -1L)
-            val reference = item.optLong("referencePriceMinor", -1L)
-            val oldPrice = when {
-                previous > price -> previous
-                reference > price -> reference
-                else -> -1L
-            }
-            val direct = item.optDouble("discountPercent", -1.0)
-            val calculated = item.optDouble("calculatedDiscountPercent", -1.0)
-            val advertised = item.optDouble("advertisedDiscountPercent", -1.0)
-            val discount = when {
-                direct in 1.0..100.0 -> direct
-                calculated in 1.0..100.0 -> calculated
-                advertised in 1.0..100.0 -> advertised
-                oldPrice > price -> (oldPrice - price).toDouble() * 100.0 / oldPrice
-                else -> -1.0
-            }
+            val oldPrice = personalProductPreviousPriceMinor(item, price)
+            val discount = personalProductDiscountPercent(item, price)
             JSONObject()
                 .put("title", item.optString("title", "منتج"))
                 .put("price", price)
