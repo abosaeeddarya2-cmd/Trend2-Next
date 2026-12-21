@@ -3375,6 +3375,18 @@ private fun mergeLocalPendingListings(
         return runCatching { java.time.Instant.parse(raw).toEpochMilli() }.getOrElse { raw.toLongOrNull() ?: 0L }
     }
     fun missingIncoming(field: String, value: Any?, existing: Any?): Boolean {
+        // Preserve server-only alert-cycle fields when an offline Room row has no server state.
+        val serverOnlyAlertFields = setOf(
+            "latestAlertCycleNumber", "latestAlertAt", "latestAlertType",
+            "alertCycleNumber", "alertCyclePhase", "latestAlertCyclePhase"
+        )
+        if (field in serverOnlyAlertFields) {
+            if (value == null || value == JSONObject.NULL) return existing != null && existing != JSONObject.NULL
+            if (value is String && value.isBlank()) return existing != null && existing != JSONObject.NULL &&
+                !(existing is String && existing.isBlank())
+            if (value is Number && value.toDouble() <= 0.0)
+                return existing is Number && existing.toDouble() > 0.0
+        }
         if (value == null || value == JSONObject.NULL) return existing != null && existing != JSONObject.NULL
         if (value is String && value.isBlank()) return existing != null && existing != JSONObject.NULL &&
             !(existing is String && existing.isBlank())
