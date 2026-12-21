@@ -649,8 +649,8 @@ private fun Trend2Browser() {
                                         (if (result.optBoolean("duplicateBatch", false)) "؛ دفعة سابقة تحتاج مراجعة السجل" else "")
                                     acknowledgement.put("stored", storedLocal).put("serverStored", serverStored)
                                         .put("qualified", qualified).put("enqueued", enqueued)
-                                        .put("rejected", rejected).put("queuedLocal", false)
-                                        .put("duplicate", result.optBoolean("duplicateBatch", false))
+                                        .put("rejected", rejected).put("rejectionSummary", rejectionSummary)
+                                        .put("queuedLocal", false).put("duplicate", result.optBoolean("duplicateBatch", false))
                                     recordBrowserEvent("دفعة Trendyol: محلي " + storedLocal + "، خادم " + serverStored +
                                         "، مرفوض " + rejected)
                                 } catch (syncError: Exception) {
@@ -716,6 +716,7 @@ private fun Trend2Browser() {
                                     "؛ خصم مؤكد " + event.optInt("qualified") +
                                     "؛ حد الخصم ≥" + normalizeDiscountPercent(event.optDouble("minimumDiscountPercent",70.0)) + "%" +
                                     "؛ مطابق للحد " + event.optInt("thresholdMatched") + "؛ أقل من الحد " + event.optInt("belowThreshold") +
+                                    "؛ خصم/سعر مرجعي غير مكتمل " + event.optInt("discountUnknown") +
                                     "؛ خصم غير معروف مستبعد " + event.optInt("discountUnknownFiltered") +
                                     "؛ بطاقة غير معروفة " + event.optInt("cardNotFound") + "؛ سعر غير موجود " + event.optInt("priceNotFound") +
                                     "؛ آخر سبب " + event.optString("lastFailureReason", "—") +
@@ -753,6 +754,7 @@ private fun Trend2Browser() {
                                     "، محاولات استخراج " + event.optInt("attempted") + "، قيد إعادة المحاولة " + event.optInt("pendingRetry") +
                                     "، مستخرج " + extracted + "، مطابق للحد " + event.optInt("thresholdMatched") +
                                     "، أقل من الحد " + event.optInt("belowThreshold") +
+                                    "، خصم/سعر مرجعي غير مكتمل " + event.optInt("discountUnknown") +
                                     "، خصم غير معروف مستبعد " + event.optInt("discountUnknownFiltered") +
                                     "، حفظ محلي " + event.optInt("stored") +
                                     "، قبل الخادم " + event.optInt("serverStored") + "، خصم مؤكد " + event.optInt("qualified") + "، فشل البطاقة " + cardMiss +
