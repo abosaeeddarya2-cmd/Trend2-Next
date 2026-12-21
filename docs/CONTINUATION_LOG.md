@@ -398,3 +398,10 @@
 - Offline behavior refinement: after each durable Room scan-batch insert, the `الجديدة` tab now refreshes immediately from local Room rows filtered by the persisted current scan epoch, before any server acknowledgement. Earlier local rows remain excluded. This keeps first discoveries visible even when the phone has no live server connection.
 
 - First Android Gradle validation found one Kotlin compile error: `defaultWeight` was imported as a package-level extension, but in Glance 1.1.1 it is a RowScope member extension. Removed the invalid import; the existing call remains inside the Row content scope. The previous run failed only at this compilation step; APK verification/upload were skipped. A new exact-head CI run is required to validate the correction.
+
+## 2026-12-21 — PR #12 follow-up: New tab refresh paths and CI contract correction
+
+- Fixed additional view refresh paths that could restore the Active list while the New tab was selected: loading more cursor/local pages, toggling favorites, archiving/restoring, initial device pairing sync and retry sync now all apply the persisted owner-first-seen/confirmed-repeat-drop filter.
+- New tab clears old Active rows immediately before requesting its own results; if no products qualify it remains empty with an explicit message that Active products belong in the Active tab.
+- Reinstated preservation of server-only alert-cycle metadata in local/remote merges so second-cycle PRICE_DROP rows remain eligible and local offline records do not erase server alert state.
+- Added static contracts for the pagination and mutation/synchronization refresh paths.
