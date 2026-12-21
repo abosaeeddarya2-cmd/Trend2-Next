@@ -1,5 +1,17 @@
 # Trend2 Next — implementation and verification status
 
+Updated: 2026-12-21 — stacked PR #2 + PR #3 integration build passed GitHub CI; APK artifact produced. Physical-device and live-service validation remain pending.
+
+## Latest verified build
+- Workflow run `50843491741`: all three jobs succeeded.
+- PR #2 is based on `main`; PR #3 is based on PR #2 branch. PR #3 is still Draft and neither PR is merged into `main`.
+- Combined tested commit: `2223c4159a6a6a8481c67da297b638718d175d61`; package `com.trend2.app` version `0.2.2 (4)`; APK v2 signature check and checksum generation passed.
+- Tests: Node 116/116, Android static 190/190, Control Center 91/91, SQLite migrations PASS, ops configuration PASS, Android Gradle unit tests and debug assembly PASS.
+- APK artifact ID `17456372025`; SHA-256 `06e40780098acc29bc28e4efb759f932003c06fe5bf0e07651a33e7e846a2f53`.
+- This is a Debug APK, not a permanent-key signed release. Export local app data before changing an existing install; the CI debug signing key may not match it.
+- NOT RUN: physical Android handset tests, live Trendyol page/DOM verification, Cloudflare staging and remote D1 migrations, live Telegram webhook/delivery.
+- Scanner boundary: Android scans only the visible/foreground retailer page. WorkManager transmits already extracted outbox batches; Cloudflare Worker does not browse retailers or provide 24/7 scanning.
+
 Updated: 2026-12-21 — personal product library, archive-preserving price history, repeat-alert cycles and Android home-screen widget added to source; CI and device verification pending
 
 This status separates source implementation, automated checks, build artifacts, deployment, and physical-device verification. A source-level PASS does not prove a live production service.
