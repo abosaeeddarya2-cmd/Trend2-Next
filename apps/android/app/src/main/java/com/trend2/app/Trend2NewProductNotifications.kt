@@ -131,10 +131,10 @@ internal object Trend2NewProductNotifications {
                     .setOnlyAlertOnce(true)
                     .build()
                 NotificationManagerCompat.from(appContext).notify(notificationId, child)
-                val imageUrl = item.optString("imageUrl").takeIf { it.isNotBlank() }
-                if (imageUrl != null) {
+                val imageUrls = productImageCandidates(item)
+                if (imageUrls.isNotEmpty()) {
                     CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                        val bitmap = Trend2ProductImages.load(imageUrl) ?: return@launch
+                        val bitmap = Trend2ProductImages.loadFirst(imageUrls) ?: return@launch
                         val imageNotification = buildPictureNotification(
                             appContext, pendingIntent, title, content, formatProductSummary(item), bitmap
                         )
@@ -147,6 +147,24 @@ internal object Trend2NewProductNotifications {
             return false
         }
         return true
+    }
+
+    private fun productImageCandidates(item: JSONObject): List<String> {
+        val values = linkedSetOf<String>()
+        listOf("imageUrl", "image_url", "thumbnailUrl", "image").forEach { key ->
+            item.optString(key).takeIf { it.isNotBlank() }?.let(values::add)
+        }
+        listOf("imageUrls", "images").forEach { key ->
+            val candidates = item.optJSONArray(key) ?: return@forEach
+            for (index in 0 until candidates.length()) {
+                when (val candidate = candidates.opt(index)) {
+                    is String -> candidate.takeIf { it.isNotBlank() }?.let(values::add)
+                    is JSONObject -> listOf("url", "src", "imageUrl", "image_url", "org", "preview", "zoom")
+                        .forEach { field -> candidate.optString(field).takeIf { it.isNotBlank() }?.let(values::add) }
+                }
+            }
+        }
+        return ProductImageSourcePolicy.prioritize(values.toList())
     }
 
     private fun notificationIdFor(listingKey: String): Int {
