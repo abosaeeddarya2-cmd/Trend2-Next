@@ -2804,7 +2804,7 @@ internal fun apiRequest(base: String, path: String, method: String, token: Strin
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val text = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
         val json = JSONObject(text)
-        if (code !in 200..299) throw IllegalStateException(json.optString("error", "HTTP_$code"))
+        if (code !in 200..299) throw IllegalStateException("HTTP_$code:" + json.optString("error", "API_ERROR"))
         return json
     } finally { connection.disconnect() }
 }
@@ -2890,14 +2890,20 @@ private suspend fun syncPendingScanBatches(context: Context, base: String, token
     var synced = 0
     for (row in local.pendingBatches(limit)) {
         val id = row.optString("batchId")
-        val payload = row.optJSONObject("payload") ?: continue
+        val payload = row.optJSONObject("payload")
+        if (row.optBoolean("payloadMalformed", false) || payload == null) {
+            local.quarantineBatch(id, "LOCAL_OUTBOX_PAYLOAD_INVALID")
+            continue
+        }
         try {
             val result = apiRequest(base, "/api/v1/scans/trendyol/batches", "POST", token, payload)
             val rejected = result.optJSONArray("rejected")?.length() ?: 0
             if (rejected > 0) local.markBatchRejected(id, result)
             else if (local.markBatchSynced(id)) synced++
         } catch (error: Exception) {
-            local.recordBatchFailure(id, error.message ?: "SCAN_BATCH_SYNC_FAILED")
+            val message = error.message ?: "SCAN_BATCH_SYNC_FAILED"
+            local.recordBatchFailure(id, message)
+            if (isPermanentOutboxError(message)) local.quarantineBatch(id, message)
         }
     }
     return synced

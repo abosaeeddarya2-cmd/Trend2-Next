@@ -7,6 +7,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Delivers the durable Room outbox. It never opens a retailer page or runs the WebView scanner. */
+internal fun isPermanentOutboxError(message: String): Boolean {
+    val permanentMarkers = listOf(
+        "HTTP_400:", "HTTP_413:", "HTTP_422:", "INVALID_BATCH",
+        "BATCH_ID_INVALID", "PRODUCT_DETAIL_PAGE_", "STORE_UNSUPPORTED",
+        "LOCAL_OUTBOX_PAYLOAD_INVALID"
+    )
+    return permanentMarkers.any { marker -> message.contains(marker, ignoreCase = true) }
+}
+
 internal class ScanOutboxWorker(
     appContext: Context,
     params: WorkerParameters
@@ -43,11 +52,7 @@ internal class ScanOutboxWorker(
                         message.contains("UNAUTHORIZED") || message.contains("DEVICE_NOT_PAIRED")) {
                         return Result.success()
                     }
-                    val permanent = listOf(
-                        "HTTP_400", "HTTP_413", "HTTP_422", "INVALID_BATCH",
-                        "BATCH_ID_INVALID", "PRODUCT_DETAIL_PAGE_", "STORE_UNSUPPORTED"
-                    ).any { marker -> message.contains(marker, ignoreCase = true) }
-                    if (permanent) {
+                    if (isPermanentOutboxError(message)) {
                         local.quarantineBatch(batchId, message)
                         continue
                     }

@@ -209,6 +209,8 @@ checks = {
     "android_outbox_quarantines_poison_batches_without_blocking_later_rows": "quarantineBatch" in local_store and "quarantineBatch" in room_store and "payloadMalformed" in room_store and "continue" in outbox_worker,
     "android_quarantine_keeps_raw_payload_and_diagnostic_reason": "payloadRaw" in room_store and "quarantineReason" in room_store and "lastError" in room_store,
     "android_backup_moves_malformed_pending_rows_to_review_archive": "BACKUP_FOUND_MALFORMED_PENDING_PAYLOAD" in room_store and "payloadRaw" in room_store,
+    "android_worker_permanent_api_errors_include_http_status_for_quarantine": 'IllegalStateException("HTTP_$code:"' in source and "isPermanentOutboxError(message)" in outbox_worker,
+    "android_foreground_and_background_sync_share_poison_batch_quarantine": "isPermanentOutboxError(message)" in source and "quarantineBatch" in source and "quarantineBatch" in outbox_worker,
     "android_outbox_retry_persists_error_and_attempt_count": "recordBatchFailure" in outbox_worker and "attempts = attempts + 1" in room_store,
     "android_idempotent_duplicate_batch_is_treated_as_acknowledged": "duplicateBatch means the server already processed" in outbox_worker and "if (rejected > 0) local.markBatchRejected" in outbox_worker,
     "android_personal_cache_is_not_truncated_to_fixed_total_rows": "rows.take(" not in product_cache and "MAX_ROWS" not in product_cache and "LIMIT :limit OFFSET :offset" in room_store,
