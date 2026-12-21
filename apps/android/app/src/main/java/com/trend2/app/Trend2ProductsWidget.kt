@@ -103,9 +103,21 @@ class Trend2ProductsWidget : GlanceAppWidget() {
                     }
                 }
                 Spacer(GlanceModifier.size(6.dp))
+                Text(
+                    "▶ بدء فحص الروابط المحفوظة",
+                    modifier = GlanceModifier.fillMaxWidth()
+                        .background(ColorProvider(ComposeColor(0xFFFF8A36)))
+                        .clickable(androidx.glance.appwidget.action.actionStartActivity(
+                            Trend2HomeActions.startSavedLinksIntent(currentContext)
+                        ))
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    style = TextStyle(color = ColorProvider(ComposeColor(0xFF142237)), fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+                Spacer(GlanceModifier.size(4.dp))
                 Text("اضغط لفتح منتجاتك", modifier = GlanceModifier.clickable(
                     androidx.glance.appwidget.action.actionStartActivity(Intent(currentContext, MainActivity::class.java))), style = TextStyle(
-                    color = ColorProvider(ComposeColor(0xFFFF8A36)), fontSize = 11.sp, fontWeight = FontWeight.Bold))
+                    color = ColorProvider(ComposeColor(0xFFFF8A36)), fontSize = 10.sp, fontWeight = FontWeight.Bold))
             }
         }
     }

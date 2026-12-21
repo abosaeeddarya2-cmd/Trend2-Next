@@ -136,20 +136,32 @@ private fun normalizeDiscountPercent(raw: Double): Double {
 }
 
 class MainActivity : ComponentActivity() {
+    private var savedLinksScanRequest by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Trend2HomeActions.publishSavedLinksShortcut(this)
+        if (intent?.action == Trend2HomeActions.ACTION_START_SAVED_LINK_SCAN) savedLinksScanRequest += 1
         setContent {
             val baseDensity = LocalDensity.current
             val compactDensity = Density(baseDensity.density, fontScale = (baseDensity.fontScale * 0.92f).coerceAtLeast(0.85f))
-            CompositionLocalProvider(LocalDensity provides compactDensity) { Trend2Browser() }
+            CompositionLocalProvider(LocalDensity provides compactDensity) {
+                Trend2Browser(startSavedLinksRequest = savedLinksScanRequest)
+            }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == Trend2HomeActions.ACTION_START_SAVED_LINK_SCAN) savedLinksScanRequest += 1
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Trend2Browser() {
+private fun Trend2Browser(startSavedLinksRequest: Int) {
     val context = LocalContext.current
     val localFirstStore = remember(context) { LocalFirstStore(context) }
     var webView by remember { mutableStateOf<WebView?>(null) }
@@ -499,6 +511,19 @@ private fun Trend2Browser() {
         }
     }
 
+
+    var handledHomeScanRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(startSavedLinksRequest, selectedStoreId, webView) {
+        if (startSavedLinksRequest <= handledHomeScanRequest || webView == null) return@LaunchedEffect
+        expanded = true
+        selectedPanelTab = "control"
+        if (selectedStoreId != "trendyol") {
+            selectedStoreId = "trendyol"
+            return@LaunchedEffect
+        }
+        handledHomeScanRequest = startSavedLinksRequest
+        startSavedLinkCycle()
+    }
     fun postDeviceScanStatus(state: String, event: JSONObject? = null, lastError: String? = null) {
         val base=serverBase; val token=deviceToken ?: return
         if(base.isBlank()) return

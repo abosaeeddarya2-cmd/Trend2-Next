@@ -18,6 +18,7 @@ launcher_foreground = Path("apps/android/app/src/main/res/drawable/trend2_next_i
 launcher_background = Path("apps/android/app/src/main/res/drawable/trend2_next_icon_background.xml").read_text(encoding="utf-8")
 build = Path("apps/android/app/build.gradle.kts").read_text(encoding="utf-8")
 widget = Path("apps/android/app/src/main/java/com/trend2/app/Trend2ProductsWidget.kt").read_text(encoding="utf-8")
+home_actions = Path("apps/android/app/src/main/java/com/trend2/app/Trend2HomeActions.kt").read_text(encoding="utf-8")
 product_cache = Path("apps/android/app/src/main/java/com/trend2/app/PersonalProductsCache.kt").read_text(encoding="utf-8")
 widget_info = Path("apps/android/app/src/main/res/xml/trend2_products_widget_info.xml").read_text(encoding="utf-8")
 wrangler = Path("apps/worker/wrangler.toml").read_text(encoding="utf-8")
@@ -188,6 +189,11 @@ checks = {
     "android_widget_refresh_is_foreground_triggered_not_claimed_as_scanner": "updatePeriodMillis=\"0\"" in widget_info and "updateAll(context)" in widget,
     "android_widget_dependency_and_product_cache_are_bounded": "androidx.glance:glance-appwidget:1.1.1" in build and "MAX_ROWS = 200" in product_cache,
 
+
+    "android_home_widget_has_one_tap_saved_link_scan_action": "بدء فحص الروابط المحفوظة" in widget and "startSavedLinksIntent(currentContext)" in widget and 'android:minHeight="150dp"' in widget_info,
+    "android_launcher_long_press_exposes_saved_link_scan_shortcut": "ShortcutManagerCompat.addDynamicShortcuts" in home_actions and "بدء فحص الروابط" in home_actions and "R.mipmap.ic_launcher" in home_actions,
+    "android_home_scan_action_is_consumed_on_cold_and_warm_activity_launch": "onNewIntent(intent: Intent)" in source and "ACTION_START_SAVED_LINK_SCAN" in source and "savedLinksScanRequest" in source,
+    "android_home_scan_waits_for_webview_and_selects_trendyol_saved_links": "LaunchedEffect(startSavedLinksRequest, selectedStoreId, webView)" in source and "handledHomeScanRequest" in source and 'selectedStoreId = "trendyol"' in source and "startSavedLinkCycle()" in source,
 }
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():
