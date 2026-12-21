@@ -124,19 +124,50 @@ private data class PersonalListingsPage(val rows: List<JSONObject>, val nextCurs
 private data class PersonalHistoryPage(val rows: List<JSONObject>, val nextCursor: String?)
 
 
+private fun JSONObject.productImageUrls(): List<String> {
+    val candidates = linkedSetOf<String>()
+    val keys = listOf("imageUrl", "image_url", "imageURL", "image", "thumbnailUrl", "thumbnail",
+        "mainImageUrl", "pictureUrl", "productImageUrl")
+    fun collect(source: JSONObject?) {
+        if (source == null) return
+        keys.forEach { key ->
+            val value = source.optString(key).trim()
+            if (value.isNotBlank() && value != "null") candidates.add(value)
+        }
+    }
+    collect(this)
+    listOf("evidence", "metadata", "product", "details", "listing").forEach { key ->
+        collect(optJSONObject(key))
+    }
+    return candidates.mapNotNull { raw ->
+        val value = raw.trim()
+        when {
+            value.startsWith("//") -> "https:$value"
+            value.startsWith("https://", ignoreCase = true) -> value
+            else -> null
+        }
+    }.distinct()
+}
+
 @Composable
-private fun ProductThumbnail(url: String?, size: androidx.compose.ui.unit.Dp = 112.dp) {
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = url) {
-        value = withContext(Dispatchers.IO) { Trend2ProductImages.load(url) }
+private fun ProductThumbnail(url: String?, size: androidx.compose.ui.unit.Dp = 112.dp) =
+    ProductThumbnail(listOfNotNull(url), size)
+
+@Composable
+private fun ProductThumbnail(urls: List<String>, size: androidx.compose.ui.unit.Dp = 112.dp) {
+    val imageKey = urls.joinToString("|")
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = imageKey) {
+        value = withContext(Dispatchers.IO) { Trend2ProductImages.loadFirst(urls) }
     }
     if (bitmap != null) {
         Image(bitmap = bitmap!!.asImageBitmap(), contentDescription = "صورة المنتج",
-            modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp)),
+            modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp)).background(Color.White),
             contentScale = ContentScale.Fit)
     } else {
         Box(modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp))
             .background(Color(0xFF243448)), contentAlignment = Alignment.Center) {
-            Text("صورة المنتج", color = Muted, style = MaterialTheme.typography.labelSmall)
+            Text(if (urls.isEmpty()) "لا توجد صورة" else "تعذر تحميل الصورة",
+                color = Muted, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -157,7 +188,7 @@ private fun PersonalProductActivityEvent(event: JSONObject) {
                     val old = personalProductPreviousPriceMinor(item, current)
                     val discount = personalProductDiscountPercent(item, current)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ProductThumbnail(item.optString("imageUrl").takeIf { it.isNotBlank() }, size = 64.dp)
+                        ProductThumbnail(item.productImageUrls(), size = 88.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(item.optString("title", "منتج").take(72), color = Color.White,
                                 fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
@@ -2033,8 +2064,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             // when only the advertised percentage or reference price is available.
                                             val oldPriceMinor = personalProductPreviousPriceMinor(item, currentMinor)
                                             val visibleDiscount = personalProductDiscountPercent(item, currentMinor)
-                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
-                                                ProductThumbnail(item.optString("imageUrl").takeIf { it.isNotBlank() }, size = 112.dp)
+                                            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                                val thumbnailSize = (maxWidth * 0.48f).coerceAtMost(240.dp)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+                                                ProductThumbnail(item.productImageUrls(), size = thumbnailSize)
                                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                     Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
                                                     if (visibleDiscount in 1.0..100.0) {
@@ -2051,6 +2084,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             color = Muted, style = MaterialTheme.typography.titleSmall,
                                                             textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
                                                     }
+                                                }
                                                 }
                                             }
                                             if (referenceMinor > currentMinor && currentMinor > 0 && oldPriceMinor != referenceMinor) Text(
@@ -2225,7 +2259,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         text = {
                                             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 productHistoryListing?.let { selected ->
-                                                    ProductThumbnail(selected.optString("imageUrl").takeIf { it.isNotBlank() }, size = 144.dp)
+                                                    ProductThumbnail(selected.productImageUrls(), size = 176.dp)
                                                     Text(selected.optString("title", "المنتج"), fontWeight = FontWeight.Bold)
                                                 }
                                                 if (productHistoryRows.isEmpty()) Text("لا توجد ملاحظات أسعار محفوظة خلال الفترة المحددة.", color = Muted)
