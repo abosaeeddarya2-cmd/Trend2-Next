@@ -305,9 +305,10 @@
       try { testId = String(node.getAttribute('data-testid') || '').slice(0,60); } catch (_) {}
       try { text = String(node.innerText || node.textContent || '').replace(/\s+/g,' ').trim().slice(0,100); } catch (_) {}
       try { images = node.querySelectorAll ? node.querySelectorAll('img').length : 0; } catch (_) {}
-      try { links = uniqueProductIds(node).length; } catch (_) {}
+      var visibleIds = [];
+      try { visibleIds = uniqueProductIds(node); links = visibleIds.length; } catch (_) {}
       rows.push({depth:depth,tag:String(node.tagName || '').toLowerCase(),className:cls,testId:testId,
-        visibleProductIds:links,hasTargetProduct:links === 1 || uniqueProductIds(node).indexOf(expectedId) >= 0,
+        visibleProductIds:links,hasTargetProduct:visibleIds.indexOf(expectedId) >= 0,
         images:images,textSample:text});
     }
     return rows;
@@ -667,7 +668,11 @@
             var sample = {listingId:id,reason:reason,attempts:attemptNo,
               url:String(anchor.href || anchor.getAttribute('href') || '').slice(0,180),
               diagnostic:result && result.diagnostic ? result.diagnostic : null};
-            if (state.unresolvedSamples.length < 24) state.unresolvedSamples.push(sample);
+            if (state.unresolvedSamples.length < 8) {
+              state.unresolvedSamples.push({listingId:id,reason:reason,attempts:attemptNo,url:sample.url});
+            }
+            // The detailed DOM snapshot is emitted per rejected product. The compact
+            // finished summary stays below the native bridge payload bound.
             event('card-rejected',sample);
           }
         }
