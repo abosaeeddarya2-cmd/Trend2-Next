@@ -2065,9 +2065,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     }
                                                 } else PersonalListingsPage(emptyList(), null)
                                                 productLibraryNextCursor = page.nextCursor
-                                                val refreshed = filterNewPersonalProducts(
-                                                    mergeLocalPendingListings(page.rows, local), cutoffMillis
-                                                )
+                                                val mergedPage = mergeLocalPendingListings(page.rows, local)
+                                                val refreshed = filterNewPersonalProducts(mergedPage, cutoffMillis)
                                                 remoteListings = refreshed
                                                 withContext(Dispatchers.IO) {
                                                     savePersonalProductsCache(context, selectedStoreId, "new", refreshed)
