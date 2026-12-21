@@ -2,6 +2,7 @@ package com.trend2.app
 
 import java.security.GeneralSecurityException
 import java.io.DataInputStream
+import java.io.FilterInputStream
 import java.io.DataOutputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -101,7 +102,10 @@ internal object BackupCrypto {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(TAG_BITS, iv))
             cipherInput = CipherInputStream(header, cipher)
-            consumePlaintext(cipherInput)
+            val nonClosing = object : FilterInputStream(cipherInput) {
+                override fun close() { /* outer function owns the authenticated cipher stream */ }
+            }
+            consumePlaintext(nonClosing)
             // Drain to EOF so the GCM tag is always verified even when a parser stops early.
             val buffer = ByteArray(16 * 1024)
             while (cipherInput.read(buffer) >= 0) Unit
