@@ -2039,7 +2039,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                             mode == "favorites", discoveredAfter = discoveredAfter)
                                                                     }
                                                                     productLibraryNextCursor = page.nextCursor
-                                                                    val merged = mergeLocalPendingListings(page.rows, local)
+                                                                    val merged = mergePersonalProductSources(cached, page.rows, local)
                                                                     remoteListings = if (mode == "new") filterNewPersonalProducts(merged, newCutoff) else merged
                                                                     withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, mode, remoteListings) }
                                                                     if (mode == "active") {
@@ -2087,7 +2087,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                         cacheMode == "favorites", discoveredAfter = discoveredAfter)
                                                 }
                                                 productLibraryNextCursor = page.nextCursor
-                                                val merged = mergeLocalPendingListings(page.rows, local)
+                                                val merged = mergePersonalProductSources(cached, page.rows, local)
                                                 remoteListings = if (cacheMode == "new") filterNewPersonalProducts(merged, cutoffMillis) else merged
                                                 withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, cacheMode, remoteListings) }
                                                 if (cacheMode == "active") {
@@ -2475,8 +2475,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 Text("آخر أحداث الخادم", color = Color.White, fontWeight = FontWeight.Bold)
                                 if (serverEvents.isEmpty()) Text("لا توجد أحداث مسجلة بعد.", color = Muted, style = MaterialTheme.typography.bodySmall)
                                 serverEvents.take(30).forEach { event ->
-                                    PersonalProductActivityEvent(event, ::recordImageLoadFailure) { detail ->
-                                        recordBrowserEvent("تعذر تحميل صورة النشاط: $detail")
+                                    PersonalProductActivityEvent(event) { detail ->
+                                        recordImageLoadFailure(detail)
                                     }
                                 }
                             }
@@ -2650,7 +2650,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 }
                                 serverEvents.take(15).forEach { event ->
                                     PersonalProductActivityEvent(event) { detail ->
-                                        recordBrowserEvent("تعذر تحميل صورة النشاط: $detail")
+                                        recordImageLoadFailure(detail)
                                     }
                                 }
                             }
