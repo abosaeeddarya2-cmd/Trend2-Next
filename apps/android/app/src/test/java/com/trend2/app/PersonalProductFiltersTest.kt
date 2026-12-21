@@ -18,6 +18,24 @@ class PersonalProductFiltersTest {
     }
 
     @Test
+    fun newOffersRestartAtTheLatestSearchEpochInsteadOfKeepingEarlierOffers() {
+        val previousSearchStart = Instant.parse("2026-12-21T17:30:00Z").toEpochMilli()
+        val latestSearchStart = Instant.parse("2026-12-21T19:00:00Z").toEpochMilli()
+        val oldOfferFromEarlierSearch = "2026-12-21T18:00:00Z"
+        val productDiscoveredInLatestSearch = "2026-12-21T19:00:01Z"
+        val repeatDropBeforeLatestSearch = "2026-12-21T18:59:59Z"
+        val repeatDropInLatestSearch = "2026-12-21T19:00:02Z"
+
+        assertTrue(isNewPersonalProduct(oldOfferFromEarlierSearch, "", previousSearchStart))
+        assertFalse(isNewPersonalProduct(oldOfferFromEarlierSearch, "", latestSearchStart))
+        assertFalse(isNewPersonalProduct("2026-12-19T10:00:00Z", "", latestSearchStart,
+            2, repeatDropBeforeLatestSearch, "PRICE_DROP"))
+        assertTrue(isNewPersonalProduct("2026-12-19T10:00:00Z", "", latestSearchStart,
+            2, repeatDropInLatestSearch, "PRICE_DROP"))
+        assertTrue(isNewPersonalProduct(productDiscoveredInLatestSearch, "", latestSearchStart))
+    }
+
+    @Test
     fun supportsLegacyEpochSecondsAndMilliseconds() {
         val expected = cutoff
         assertTrue(isNewPersonalProduct((expected / 1000L).toString(), "", cutoff))
