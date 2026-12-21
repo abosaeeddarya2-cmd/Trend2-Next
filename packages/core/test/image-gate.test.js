@@ -148,8 +148,10 @@ test('restores the matching picture source and image source together', () => {
   image.src = PRODUCT_IMAGE;
 
   assert.equal(source.getAttribute('srcset'), null);
+  assert.equal(gate.getStats().deferredSourceCount, 1);
   assert.equal(image.getAttribute('src'), PLACEHOLDER);
   assert.equal(gate.releaseCard(card, 1), 1);
+  assert.deepEqual(gate.getStats(), {releasedImages: 1, maxReleasedImages: 500, deferredSourceCount: 1, releasedSourceCount: 1, cardSourceCount: 1});
   assert.equal(source.getAttribute('srcset'), sourceSet);
   assert.equal(image.getAttribute('src'), PRODUCT_IMAGE);
 });
