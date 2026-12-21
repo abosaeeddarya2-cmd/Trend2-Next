@@ -31,7 +31,8 @@ test('diagnoses the standard p-card wrapper and reads its sibling discount badge
  const anchor=root.querySelector('a[href*="-p-"]');
  const found=e.window.Trend2TrendyolScanner.findProductCardForTest(anchor,'123456789');
  assert.equal(found,wrapper);
- assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(found),80);
+ assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(found),80,JSON.stringify(e.window.Trend2TrendyolScanner.extractProductCardForTest(anchor,'123456789')));
+ assert.equal(found,wrapper);
  const extracted=e.window.Trend2TrendyolScanner.extractProductCardForTest(anchor,'123456789');
  assert.equal(extracted.item.advertisedDiscountPercent,80);
 });
