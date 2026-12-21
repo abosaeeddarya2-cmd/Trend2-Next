@@ -849,7 +849,7 @@
     duration = Math.max(10000,Math.min(600000,duration));
     run = {
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
-      speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,productDetailMode:/-p-\\d+/i.test(location.pathname),
+      speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,productDetailMode:/-p-\d+/i.test(location.pathname),
       startedAt:Date.now(),lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,
       minimumDiscountPercent:normalizeDiscountPercent(config.minimumDiscountPercent),
       applyDiscountThreshold:config.applyDiscountThreshold !== false,thresholdMatched:0,belowThreshold:0,discountUnknownFiltered:0,
@@ -874,7 +874,7 @@
     readDiscountBadgeForTest:function (card) { return readBadge(card); },
     findProductCardForTest:function (anchor,id) { return findProductCard(anchor,id); },
     extractProductCardForTest:function (anchor,id) { return extractCard(anchor,id); },
-    version:'0.1.7',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    version:'0.1.8',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }
