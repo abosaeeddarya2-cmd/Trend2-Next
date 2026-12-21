@@ -315,25 +315,69 @@ internal class RoomLocalDataStore(context: Context) {
                 return@withLock
             }
             val legacy = appContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
-            val pending = parseArray(legacy.getString("pending_batches", "[]"))
-            val rejected = parseArray(legacy.getString("rejected_scan_batches", "[]"))
+            val pendingRaw = legacy.getString("pending_batches", "[]")
+            val rejectedRaw = legacy.getString("rejected_scan_batches", "[]")
+            val pending = parseArray(pendingRaw)
+            val rejected = parseArray(rejectedRaw)
             val cachePrefs = appContext.getSharedPreferences(PERSONAL_CACHE_PREFS, Context.MODE_PRIVATE)
             val cacheRows = cachePrefs.all
             db.withTransaction {
-                for (i in 0 until pending.length()) {
-                    val row = pending.optJSONObject(i) ?: continue
+                if (pending == null) {
+                    val id = "legacy-pending-array-" + now()
+                    val record = JSONObject().put("batchId", id).put("payloadRaw", pendingRaw ?: "")
+                        .put("quarantineReason", "LEGACY_PENDING_ARRAY_MALFORMED").put("archivedAt", now())
+                    db.rejectedBatches().insert(RejectedScanBatchEntity(id, record.toString(), now()))
+                }
+                if (rejected == null) {
+                    val id = "legacy-rejected-array-" + now()
+                    val record = JSONObject().put("batchId", id).put("payloadRaw", rejectedRaw ?: "")
+                        .put("quarantineReason", "LEGACY_REJECTED_ARRAY_MALFORMED").put("archivedAt", now())
+                    db.rejectedBatches().insert(RejectedScanBatchEntity(id, record.toString(), now()))
+                }
+                for (i in 0 until (pending?.length() ?: 0)) {
+                    val rawRow = pending?.opt(i)
+                    val row = rawRow as? JSONObject
+                    if (row == null) {
+                        val id = "legacy-pending-row-" + i + "-" + now()
+                        val record = JSONObject().put("batchId", id).put("payloadRaw", rawRow?.toString() ?: "null")
+                            .put("quarantineReason", "LEGACY_PENDING_ROW_INVALID").put("archivedAt", now())
+                        db.rejectedBatches().insert(RejectedScanBatchEntity(id, record.toString(), now()))
+                        continue
+                    }
                     val id = row.optString("batchId")
-                    val payload = row.optJSONObject("payload") ?: continue
-                    if (id.isBlank()) continue
+                    val payload = row.optJSONObject("payload")
+                    if (id.isBlank() || payload == null) {
+                        val quarantineId = "legacy-pending-row-" + i + "-" + now()
+                        val record = JSONObject().put("batchId", quarantineId).put("payloadRaw", row.toString())
+                            .put("quarantineReason", "LEGACY_PENDING_PAYLOAD_INVALID").put("archivedAt", now())
+                        db.rejectedBatches().insert(RejectedScanBatchEntity(quarantineId, record.toString(), now()))
+                        continue
+                    }
+                    val products = payload.optJSONArray("items") ?: payload.optJSONArray("products") ?: JSONArray()
+                    if (products.length() !in 1..MAX_PRODUCTS_PER_BATCH ||
+                        payload.toString().toByteArray(Charsets.UTF_8).size > MAX_BATCH_BYTES) {
+                        val record = JSONObject().put("batchId", id).put("payloadRaw", row.toString())
+                            .put("quarantineReason", "LEGACY_PENDING_BATCH_INVALID").put("archivedAt", now())
+                        db.rejectedBatches().insert(RejectedScanBatchEntity(id, record.toString(), now()))
+                        continue
+                    }
                     val inserted = db.pendingBatches().insert(
-                        PendingScanBatchEntity(id, payload.toString(), row.optInt("productCount"), row.optLong("createdAt", now()))
+                        PendingScanBatchEntity(id, payload.toString(), row.optInt("productCount", products.length()),
+                            row.optLong("createdAt", now()), row.optInt("attempts"), row.optString("lastError"))
                     )
                     if (inserted >= 0L) indexPayload(payload, "pending")
                 }
-                for (i in 0 until rejected.length()) {
-                    val row = rejected.optJSONObject(i) ?: continue
-                    val id = row.optString("batchId")
-                    if (id.isBlank()) continue
+                for (i in 0 until (rejected?.length() ?: 0)) {
+                    val rawRow = rejected?.opt(i)
+                    val row = rawRow as? JSONObject
+                    if (row == null) {
+                        val id = "legacy-rejected-row-" + i + "-" + now()
+                        val record = JSONObject().put("batchId", id).put("payloadRaw", rawRow?.toString() ?: "null")
+                            .put("quarantineReason", "LEGACY_REJECTED_ROW_INVALID").put("archivedAt", now())
+                        db.rejectedBatches().insert(RejectedScanBatchEntity(id, record.toString(), now()))
+                        continue
+                    }
+                    val id = row.optString("batchId").ifBlank { "legacy-rejected-row-" + i + "-" + now() }
                     db.rejectedBatches().insert(
                         RejectedScanBatchEntity(id, row.toString(), row.optLong("archivedAt", now()))
                     )
@@ -353,17 +397,36 @@ internal class RoomLocalDataStore(context: Context) {
                     val mode = key.substring(separator + 1)
                     if (mode !in CACHE_MODES) return@forEach
                     val rows = parseArray(raw)
+                    if (rows == null) {
+                        val id = ("legacy-cache-" + storeId + "-" + mode + "-" + now()).take(100)
+                        val record = JSONObject().put("batchId", id).put("payloadRaw", raw)
+                            .put("quarantineReason", "LEGACY_PERSONAL_CACHE_ARRAY_MALFORMED").put("archivedAt", now())
+                        db.rejectedBatches().insert(RejectedScanBatchEntity(id, record.toString(), now()))
+                        return@forEach
+                    }
                     for (i in 0 until rows.length()) {
-                        val item = rows.optJSONObject(i) ?: continue
-                        val id = item.optString("listingId").ifBlank { item.optString("listingKey") }
-                        if (id.isBlank()) continue
-                        db.personalCache().upsertAll(listOf(PersonalProductCacheEntity(storeId, mode, id, item.toString(), now())))
+                        val rawItem = rows.opt(i)
+                        val item = rawItem as? JSONObject
+                        if (item == null) {
+                            val id = ("legacy-cache-row-" + storeId + "-" + mode + "-" + i + "-" + now()).take(100)
+                            val record = JSONObject().put("batchId", id).put("payloadRaw", rawItem?.toString() ?: "null")
+                                .put("quarantineReason", "LEGACY_PERSONAL_CACHE_ROW_INVALID").put("archivedAt", now())
+                            db.rejectedBatches().insert(RejectedScanBatchEntity(id, record.toString(), now()))
+                            continue
+                        }
+                        val listingId = item.optString("listingId")
+                        if (listingId.isBlank()) continue
+                        db.personalCache().upsertAll(listOf(
+                            PersonalProductCacheEntity(storeId, mode, localListingKey(storeId, item), listingId, item.toString(), now())
+                        ))
                         upsertProduct(storeId, item, "synced", "")
                     }
                 }
+                // The raw SharedPreferences payload is now either imported or preserved in quarantine.
                 db.migrations().insert(LocalMigrationStateEntity(LEGACY_MIGRATION, now()))
             }
-            // Only remove the legacy payload keys after the Room transaction and marker commit.
+            // Remove old payloads only after the Room transaction (including quarantine) committed.
+            // A failed commit leaves the old keys intact; imported data is still safe in Room.
             legacy.edit().remove("pending_batches").remove("rejected_scan_batches").commit()
             cachePrefs.edit().clear().commit()
             isLegacyImported = true
