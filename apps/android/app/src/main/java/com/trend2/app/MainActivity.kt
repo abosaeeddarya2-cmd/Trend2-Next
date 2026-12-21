@@ -1304,6 +1304,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                 "offers" -> {
                     val status = when (personalProductsMode) { "archived" -> "archived"; "all" -> "all"; else -> "active" }
                     val favorite = personalProductsMode == "favorites"
+                    val cached = withContext(Dispatchers.IO) {
+                        loadPersonalProductsCache(context, selectedStoreId, personalProductsMode)
+                    }
                     val discoveredAfter = if (personalProductsMode == "new") {
                         val cutoff = productLibraryNewSinceMillis.takeIf { it > 0L }
                             ?: (System.currentTimeMillis() - PERSONAL_PRODUCT_NEW_WINDOW_MILLIS)
