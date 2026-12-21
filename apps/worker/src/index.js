@@ -379,7 +379,7 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
   await repository.recordEvent({ actorId: actor.userId, component: 'scanner', eventType: 'trendyol.visible_batch.persisted',
     details: { sessionId: body.sessionId, received: body.items.length, extractedCount: Number(body.extractedCount) || 0,
       stored: rows.length, observationsInserted: persisted.observationsInserted, qualified: deals.length, enqueued, queuePending,
-      quietHoursSuppressed: suppressed, alertCycleSuppressed: cycleSuppressed, rejected: rejected.slice(0, 25), rejectedCount: rejected.length, parseDiagnostics,
+      quietHoursSuppressed: suppressed, alertCycleSuppressed: cycleSuppressed, rejectedCount: rejected.length, parseDiagnostics,
       products: rows.slice(0, 2).map((row) => ({ listingKey: row.listingKey, title: String(row.title || '').slice(0, 72),
         imageUrl: row.imageUrl ? String(row.imageUrl).slice(0, 384) : null,
         currentPriceMinor: row.currentPriceMinor, referencePriceMinor: row.evidence?.referencePriceMinor ?? null,
