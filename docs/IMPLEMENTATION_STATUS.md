@@ -1,18 +1,25 @@
 # Trend2 Next — implementation and verification status
 
-Updated: 2026-12-21 — stacked PR #2 + PR #3 integration build passed GitHub CI; APK artifact produced. Physical-device and live-service validation remain pending.
+Updated: 2026-12-21 — **PR #7 successfully merged into canonical `main`**. The merged parent contains the visible-page Trendyol scanner foundation, development #2 saved-link retry/cycle safety, development #3 Room offers/history/notifications/backup, and the selected legacy matched-image gate.
 
-## Latest verified build
-- Workflow run `50843491741`: all three jobs succeeded.
-- PR #2 is based on `main`; PR #3 is based on PR #2 branch. PR #3 is still Draft and neither PR is merged into `main`.
-- Combined tested commit: `2223c4159a6a6a8481c67da297b638718d175d61`; package `com.trend2.app` version `0.2.2 (4)`; APK v2 signature check and checksum generation passed.
-- Tests: Node 116/116, Android static 190/190, Control Center 91/91, SQLite migrations PASS, ops configuration PASS, Android Gradle unit tests and debug assembly PASS.
-- APK artifact ID `17456372025`; SHA-256 `06e40780098acc29bc28e4efb759f932003c06fe5bf0e07651a33e7e846a2f53`.
-- This is a Debug APK, not a permanent-key signed release. Export local app data before changing an existing install; the CI debug signing key may not match it.
-- NOT RUN: physical Android handset tests, live Trendyol page/DOM verification, Cloudflare staging and remote D1 migrations, live Telegram webhook/delivery.
-- Scanner boundary: Android scans only the visible/foreground retailer page. WorkManager transmits already extracted outbox batches; Cloudflare Worker does not browse retailers or provide 24/7 scanning.
+## Latest verified canonical mainline
 
-Updated: 2026-12-21 — personal product library, archive-preserving price history, repeat-alert cycles and Android home-screen widget added to source; CI and device verification pending
+- Main merge commit: `22f652d8d4adde4eefa9203e3bcd634ee5978199`.
+- Consolidation PR: [#7](https://github.com/abosaeeddarya2-cmd/Trend2-Next/pull/7). Exact tested PR head: `843c5258a771928f7464708862aadabb845088d8`.
+- GitHub Actions run [50863521075](https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/50863521075): all three jobs succeeded.
+- Tests: Node 120/120; Android static contracts 194/194; Control Center 91/91; SQLite migrations PASS; operations configuration PASS.
+- Android Gradle unit tests and debug APK assembly: BUILD SUCCESSFUL.
+- APK identity: `com.trend2.app`, versionName `0.2.2`, versionCode `4`; APK v2 signature check and SHA-256 generation passed.
+- APK artifact `17465042115`; SHA-256 `32482844ce3b06b4c2012eb4a9c0d960318fb5daa0c0de106b0137e24bbd696a`.
+- Source artifact `17465815322`; Worker/server artifact `17463129846`.
+- The APK is CI Debug-signed, not a persistent release-signed APK. It has not been installed or exercised on a physical handset in this CI run.
+- NOT RUN: physical phone/UI/WebView live-store behavior, legacy Room v4 / `.thbackup` import, handset backup/restore, Cloudflare staging/production D1 deployment, live Telegram webhook/delivery.
+- Scanner boundary: Android scans only the visible/foreground retailer page. WorkManager transports already-extracted outbox batches; Cloudflare Worker does not browse retailers or provide 24/7 scanning.
+- Legacy repo `abosaeeddaryaa-tech/Trendyol-Hunter` branch `trend2` is retained as a read-only migration reference. Do not delete its database, APKs or backups until importer and handset acceptance gates pass.
+
+This status separates source implementation, automated checks, build artifacts, deployment and physical-device verification. A source-level PASS or APK build does not prove a live production service.
+
+## Feature implementation history — personal products and home-screen widget
 
 This status separates source implementation, automated checks, build artifacts, deployment, and physical-device verification. A source-level PASS does not prove a live production service.
 
