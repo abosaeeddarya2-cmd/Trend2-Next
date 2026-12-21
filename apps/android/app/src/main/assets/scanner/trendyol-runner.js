@@ -465,6 +465,14 @@
       var img = card.querySelector('img');
       var imageCandidates = [];
       if (img) {
+        // The image gate defers loading by replacing src with a transparent placeholder.
+        // Read its original safe candidates without releasing them or triggering network fetches.
+        try {
+          var imageGate = window.__TREND2_IMAGE_GATE_V1__;
+          if (imageGate && typeof imageGate.getImageSources === 'function') {
+            imageGate.getImageSources(img).forEach(function (candidate) { imageCandidates.push(candidate); });
+          }
+        } catch (_) {}
         // Prefer lazy/zoom sources over placeholder src/currentSrc values used by the search UI.
         ['data-zoom-image','data-original','data-src','data-lazy-src','data-image'].forEach(function (key) {
           var value = img.getAttribute(key); if (value) imageCandidates.push(value);
