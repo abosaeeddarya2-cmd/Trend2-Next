@@ -40,6 +40,48 @@ test('personal library uses a stable owner-scoped keyset cursor and bounded page
   assert.equal(capturedBinds.at(-1), 3);
 });
 
+test('personal library applies the new-products cutoff in SQL before keyset pagination', async () => {
+  let capturedSql = '';
+  let capturedBinds = [];
+  const db = {
+    prepare(sql) {
+      capturedSql = sql;
+      return {
+        bind(...values) {
+          capturedBinds = values;
+          return { async all() { return { results: [] }; } };
+        },
+      };
+    },
+  };
+  const repository = new D1StoreRepository(db);
+  await repository.listPersonalListings('owner-7', {
+    storeId: 'trendyol',
+    status: 'active',
+    discoveredAfter: '2026-12-21T21:00:00+03:00',
+    limit: 50,
+  });
+
+  assert.match(capturedSql, /l\\.first_seen_at >= \\?/);
+  assert.equal(capturedBinds[0], 'owner-7');
+  assert.equal(capturedBinds[1], 'active');
+  assert.equal(capturedBinds[2], 'trendyol');
+  assert.equal(capturedBinds[3], '2026-12-21T18:00:00.000Z');
+  assert.equal(capturedBinds.at(-1), 51);
+});
+
+test('personal library rejects an invalid discovery cutoff before querying the database', async () => {
+  let prepared = false;
+  const repository = new D1StoreRepository({
+    prepare() { prepared = true; throw new Error('SHOULD_NOT_QUERY'); },
+  });
+  await assert.rejects(
+    () => repository.listPersonalListings('owner-7', { discoveredAfter: 'not-a-date' }),
+    /PERSONAL_LISTING_DISCOVERY_DATE_INVALID/
+  );
+  assert.equal(prepared, false);
+});
+
 test('personal library rejects malformed cursor tokens before querying the database', async () => {
   let prepared = false;
   const repository = new D1StoreRepository({
