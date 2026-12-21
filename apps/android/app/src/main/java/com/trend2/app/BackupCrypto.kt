@@ -3,6 +3,7 @@ package com.trend2.app
 import java.security.GeneralSecurityException
 import java.io.DataInputStream
 import java.io.FilterInputStream
+import java.io.FilterOutputStream
 import java.io.DataOutputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -61,7 +62,10 @@ internal object BackupCrypto {
             header.write(iv)
             header.flush()
             cipherOutput = CipherOutputStream(output, cipher)
-            writePlaintext(cipherOutput)
+            val nonClosing = object : FilterOutputStream(cipherOutput) {
+                override fun close() { flush() /* encryptStream owns the GCM finalization */ }
+            }
+            writePlaintext(nonClosing)
             cipherOutput.close()
             cipherOutput = null
         } finally {
