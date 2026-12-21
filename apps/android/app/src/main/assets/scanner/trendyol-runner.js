@@ -463,11 +463,28 @@
     var image = null;
     try {
       var img = card.querySelector('img');
-      var imageUrl = img && (img.currentSrc || img.src || img.getAttribute('data-src') || img.getAttribute('data-lazy-src'));
-      if (!imageUrl && detailUrl) { var ogImage = document.querySelector('meta[property="og:image"]'); imageUrl = ogImage && (ogImage.getAttribute('content') || ''); }
-      if (imageUrl) {
-        var parsedImage = new URL(imageUrl, location.href);
-        if (parsedImage.protocol === 'https:' && (parsedImage.hostname === 'cdn.dsmcdn.com' || parsedImage.hostname.endsWith('.trendyol.com'))) image = parsedImage.href.slice(0,2048);
+      var imageCandidates = [];
+      if (img) {
+        ['currentSrc','src'].forEach(function (key) { try { if (img[key]) imageCandidates.push(img[key]); } catch (_) {} });
+        ['data-src','data-lazy-src','data-original','data-zoom-image','data-image'].forEach(function (key) {
+          var value = img.getAttribute(key); if (value) imageCandidates.push(value);
+        });
+        var srcset = img.getAttribute('srcset') || img.getAttribute('data-srcset') || '';
+        if (srcset) srcset.split(',').map(function (entry) { return entry.trim().split(/\\s+/)[0]; }).filter(Boolean).forEach(function (value) { imageCandidates.push(value); });
+      }
+      if (!imageCandidates.length && detailUrl) {
+        var ogImage = document.querySelector('meta[property="og:image"]');
+        var metaImage = ogImage && (ogImage.getAttribute('content') || '');
+        if (metaImage) imageCandidates.push(metaImage);
+      }
+      for (var imageIndex = 0; imageIndex < imageCandidates.length && !image; imageIndex++) {
+        var parsedImage = new URL(imageCandidates[imageIndex], location.href);
+        var imageHost = parsedImage.hostname.toLowerCase();
+        var trustedImageHost = imageHost === 'cdn.dsmcdn.com' || imageHost.endsWith('.dsmcdn.com') ||
+          imageHost === 'cdn.trendyol.com' || imageHost.endsWith('.trendyol.com');
+        if (parsedImage.protocol === 'https:' && trustedImageHost && !parsedImage.username && !parsedImage.password) {
+          image = parsedImage.href.slice(0,2048);
+        }
       }
     } catch (_) {}
     var priceContext = (current.text || '') + ' ' + (original ? original.text : '');
