@@ -12,7 +12,7 @@ test('personal library uses a stable owner-scoped keyset cursor and bounded page
   let capturedSql = '';
   let capturedBinds = [];
   const rows = [
-    { listing_key: 'offer-a', store_id: 'trendyol', listing_id: '1', is_favorite: 1, last_seen_at: '2026-12-21T11:00:00.000Z' },
+    { listing_key: 'offer-a', store_id: 'trendyol', listing_id: '1', is_favorite: 1, last_seen_at: '2026-12-21T11:00:00.000Z', latest_alert_at: '2026-12-21T19:00:00.000Z', latest_alert_cycle_number: 2, latest_alert_type: 'PRICE_DROP' },
     { listing_key: 'offer-b', store_id: 'trendyol', listing_id: '2', is_favorite: 1, last_seen_at: '2026-12-21T10:00:00.000Z' },
     { listing_key: 'offer-c', store_id: 'trendyol', listing_id: '3', is_favorite: 0, last_seen_at: '2026-12-21T09:00:00.000Z' },
   ];
@@ -25,6 +25,9 @@ test('personal library uses a stable owner-scoped keyset cursor and bounded page
   const repository = new D1StoreRepository(db);
   const page = await repository.listPersonalListings('owner-7', { status: 'all', limit: 2 });
   assert.equal(page.length, 2);
+  assert.equal(page[0].latestAlertAt, '2026-12-21T19:00:00.000Z');
+  assert.equal(page[0].latestAlertCycleNumber, 2);
+  assert.equal(page[0].latestAlertType, 'PRICE_DROP');
   assert.equal(capturedBinds[0], 'owner-7');
   assert.match(capturedSql, /ORDER BY ps\.is_favorite DESC,l\.last_seen_at DESC,l\.listing_key ASC LIMIT \?/);
   assert.equal(capturedBinds.at(-1), 3);
@@ -40,7 +43,7 @@ test('personal library uses a stable owner-scoped keyset cursor and bounded page
   assert.equal(capturedBinds.at(-1), 3);
 });
 
-test('personal library applies the new-products cutoff in SQL before keyset pagination', async () => {
+test('personal library includes first discoveries and recent second-cycle price drops before keyset pagination', async () => {
   let capturedSql = '';
   let capturedBinds = [];
   const db = {
@@ -62,11 +65,14 @@ test('personal library applies the new-products cutoff in SQL before keyset pagi
     limit: 50,
   });
 
-  assert.match(capturedSql, /l\.first_seen_at >= \?/);
+  assert.match(capturedSql, /l\.first_seen_at >= \? OR EXISTS \(/);
+  assert.match(capturedSql, /listing_alert_history/);
+  assert.match(capturedSql, /ah\.cycle_number >= 2 AND ah\.alert_type='PRICE_DROP'/);
   assert.equal(capturedBinds[0], 'owner-7');
   assert.equal(capturedBinds[1], 'active');
   assert.equal(capturedBinds[2], 'trendyol');
   assert.equal(capturedBinds[3], '2026-12-21T18:00:00.000Z');
+  assert.equal(capturedBinds[4], '2026-12-21T18:00:00.000Z');
   assert.equal(capturedBinds.at(-1), 51);
 });
 
