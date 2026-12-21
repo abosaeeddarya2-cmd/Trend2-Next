@@ -997,6 +997,56 @@ test('Telegram alerts are sent once per product cycle and require a confirmed ri
   assert.match(sentPayloads[1].text, /عودة انخفاض السعر/);
 });
 
+test('visible manual scan accepts one matching Trendyol product-detail item only', async () => {
+  const { repository, handler } = setup();
+  const pageUrl = 'https://www.trendyol.com/fiens/cizgili-ip-tul-perde-p-1205987790?boutiqueId=61&merchantId=675777';
+  const body = {
+    mode: 'visible_page_manual', pageVisible: true,
+    sessionId: 'session-product-detail-1205987790',
+    batchId: 'batch-product-detail-01',
+    pageUrl,
+    items: [{
+      listingId: '1205987790',
+      productUrl: pageUrl,
+      title: 'Çizgili İp Tül Perde',
+      currentPriceMinor: 129990,
+      referencePriceMinor: 649950,
+      advertisedDiscountPercent: 80,
+      currency: 'TRY',
+      sellerKey: '675777',
+      variantKey: 'default',
+      condition: 'NEW',
+      priceBasis: 'STANDARD_BUY_NOW',
+      priceContextText: '1.299,90 TL 6.499,50 TL',
+      observedAt: new Date().toISOString(),
+    }],
+  };
+  const response = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' }, body: JSON.stringify(body),
+  }), { DELIVERY_QUEUE: { async send() {} } });
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.stored, 1);
+  assert.equal(repository.scannedRows[0].listingId, '1205987790');
+  assert.equal(repository.scannedRows[0].sellerKey, '675777');
+
+  const mismatch = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' },
+    body: JSON.stringify({ ...body, sessionId: 'session-product-detail-invalid', batchId: 'batch-product-detail-invalid',
+      items: [{ ...body.items[0], listingId: '1205987791', productUrl: 'https://www.trendyol.com/other-p-1205987791' }] }),
+  }), {});
+  assert.equal(mismatch.status, 400);
+  assert.equal((await mismatch.json()).error, 'PRODUCT_DETAIL_PAGE_REQUIRES_EXACTLY_ITS_OWN_PRODUCT');
+
+  const many = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' },
+    body: JSON.stringify({ ...body, sessionId: 'session-product-detail-many', batchId: 'batch-product-detail-many',
+      items: [body.items[0], { ...body.items[0], listingId: '1205987791' }] }),
+  }), {});
+  assert.equal(many.status, 400);
+  assert.equal((await many.json()).error, 'PRODUCT_DETAIL_PAGE_REQUIRES_EXACTLY_ITS_OWN_PRODUCT');
+});
+
 test('visible manual Trendyol scan ignores scheduled enablement, normalizes legacy 700 threshold, and sanitizes shipping title', async () => {
   const { repository, handler } = setup();
   const originalGet = repository.get.bind(repository);
