@@ -344,3 +344,19 @@
 - Old `Trendyol-Hunter` repository and `trend2` branch are retained. No source branch or data was deleted. Legacy Room v4 / `.thbackup` importer, physical-device UI/WebView tests, handset backup/restore, live Cloudflare staging and live Telegram E2E are still NOT RUN.
 - Debug APK signing is CI-debug only; no persistent release keystore was used. APK has not been installed on a physical phone as part of CI. Worker ZIP was built but production Worker/D1/Queue was not deployed.
 - Continue new work from `abosaeeddarya2-cmd/Trend2-Next` branch `main`. Do not resume feature development on the old repository; consult its `trend2` branch only for legacy behavior/data migration.
+
+
+## 2026-12-21 — PR #8: recent-offers filter and compact Android offers panel
+
+- User-reported behavior: the Android Offers tab's `الجديدة` list showed all discovered products; filter labels and product actions became unreadable/awkward to tap when the floating panel was narrowed.
+- Root cause: `new` requested the same active server page as `active` and relied on a client-only filter after cache/remote/local list merging. It did not constrain the server query or keyset pagination. The 5 filter buttons also shared one narrow row, while the overlay font scale was reduced to 74%.
+- Added an optional owner-scoped `discoveredAfter` parameter to `GET /api/v1/my-products`. The Worker validates and normalizes the instant; the D1 query applies `l.first_seen_at >= ?` before pagination. Requests for other list modes omit the optional field, preserving the existing API options contract.
+- Android "new" now pins a 24-hour cutoff at filter selection and keeps it through refresh and subsequent cursor pages. Local/cache fallback rows use the same cutoff. The filter accepts ISO UTC/offset and legacy epoch second/millisecond timestamps; missing or malformed timestamps fail closed and are not classified as new.
+- Reflowed filter controls into two responsive rows with zero minimum button width, stable touch height and compact single-line labels. Narrow product actions now have bounded touch targets and ellipsized labels. Overlay font scale raised from 74% to 90% of the device font scale. Archive state updates now require an acknowledged successful API result.
+- Added Android unit coverage for recent timestamp boundaries and legacy timestamp formats, Worker repository SQL/pagination tests, API route contract tests and Android static UI/filter contracts.
+- Merged PR #8: https://github.com/abosaeeddarya2-cmd/Trend2-Next/pull/8
+- Merge commit: `a2d6d0d29b2259b168458ed485a871e4aecb7acb`; tested PR head: `9b4c45e406a6450a24e0a699d99d6c0cedf55e69`.
+- Exact-head GitHub Actions run `50873928255` succeeded: Node/Worker tests 123/123; Android static contracts 200/200; Control Center contracts 91/91; SQLite migration and ops configuration checks passed; Android Gradle unit tests and debug APK assembly/signature/checksum passed; source and Worker packages were generated.
+- APK artifact: `17469668080`; package `com.trend2.app`, version `0.2.2 (4)`; SHA-256 `3bf0d8c7c4a73ef8d2d145fb9b37180c00155ceebce4dba1b4aba8ea5f4b35de`.
+- Source artifact: `17469109164`; Worker artifact: `17470201101`.
+- The APK remains a CI Debug-signed build. It has not been installed/touched on a physical handset in this run; the compact layout and actions still need phone acceptance. The Worker package was built but not deployed to live D1. The supplied diagnostics had no scanner events; its Trendyol page-fragment errors were not used as proof of this filter/UI defect.
