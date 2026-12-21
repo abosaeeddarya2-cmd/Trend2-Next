@@ -181,7 +181,7 @@ private fun ProductThumbnail(
         key1 = imageKey
     ) {
         value = withContext(Dispatchers.IO) { Trend2ProductImages.loadFirstWithDiagnostics(normalizedUrls) }
-        if (value.bitmap == null && value.code != "NO_VALID_IMAGE_URL") {
+        if (value.bitmap == null) {
             val detail = listOfNotNull(
                 value.code,
                 value.sourceHost,
