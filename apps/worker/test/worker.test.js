@@ -393,6 +393,32 @@ test('personal archive always disables notifications and restore keeps them disa
   assert.equal(updates.at(-1).args[2], 0);
 });
 
+test('personal products API forwards a normalized discovery cutoff only when requested', async () => {
+  const { repository, call } = setup();
+  let capturedOptions = null;
+  repository.listPersonalListings = async (_owner, options) => {
+    capturedOptions = options;
+    return [];
+  };
+
+  const response = await call(
+    '/api/v1/my-products?storeId=trendyol&status=active&limit=50&discoveredAfter=2026-12-21T21%3A00%3A00%2B03%3A00'
+  );
+  assert.equal(response.status, 200);
+  assert.equal(capturedOptions.discoveredAfter, '2026-12-21T18:00:00.000Z');
+  assert.equal(capturedOptions.storeId, 'trendyol');
+  assert.equal(capturedOptions.status, 'active');
+
+  await call('/api/v1/my-products?status=active&limit=20');
+  assert.deepEqual(capturedOptions, {
+    storeId: null, status: 'active', favorite: null, limit: '20',
+  });
+
+  const invalid = await call('/api/v1/my-products?discoveredAfter=not-a-date');
+  assert.equal(invalid.status, 400);
+  assert.equal((await invalid.json()).error, 'PERSONAL_LISTING_DISCOVERY_DATE_INVALID');
+});
+
 test('personal product library keeps owner state and price history when a product is archived', async () => {
   const { repository, call } = setup();
   let capturedOwner = '';
