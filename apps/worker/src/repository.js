@@ -6,6 +6,22 @@ function json(value) { return JSON.stringify(value); }
 function parse(value, fallback) { try { return JSON.parse(value); } catch { return fallback; } }
 const nowIso = () => new Date().toISOString();
 
+function encodePersonalCursor(value) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+function decodePersonalCursor(value) {
+  if (typeof value !== "string" || value.length < 1 || value.length > 4096 || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
+  try {
+    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+    const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch { return null; }
+}
+
 export const DEFAULT_DEVICE_PREFERENCES = Object.freeze({
   panelExpanded: true,
   activePanelTab: 'control',
@@ -702,7 +718,8 @@ export class D1StoreRepository {
     return { ok: true, cycleNumber };
   }
 
-  async listPersonalListings(ownerTelegramId, { storeId = null, status = 'active', favorite = null, limit = 100 } = {}) {
+
+  async listPersonalListings(ownerTelegramId, { storeId = null, status = 'active', favorite = null, limit = 100, cursor = null } = {}) {
     const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 100)));
     if (!['active','archived','all'].includes(status)) throw new Error('PERSONAL_LISTING_STATUS_INVALID');
     const clauses = ['ps.owner_telegram_id=?'];
@@ -710,6 +727,14 @@ export class D1StoreRepository {
     if (status !== 'all') { clauses.push('ps.status=?'); binds.push(status); }
     if (storeId) { clauses.push('l.store_id=?'); binds.push(storeId); }
     if (favorite != null) { clauses.push('ps.is_favorite=?'); binds.push(favorite ? 1 : 0); }
+    if (cursor != null) {
+      const decoded = decodePersonalCursor(cursor);
+      if (!decoded || ![0, 1].includes(decoded.favorite) ||
+          typeof decoded.lastSeenAt !== 'string' || typeof decoded.listingKey !== 'string' ||
+          !decoded.listingKey || decoded.listingKey.length > 1024) throw new Error('PERSONAL_LISTING_CURSOR_INVALID');
+      clauses.push('(ps.is_favorite < ? OR (ps.is_favorite = ? AND (l.last_seen_at < ? OR (l.last_seen_at = ? AND l.listing_key > ?))))');
+      binds.push(decoded.favorite, decoded.favorite, decoded.lastSeenAt, decoded.lastSeenAt, decoded.listingKey);
+    }
     const sql = `SELECT l.listing_key,l.store_id,l.listing_id,l.seller_key,l.variant_key,l.condition_key,l.currency,l.price_basis,
         l.title,l.canonical_url,l.image_url,l.first_seen_at,l.last_seen_at,ps.status,ps.is_favorite,ps.alerts_enabled,ps.archived_at,
         (SELECT p.price_minor FROM price_observations p WHERE p.listing_key=l.listing_key AND p.confirmed=1 ORDER BY p.observed_at DESC,p.observation_id DESC LIMIT 1) AS latest_price_minor,
@@ -723,10 +748,13 @@ export class D1StoreRepository {
         (SELECT c.cycle_number FROM listing_alert_cycles c WHERE c.owner_telegram_id=ps.owner_telegram_id AND c.listing_key=l.listing_key) AS alert_cycle_number,
         (SELECT c.phase FROM listing_alert_cycles c WHERE c.owner_telegram_id=ps.owner_telegram_id AND c.listing_key=l.listing_key) AS alert_cycle_phase
       FROM personal_listing_state ps JOIN listings l ON l.listing_key=ps.listing_key
-      WHERE ${clauses.join(' AND ')} ORDER BY ps.is_favorite DESC,l.last_seen_at DESC LIMIT ?`;
-    binds.push(safeLimit);
+      WHERE ${clauses.join(' AND ')} ORDER BY ps.is_favorite DESC,l.last_seen_at DESC,l.listing_key ASC LIMIT ?`;
+    binds.push(safeLimit + 1);
     const result = await this.db.prepare(sql).bind(...binds).all();
-    return (result.results ?? []).map((row) => {
+    const rawRows = result.results ?? [];
+    const hasMore = rawRows.length > safeLimit;
+    const rows = hasMore ? rawRows.slice(0, safeLimit) : rawRows;
+    const listings = rows.map((row) => {
       const current = row.latest_price_minor == null ? null : Number(row.latest_price_minor);
       const previous = row.previous_price_minor == null ? null : Number(row.previous_price_minor);
       const reference = row.reference_price_minor == null ? null : Number(row.reference_price_minor);
@@ -747,6 +775,12 @@ export class D1StoreRepository {
         alertCyclePhase: row.alert_cycle_phase ?? null,
       };
     });
+    const last = rows.at(-1);
+    Object.defineProperty(listings, 'nextCursor', { value: hasMore && last ? encodePersonalCursor({
+      favorite: Number(last.is_favorite) ? 1 : 0,
+      lastSeenAt: String(last.last_seen_at), listingKey: String(last.listing_key),
+    }) : null, enumerable: false });
+    return listings;
   }
 
   async updatePersonalListing(ownerTelegramId, listingKey, patch) {
@@ -776,24 +810,45 @@ export class D1StoreRepository {
     return { ok: true, status, favorite: Boolean(favorite), alertsEnabled: Boolean(alerts), archivedAt };
   }
 
-  async getPersonalPriceHistory(ownerTelegramId, listingKey, { days = 180, limit = 500 } = {}) {
+
+  async getPersonalPriceHistory(ownerTelegramId, listingKey, { days = 180, limit = 500, cursor = null } = {}) {
     const owned = await this.db.prepare('SELECT 1 AS owned FROM personal_listing_state WHERE owner_telegram_id=? AND listing_key=?')
       .bind(String(ownerTelegramId), listingKey).first();
     if (!owned) return null;
     const safeDays = Math.max(1, Math.min(3650, Math.floor(Number(days) || 180)));
     const safeLimit = Math.max(1, Math.min(500, Math.floor(Number(limit) || 500)));
     const since = new Date(Date.now() - safeDays * 86400000).toISOString();
+    const binds = [listingKey, since];
+    let cursorClause = '';
+    if (cursor != null) {
+      const decoded = decodePersonalCursor(cursor);
+      if (!decoded || typeof decoded.observedAt !== 'string' ||
+          typeof decoded.observationId !== 'string' || !decoded.observationId) {
+        throw new Error('PERSONAL_HISTORY_CURSOR_INVALID');
+      }
+      cursorClause = ' AND (observed_at > ? OR (observed_at = ? AND observation_id > ?))';
+      binds.push(decoded.observedAt, decoded.observedAt, decoded.observationId);
+    }
     const result = await this.db.prepare(`SELECT observation_id,observed_at,price_minor,currency,confirmed,
       json_extract(evidence_json,'$.referencePriceMinor') AS reference_price_minor,
       json_extract(evidence_json,'$.advertisedDiscountPercent') AS advertised_discount_percent
-      FROM price_observations WHERE listing_key=? AND observed_at>=? ORDER BY observed_at ASC,observation_id ASC LIMIT ?`)
-      .bind(listingKey,since,safeLimit).all();
-    return (result.results ?? []).map((row) => ({
+      FROM price_observations WHERE listing_key=? AND observed_at>=?${cursorClause}
+      ORDER BY observed_at ASC,observation_id ASC LIMIT ?`)
+      .bind(...binds, safeLimit + 1).all();
+    const rawRows = result.results ?? [];
+    const hasMore = rawRows.length > safeLimit;
+    const rows = hasMore ? rawRows.slice(0, safeLimit) : rawRows;
+    const history = rows.map((row) => ({
       observationId: row.observation_id, observedAt: row.observed_at, priceMinor: Number(row.price_minor),
       currency: row.currency, confirmed: Boolean(row.confirmed),
       referencePriceMinor: row.reference_price_minor == null ? null : Number(row.reference_price_minor),
       advertisedDiscountPercent: row.advertised_discount_percent == null ? null : Number(row.advertised_discount_percent),
     }));
+    const last = rows.at(-1);
+    Object.defineProperty(history, 'nextCursor', { value: hasMore && last ? encodePersonalCursor({
+      observedAt: String(last.observed_at), observationId: String(last.observation_id),
+    }) : null, enumerable: false });
+    return history;
   }
 
   async listListings({ storeId = null, limit = 60 } = {}) {
