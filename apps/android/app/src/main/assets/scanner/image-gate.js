@@ -61,6 +61,10 @@
     } else {
       state.srcset = text;
       state.hasSrcset = !!text;
+      // Persist the deferred candidate on the element as a non-fetching data attribute
+      // as well as in the WeakMap. This lets the adoption/release path recover it even
+      // when the DOM wrapper is recreated by the browser.
+      nativeSetAttribute.call(node, 'data-t2-gate-srcset', text);
       nativeRemoveAttribute.call(node, 'srcset');
     }
     return true;
