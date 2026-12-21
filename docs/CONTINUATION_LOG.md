@@ -396,3 +396,5 @@
 - CI follow-up: the PR-focused runner contract had an outdated assertion expecting 10 scroll steps / 120 seconds, while the current scanner and existing requirements intentionally use a bounded maximum of 50 scroll steps / 10 minutes. Updated only that stale contract to assert the actual current bounds; no scanner runtime behavior or total-product cap was changed.
 
 - Offline behavior refinement: after each durable Room scan-batch insert, the `الجديدة` tab now refreshes immediately from local Room rows filtered by the persisted current scan epoch, before any server acknowledgement. Earlier local rows remain excluded. This keeps first discoveries visible even when the phone has no live server connection.
+
+- First Android Gradle validation found one Kotlin compile error: `defaultWeight` was imported as a package-level extension, but in Glance 1.1.1 it is a RowScope member extension. Removed the invalid import; the existing call remains inside the Row content scope. The previous run failed only at this compilation step; APK verification/upload were skipped. A new exact-head CI run is required to validate the correction.
