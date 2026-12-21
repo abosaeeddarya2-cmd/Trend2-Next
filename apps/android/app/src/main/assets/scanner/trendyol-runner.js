@@ -278,7 +278,7 @@
         if (ids.indexOf(expectedId) >= 0) {
           var productWrapper = /(?:^|\s)(?:p-card-wrppr|p-card|product-card|productcard|product-card-wrapper|product-card-container)(?:\s|$)/i.test(
             String(node.className && node.className.baseVal || node.className || '')
-          ) (typeof node.matches === 'function' && node.matches('article'));
+          ) || (typeof node.matches === 'function' && node.matches('article'));
           // Prefer a recognized card boundary; otherwise keep the highest ancestor
           // before another visible product enters the subtree to retain sibling price
           // and badge nodes after a retailer CSS rename.
