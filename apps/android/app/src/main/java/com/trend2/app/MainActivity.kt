@@ -194,7 +194,9 @@ private fun ProductThumbnail(
 private fun ProductThumbnail(
     urls: List<String>,
     size: androidx.compose.ui.unit.Dp = 112.dp,
-    onLoadFailure: ((String) -> Unit)? = null
+    onLoadFailure: ((String) -> Unit)? = null,
+    width: androidx.compose.ui.unit.Dp = size,
+    height: androidx.compose.ui.unit.Dp = size
 ) {
     val normalizedUrls = ProductImageSourcePolicy.prioritize(urls)
     val imageKey = normalizedUrls.joinToString("|")
@@ -216,10 +218,10 @@ private fun ProductThumbnail(
     val bitmap = loadResult.bitmap
     if (bitmap != null) {
         Image(bitmap = bitmap.asImageBitmap(), contentDescription = "صورة المنتج",
-            modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp)).background(Color.White),
+            modifier = Modifier.size(width = width, height = height).clip(RoundedCornerShape(12.dp)).background(Color.White),
             contentScale = ContentScale.Fit)
     } else {
-        Box(modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp))
+        Box(modifier = Modifier.size(width = width, height = height).clip(RoundedCornerShape(12.dp))
             .background(Color(0xFF243448)), contentAlignment = Alignment.Center) {
             Text(
                 when {
@@ -2097,9 +2099,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         "backup" to ("🔐" to Color(0xFF2DD4BF)),
                         "stores" to ("🏬" to Color(0xFFF472B6))
                     )
+                    val offersOwnScroll = expanded && selectedPanelTab == "offers"
                     Column(
                         Modifier.fillMaxSize()
-                            .verticalScroll(rememberScrollState())
+                            .then(if (offersOwnScroll) Modifier else Modifier.verticalScroll(rememberScrollState()))
                             .padding(
                                 start = 9.dp,
                                 top = if (expanded) { if (selectedPanelTab == "offers") 242.dp else 133.dp } else 8.dp,
@@ -2531,7 +2534,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     )
                                 ) {
                                     LazyColumn(
-                                        modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)
+                                        modifier = Modifier.fillMaxWidth().weight(1f)
                                             // Keep the LazyColumn viewport and its measured bounds in sync.
                                             // Pinch changes are accumulated locally and committed once on gesture end;
                                             // scaling the whole LazyColumn layer clips rows at the viewport edge.
@@ -2594,9 +2597,16 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             val oldPriceMinor = personalProductPreviousPriceMinor(item, currentMinor)
                                             val visibleDiscount = personalProductDiscountPercent(item, currentMinor)
                                             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                                val thumbnailSize = (maxWidth * 0.64f).coerceIn(140.dp, 320.dp)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
-                                                ProductThumbnail(item.productImageUrls(), size = thumbnailSize, onLoadFailure = { recordImageLoadFailure(it) })
+                                                val thumbnailWidth = (maxWidth * 0.54f).coerceIn(124.dp, 184.dp)
+                                                val thumbnailHeight = (thumbnailWidth * 1.28f).coerceIn(174.dp, 236.dp)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+                                                ProductThumbnail(
+                                                    item.productImageUrls(),
+                                                    size = thumbnailWidth,
+                                                    width = thumbnailWidth,
+                                                    height = thumbnailHeight,
+                                                    onLoadFailure = { recordImageLoadFailure(it) }
+                                                )
                                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                     StoreBrandBadge(item.optString("storeId").ifBlank { "trendyol" })
                                                     Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
@@ -3237,13 +3247,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         modifier = Modifier.fillMaxWidth().height(40.dp),
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = Color(0xFF0F766E).copy(alpha = 0.22f),
+                                            containerColor = Color(0xFF087E72).copy(alpha = 0.36f),
                                             contentColor = Color.White
                                         ),
                                         shape = RoundedCornerShape(8.dp)
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("قائمة المنتجات", color = Color(0xFF5EEAD4),
+                                            Text("📁 قائمة المنتجات", color = Color(0xFF5EEAD4),
                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp), maxLines = 1)
                                             Text(personalProductModeOptions.firstOrNull { it.first == personalProductsMode }?.second ?: "النشطة",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -3262,10 +3272,17 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 "all" -> Color(0xFF60A5FA)
                                                 else -> Color(0xFF94A3B8)
                                             }
+                                            val modeIcon = when (mode) {
+                                                "active" -> "●"
+                                                "new" -> "✦"
+                                                "favorites" -> "♥"
+                                                "all" -> "▦"
+                                                else -> "▣"
+                                            }
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
-                                                        (if (personalProductsMode == mode) "✓  " else "") + label,
+                                                        "$modeIcon  " + (if (personalProductsMode == mode) "✓  " else "") + label,
                                                         color = if (personalProductsMode == mode) modeColor else Color.White,
                                                         style = MaterialTheme.typography.bodySmall
                                                     )
@@ -3284,13 +3301,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         modifier = Modifier.fillMaxWidth().height(40.dp),
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = Color(0xFF7C3AED).copy(alpha = 0.19f),
+                                            containerColor = Color(0xFF6D28D9).copy(alpha = 0.34f),
                                             contentColor = Color.White
                                         ),
                                         shape = RoundedCornerShape(8.dp)
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("نطاق الخصم", color = Color(0xFFC4B5FD),
+                                            Text("🏷 نطاق الخصم", color = Color(0xFFE0D4FF),
                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp), maxLines = 1)
                                             Text(PERSONAL_PRODUCT_DISCOUNT_BANDS.firstOrNull { it.id == selectedDiscountBand }?.label ?: "الكل",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -3314,7 +3331,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
-                                                        (if (selectedDiscountBand == band.id) "✓  " else "") + band.label,
+                                                        "●  " + (if (selectedDiscountBand == band.id) "✓  " else "") + band.label,
                                                         color = if (selectedDiscountBand == band.id) bandColor else Color.White,
                                                         style = MaterialTheme.typography.bodySmall
                                                     )
@@ -3334,13 +3351,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         modifier = Modifier.fillMaxWidth().height(40.dp),
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = Color(0xFF1D4ED8).copy(alpha = 0.19f),
+                                            containerColor = Color(0xFF1D4ED8).copy(alpha = 0.36f),
                                             contentColor = Color.White
                                         ),
                                         shape = RoundedCornerShape(8.dp)
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("فرز العروض", color = Color(0xFF93C5FD),
+                                            Text("↕ فرز العروض", color = Color(0xFFC7E0FF),
                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp), maxLines = 1)
                                             Text(PERSONAL_PRODUCT_SORT_OPTIONS.firstOrNull { it.id == selectedProductSort }?.label ?: "الأحدث",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -3355,7 +3372,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
-                                                        (if (selectedProductSort == option.id) "✓  " else "") + option.label,
+                                                        "↕  " + (if (selectedProductSort == option.id) "✓  " else "") + option.label,
                                                         color = if (selectedProductSort == option.id) Color(0xFF93C5FD) else Color.White,
                                                         style = MaterialTheme.typography.bodySmall
                                                     )
@@ -3381,13 +3398,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     modifier = Modifier.weight(1f).height(36.dp),
                                     contentPadding = PaddingValues(horizontal = 5.dp, vertical = 1.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = Color(0xFF14532D).copy(alpha = 0.24f),
+                                        containerColor = Color(0xFF087A42).copy(alpha = 0.36f),
                                         contentColor = Color(0xFFBBF7D0)
                                     ),
                                     shape = RoundedCornerShape(7.dp)
                                 ) {
                                     Text(
-                                        if (productLibraryBusy) "جارٍ التحديث…" else "تحديث المحلي / الخادم",
+                                        if (productLibraryBusy) "جارٍ التحديث…" else "⟳ تحديث المحلي / الخادم",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
                                     )
@@ -3398,13 +3415,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     modifier = Modifier.weight(1f).height(36.dp),
                                     contentPadding = PaddingValues(horizontal = 5.dp, vertical = 1.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = Color(0xFF7C2D12).copy(alpha = 0.24f),
+                                        containerColor = Color(0xFF9A3412).copy(alpha = 0.36f),
                                         contentColor = Color(0xFFFED7AA)
                                     ),
                                     shape = RoundedCornerShape(7.dp)
                                 ) {
                                     Text(
-                                        "تحديث الجديدة من آخر بحث",
+                                        "↻ تحديث الجديدة من آخر بحث",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
                                     )
