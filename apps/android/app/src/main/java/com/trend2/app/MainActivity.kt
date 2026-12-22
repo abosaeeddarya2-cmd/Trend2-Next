@@ -1708,8 +1708,29 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         val detectedStoreId = storeIdFor(url, stores)
                                         val otherEngineScript = detectedStoreId?.let { storeEngineScripts[it] }
                                         if (otherEngineScript != null) {
-                                            view?.evaluateJavascript(otherEngineScript, null)
-                                            scannerMessage = "تم التعرف تلقائيًا على ${StoreEngineRegistry.definition(detectedStoreId)?.displayName ?: detectedStoreId} وتحميل محركه المستقل. الحفظ محلي فقط إلى حين اعتماد المصدر."
+                                            view?.evaluateJavascript(otherEngineScript) {
+                                                if (autoStartLocalEngineAfterNavigation) {
+                                                    autoStartLocalEngineAfterNavigation = false
+                                                    val safeOptions = JSONObject.quote(JSONObject().put("maxScrollSteps", 40).put("maxDurationMs", 360000).toString())
+                                                    view?.postDelayed({
+                                                        scannerBusy = true
+                                                        beginNewProductScanEpoch()
+                                                        view?.evaluateJavascript(
+                                                            "window.Trend2StoreEngine ? window.Trend2StoreEngine.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'STORE_ENGINE_NOT_INJECTED'}"
+                                                        ) { raw ->
+                                                            val started = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
+                                                            if (!started.optBoolean("ok", false)) {
+                                                                scannerBusy = false
+                                                                scannerMessage = "تعذر بدء محرك المتجر المحفوظ: " + started.optString("error", "STORE_ENGINE_NOT_READY")
+                                                            } else {
+                                                                scannerMessage = "بدأ محرك ${StoreEngineRegistry.definition(detectedStoreId)?.displayName ?: detectedStoreId} تلقائيًا بعد فتح رابط البحث المحفوظ؛ النتائج محلية فقط."
+                                                            }
+                                                        }
+                                                    }, 900L)
+                                                } else {
+                                                    scannerMessage = "تم التعرف تلقائيًا على ${StoreEngineRegistry.definition(detectedStoreId)?.displayName ?: detectedStoreId} وتحميل محركه المستقل. اضغط بدء الفحص للبدء؛ الحفظ محلي فقط."
+                                                }
+                                            }
                                         } else if (autoScanAfterNavigation) {
                                             autoScanAfterNavigation = false
                                             autoScanStartInFlight = false
@@ -2022,6 +2043,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 }
                                                 val target = cursor.optString("url")
                                                 require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
+                                                val targetStoreId = storeIdFor(target, stores)
+                                                autoStartLocalEngineAfterNavigation = targetStoreId != null &&
+                                                    StoreEngineRegistry.isLocalCaptureOnly(targetStoreId)
                                                 withContext(Dispatchers.Main.immediate) { webView?.loadUrl(target) }
                                                 linkCursorMessage = "فتح الرابط " + cursor.optInt("position") + " من " +
                                                     cursor.optInt("total") + " · الدورة " + cursor.optLong("cycleCount")
