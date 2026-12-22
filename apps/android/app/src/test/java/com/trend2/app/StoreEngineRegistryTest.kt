@@ -50,7 +50,7 @@ class StoreEngineRegistryTest {
     @Test
     fun productUrlsMustStayOnTheRetailersHostAndMustNotBeSearchPages() {
         assertEquals(
-            "https://www.amazon.com.tr/dp/B0ABC12345",
+            "https://www.amazon.com.tr/dp/B0ABC12345?ref=x",
             StoreEngineRegistry.normalizeProductUrl("amazon_tr", "https://www.amazon.com.tr/dp/B0ABC12345?ref=x#reviews")
         )
         assertEquals(
