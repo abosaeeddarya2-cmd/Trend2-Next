@@ -71,7 +71,7 @@ test('product detail mode rejects a page with no identifiable product price scop
  assert.equal(result.otherRejected,1);
  assert.equal(e.batches.length,0);
 });
-test('extracts and prioritizes multiple product image sources without releasing deferred images',()=>{
+test('keeps image URLs from lazy DOM attributes while browser image requests are disabled',()=>{
  const root=new N('body');
  const wrapper=card('123456789',true,80,129990,649950);
  const anchorNode=wrapper.querySelector('a');
@@ -79,24 +79,55 @@ test('extracts and prioritizes multiple product image sources without releasing 
  image.attributes.src='';
  image.src='';
  image.currentSrc='';
+ image.attributes['data-zoom-image']='https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/large.webp';
+ image.attributes['data-srcset']='https://cdn.dsmcdn.com/mnresize/400/-/ty1/product/media/medium.jpg 1x';
  image.attributes['data-src']='https://cdn.dsmcdn.com/mnresize/128/192/ty1/product/media/tiny.jpg';
  root.append(wrapper);
  const e=env(root);
- const resized='https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/large.webp';
- const medium='https://cdn.dsmcdn.com/mnresize/400/-/ty1/product/media/medium.jpg';
- e.window.__TREND2_IMAGE_GATE_V1__={
-   getImageSources(candidate){return candidate===image
-     ? ['https://cdn.dsmcdn.com/mnresize/128/192/ty1/product/media/tiny.jpg',medium,resized]
-     : [];}
- };
  const extracted=e.window.Trend2TrendyolScanner.extractProductCardForTest(
    root.querySelector('a[href*="-p-"]'),'123456789'
  );
+ const resized='https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/large.webp';
+ const medium='https://cdn.dsmcdn.com/mnresize/400/-/ty1/product/media/medium.jpg';
  assert.equal(extracted.item.imageUrl,resized);
  assert.deepEqual(Array.from(extracted.item.imageUrls),[resized,medium,'https://cdn.dsmcdn.com/mnresize/128/192/ty1/product/media/tiny.jpg']);
  assert.equal(extracted.diagnostic.imageFound,true);
  assert.equal(extracted.diagnostic.imageSourceCount,3);
  assert.equal(extracted.diagnostic.imageSourceKind,'resized_cdn');
+});
+
+
+test('uses the middle visible price candidate and rejects a conflicting badge percentage',async()=>{
+ const root=new N('body');
+ const wrapper=card('123456788',false,null);
+ wrapper.append(new N('span',{class:'legacy-amount'},'14.00 TL'));
+ wrapper.append(new N('span',{class:'legacy-amount'},'149.99 TL'));
+ wrapper.append(new N('span',{class:'legacy-amount'},'599.99 TL'));
+ wrapper.append(new N('span',{class:'discount-badge'},'-%98'));
+ root.append(wrapper);
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({
+   speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent:70,applyDiscountThreshold:true
+ }).ok,true);
+ const result=await done(e);
+ assert.equal(result.extracted,1);
+ const item=e.batches.flatMap(batch=>batch.items)[0];
+ assert.equal(item.currentPriceMinor,14999);
+ assert.equal(item.referencePriceMinor,59999);
+ assert.equal(item.advertisedDiscountPercent,null);
+ assert.equal(result.thresholdMatched,1);
+ assert.equal(e.events.find(event=>event.type==='product-extracted').badgePriceMismatch,true);
+});
+
+test('rejects ambiguous product-card discount percentages instead of taking the largest',()=>{
+ const root=new N('body');
+ const wrapper=new N('div',{class:'product-card'});
+ wrapper.append(new N('span',{class:'discount-badge'},'-%98'));
+ wrapper.append(new N('span',{class:'discount-badge'},'75%'));
+ root.append(wrapper);
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(wrapper),null);
+ assert.equal(e.window.Trend2TrendyolScanner.parseDiscountBadgeForTest('98% / 75%'),null);
 });
 
 test('extracts a product from current p-card Trendyol DOM',async()=>{
