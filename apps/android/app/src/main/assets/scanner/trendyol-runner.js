@@ -146,7 +146,8 @@
           /discount|indirim|sepette|sepet/i.test(contextText);
         // If the same compact price block also contains an actual currency-bearing
         // amount, do not accept an unlabelled content number as another price.
-        if (discountContext && currencyToken(contextText)) continue;
+        var hasCurrencyMarker = /(?:₺|\\bTL\\b|\\bTRY\\b)/i.test(contextText);
+        if (discountContext && hasCurrencyMarker) continue;
       }
       return {minor:amount,text:value,node:node};
     }
