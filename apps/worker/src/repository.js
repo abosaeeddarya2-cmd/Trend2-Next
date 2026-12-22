@@ -860,7 +860,9 @@ export class D1StoreRepository {
 
 
   async getPersonalPriceHistory(ownerTelegramId, listingKey, { days = 180, limit = 500, cursor = null } = {}) {
-    const owned = await this.db.prepare('SELECT 1 AS owned FROM personal_listing_state WHERE owner_telegram_id=? AND listing_key=?')
+    const owned = await this.db.prepare(`SELECT l.price_basis FROM personal_listing_state ps
+      JOIN listings l ON l.listing_key=ps.listing_key
+      WHERE ps.owner_telegram_id=? AND ps.listing_key=?`)
       .bind(String(ownerTelegramId), listingKey).first();
     if (!owned) return null;
     const safeDays = Math.max(1, Math.min(3650, Math.floor(Number(days) || 180)));
@@ -888,7 +890,7 @@ export class D1StoreRepository {
     const rows = hasMore ? rawRows.slice(0, safeLimit) : rawRows;
     const history = rows.map((row) => ({
       observationId: row.observation_id, observedAt: row.observed_at, priceMinor: Number(row.price_minor),
-      currency: row.currency, confirmed: Boolean(row.confirmed),
+      currency: row.currency, confirmed: Boolean(row.confirmed), priceBasis: owned.price_basis ?? '',
       referencePriceMinor: row.reference_price_minor == null ? null : Number(row.reference_price_minor),
       advertisedDiscountPercent: row.advertised_discount_percent == null ? null : Number(row.advertised_discount_percent),
     }));
