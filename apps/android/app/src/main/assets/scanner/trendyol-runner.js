@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.8') return;
+  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.1.9') return;
 
   var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
   var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,.p-card-chldrn-cntnr,.prdct-cntnr-wrppr,.p-card-wrppr,[data-testid="product-card"],[data-testid*="product-card"],article';
@@ -581,7 +581,7 @@
   function event(type, extra) {
     try {
       if (window.Trend2NativeScanner && typeof window.Trend2NativeScanner.onEvent === 'function') {
-        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.1.8'},extra || {})));
+        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.1.9'},extra || {})));
       }
     } catch (_) {}
   }
@@ -592,6 +592,15 @@
     if (/verify you are human|robot olmadığınızı|robot olmadigimizi|captcha|güvenlik doğrulaması|guvenlik dogrulamasi/.test(body)) return true;
     try { if (document.querySelector('iframe[src*="captcha"],[id*="captcha"],[class*="captcha"],[data-testid*="captcha"]')) return true; } catch (_) {}
     return false;
+  }
+  function visibleProductAnchorCount() {
+    var anchors = [];
+    try { anchors = Array.from(document.querySelectorAll(PRODUCT_LINK_SELECTOR)); } catch (_) {}
+    var count = 0;
+    for (var i = 0; i < anchors.length && i < 3000; i++) {
+      if (!isHidden(anchors[i]) && allowedProductUrl(anchors[i].href || anchors[i].getAttribute('href'))) count++;
+    }
+    return count;
   }
   function sendBatch(items, state) {
     if (!items.length) return Promise.resolve({ok:true,stored:0,qualified:0,enqueued:0});
@@ -748,6 +757,30 @@
       if (challengeDetected()) { state.reason='CHALLENGE_DETECTED'; break; }
       var host = String(location.hostname || '').toLowerCase();
       if (host !== 'www.trendyol.com' && host !== 'trendyol.com') { state.reason='STORE_HOST_CHANGED'; break; }
+
+      // WebView onPageFinished may fire before Trendyol's React search cards finish mounting.
+      // Never interpret an initially empty DOM as the end of the page; give the visible list
+      // a bounded hydration window before scanning or reporting a precise readiness failure.
+      if (!state.productDetailMode && state.discovered.size === 0 && state.extracted === 0) {
+        var initialAnchorCount = visibleProductAnchorCount();
+        if (initialAnchorCount > 0) {
+          state.initialProductAnchorCount = Math.max(state.initialProductAnchorCount, initialAnchorCount);
+          state.firstProductAnchorAt = state.firstProductAnchorAt || Date.now();
+        } else if (Date.now() - state.startedAt < state.initialContentGraceMs) {
+          if (!state.initialContentWaitLogged) {
+            state.initialContentWaitLogged = true;
+            event('waiting-for-products',{waitedMs:Date.now()-state.startedAt,graceMs:state.initialContentGraceMs,
+              documentReadyState:String(document.readyState || ''),pageUrl:String(location.href || '').slice(0,240)});
+          }
+          await delay(350);
+          continue;
+        } else {
+          state.reason = 'PRODUCT_LIST_NOT_READY';
+          event('page-content-not-ready',{waitedMs:Date.now()-state.startedAt,productAnchorCount:0,
+            documentReadyState:String(document.readyState || ''),pageUrl:String(location.href || '').slice(0,240)});
+          break;
+        }
+      }
 
       var uniqueAnchors = new Map();
       if (state.productDetailMode) {
@@ -928,20 +961,23 @@
     var config = options || {};
     var speed = Math.floor(Number(config.speedLevel) || 5);
     speed = Math.max(1,Math.min(10,speed));
-    var maxSteps = Math.floor(Number(config.maxScrollSteps) || 50);
-    maxSteps = Math.max(1,Math.min(50,maxSteps));
+    var maxSteps = Math.floor(Number(config.maxScrollSteps) || 200);
+    maxSteps = Math.max(1,Math.min(250,maxSteps));
+    var initialContentGrace = Math.floor(Number(config.initialContentGraceMs) || 18000);
+    initialContentGrace = Math.max(5000,Math.min(45000,initialContentGrace));
     var duration = Math.floor(Number(config.maxDurationMs) || 600000);
     duration = Math.max(10000,Math.min(600000,duration));
     run = {
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
-      speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,productDetailMode:/-p-\d+/i.test(location.pathname),
+      speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
+      initialContentWaitLogged:false,initialProductAnchorCount:0,firstProductAnchorAt:0,productDetailMode:/-p-\d+/i.test(location.pathname),
       startedAt:Date.now(),lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,
       minimumDiscountPercent:normalizeDiscountPercent(config.minimumDiscountPercent),
       applyDiscountThreshold:config.applyDiscountThreshold !== false,imageAfterMatch:config.imageAfterMatch !== false,thresholdMatched:0,belowThreshold:0,discountUnknownFiltered:0,
       discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
     document.addEventListener('visibilitychange',onVisibilityChange);
-    event('started',{sessionId:run.sessionId,speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,
+    event('started',{sessionId:run.sessionId,speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
       minimumDiscountPercent:run.minimumDiscountPercent,applyDiscountThreshold:run.applyDiscountThreshold,
       scanMode:run.productDetailMode ? 'single_product_detail' : 'search_or_category',pageUrl:String(location.href || '').slice(0,240)});
     runLoop(run).catch(function (error) {
@@ -959,7 +995,7 @@
     readDiscountBadgeForTest:function (card) { return readBadge(card); },
     findProductCardForTest:function (anchor,id) { return findProductCard(anchor,id); },
     extractProductCardForTest:function (anchor,id) { return extractCard(anchor,id); },
-    version:'0.1.8',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    version:'0.1.9',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }
