@@ -48,10 +48,11 @@ export function validatePriceEvidence(raw) {
   if (!raw.sellerKey || !raw.variantKey || !raw.condition || !raw.priceBasis) errors.push('OFFER_IDENTITY_INCOMPLETE');
   if (raw.priceContextText && DISALLOWED_CONTEXT.test(raw.priceContextText)) errors.push('CONDITIONAL_OR_UNIT_PRICE_CONTEXT');
   const priceContext = String(raw.priceContextText ?? '');
-  const cartDiscountContext = (raw.priceBasis === 'CART_CONDITIONAL' || /sepette|sepet/i.test(priceContext)) &&
-    /[%٪％]/.test(priceContext);
+  const priceLabelContext = String(raw.priceLabelContextText ?? priceContext);
+  const cartDiscountContext = (raw.priceBasis === 'CART_CONDITIONAL' || /sepette|sepet/i.test(priceLabelContext)) &&
+    /[%٪％]/.test(priceLabelContext);
   if (cartDiscountContext) {
-    const currencyAmounts = currencyAmountsInContext(priceContext);
+    const currencyAmounts = currencyAmountsInContext(priceLabelContext);
     const hasCurrencyMarker = /(?:₺|\bTL\b|\bTRY\b)/i.test(priceContext);
     if (!hasCurrencyMarker || currencyAmounts.length === 0) {
       errors.push('CART_DISCOUNT_CONTEXT_MISSING_CURRENCY_PRICE');
