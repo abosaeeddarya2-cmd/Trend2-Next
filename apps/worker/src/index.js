@@ -256,6 +256,7 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
       sellerKey: String(item.sellerKey ?? '').slice(0, 100), variantKey: String(item.variantKey ?? '').slice(0, 100),
       condition: String(item.condition ?? '').slice(0, 32), priceBasis: String(item.priceBasis ?? '').slice(0, 48),
       priceContextText: String(item.priceContextText ?? '').slice(0, 240),
+      priceLabelContextText: String(item.priceLabelContextText ?? '').slice(0, 180),
       imageUrl: item.imageUrl == null ? null : String(item.imageUrl).slice(0, 2048),
     };
     const validation = validatePriceEvidence(identity);
