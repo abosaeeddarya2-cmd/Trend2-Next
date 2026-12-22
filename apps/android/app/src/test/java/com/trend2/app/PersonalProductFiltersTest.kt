@@ -270,4 +270,50 @@ class PersonalProductFiltersTest {
             "", "PRICE_DROP"))
         assertFalse(isPersonalProductNotificationDue("2026-12-21T20:00:00Z", 0L, 0, "", ""))
     }
+
+    @Test
+    fun offerSortingOrdersPriceInBothDirectionsAndKeepsUnknownPricesLast() {
+        val rows = listOf(
+            JSONObject().put("listingKey", "mid").put("latestPriceMinor", 5000L),
+            JSONObject().put("listingKey", "high").put("latestPriceMinor", 9000L),
+            JSONObject().put("listingKey", "low").put("latestPriceMinor", 1200L),
+            JSONObject().put("listingKey", "unknown")
+        )
+
+        assertEquals(listOf("low", "mid", "high", "unknown"),
+            sortPersonalProducts(rows, "PRICE_ASC").map { it.optString("listingKey") })
+        assertEquals(listOf("high", "mid", "low", "unknown"),
+            sortPersonalProducts(rows, "PRICE_DESC").map { it.optString("listingKey") })
+    }
+
+    @Test
+    fun offerSortingOrdersDiscountsInBothDirectionsAndKeepsUnknownLast() {
+        val rows = listOf(
+            JSONObject().put("listingKey", "medium").put("latestPriceMinor", 5000L).put("advertisedDiscountPercent", 50.0),
+            JSONObject().put("listingKey", "high").put("latestPriceMinor", 5000L).put("advertisedDiscountPercent", 90.0),
+            JSONObject().put("listingKey", "low").put("latestPriceMinor", 5000L).put("advertisedDiscountPercent", 10.0),
+            JSONObject().put("listingKey", "unknown").put("latestPriceMinor", 5000L)
+        )
+
+        assertEquals(listOf("high", "medium", "low", "unknown"),
+            sortPersonalProducts(rows, "DISCOUNT_DESC").map { it.optString("listingKey") })
+        assertEquals(listOf("low", "medium", "high", "unknown"),
+            sortPersonalProducts(rows, "DISCOUNT_ASC").map { it.optString("listingKey") })
+    }
+
+    @Test
+    fun offerSortingUsesDiscoveryTimeAndKeepsMissingDatesLast() {
+        val rows = listOf(
+            JSONObject().put("listingKey", "older").put("firstSeenAt", "2026-12-20T10:00:00Z"),
+            JSONObject().put("listingKey", "newer").put("firstSeenAt", "2026-12-22T10:00:00Z"),
+            JSONObject().put("listingKey", "oldest").put("personalFirstSeenAt", "2026-12-18T10:00:00Z"),
+            JSONObject().put("listingKey", "unknown")
+        )
+
+        assertEquals(listOf("newer", "older", "oldest", "unknown"),
+            sortPersonalProducts(rows, "TIME_DESC").map { it.optString("listingKey") })
+        assertEquals(listOf("oldest", "older", "newer", "unknown"),
+            sortPersonalProducts(rows, "TIME_ASC").map { it.optString("listingKey") })
+    }
+
 }
