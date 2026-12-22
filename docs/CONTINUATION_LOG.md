@@ -410,3 +410,18 @@
 - Further New-tab view paths audited and corrected: load-more pagination, favorite changes, archive/restore actions, initial pairing and retry pairing. Every resulting list is filtered with the same persisted search epoch before it can replace the screen rows.
 
 - Android CI found three unit tests that used `JSONObject.put()` in the local JVM test process; the Android JSON stub throws `RuntimeException` when its methods are called outside an Android runtime. The price resolver was split into pure numeric functions plus thin JSONObject adapters. The New-list test now verifies the same timestamp predicate using primitive input values, and does not instantiate Android JSON objects. This preserves runtime UI behavior while making the tests deterministic.
+
+
+## 2026-12-22 — إصلاح دقة السعر وتقليل حمل WebView (0.2.15)
+
+- أضيفت معالجة أكثر تحفظًا لاستخراج الأسعار: محددات السعر الحالي أصبحت أضيق، وعند غياب المحدد الصريح لا يُختار أدنى رقم عشوائيًا؛ تُزال القيم المكررة وتُفضّل إشارات سعر البيع، ويستخدم الوسيط الأدنى عند تعدد القيم غير الموسومة.
+- أضيفت أدلة تشخيصية للسعر الحالي والسابق والمرشحين.
+- شارة الخصم التي تختلف عن النسبة الحسابية المستخرجة من زوج السعر بأكثر من نقطة مئوية تُرفض، ويُعتمد الحساب من زوج السعر بدل شارة متناقضة مثل 98% مع سعر 149.99/599.99.
+- شارات النسب المتعارضة لا تُختار وفق أكبر رقم. وخُفّض عدد عناصر fallback التي يفحصها قارئ الخصم وأزيلت قراءات CSS pseudo-style المتكررة.
+- حدود البطاقات تُفحص عبر محددات حاويات معروفة ثم fallback محدود. يعاد استخدام روابط البطاقات المعروفة، وتحذف المراجع بعد اكتمال/رفض المنتج، مع فواصل تعاونية دورية لتقليل احتكار واجهة WebView.
+- خُففت سرعة الفحص القصوى لتقليل الضغط الحراري، مع الإبقاء على حدود وقت/تمرير الصفحة وعدم إضافة حد إجمالي صغير لعدد المنتجات.
+- WebView لم يعد يحمل صور المنتجات: `loadsImagesAutomatically=false` و`blockNetworkImage=true`، وتمت إزالة حقن image-gate وإعداد imageAfterMatch من مسارات الفحص. ما زالت روابط الصور تُستخرج من خصائص DOM، بينما التحميل الفعلي للصور في لوحة التحكم والعروض يستمر عبر محمّل الصور الأصلي في Android.
+- أضيفت/حُدّثت اختبارات الانحدار للأسعار المتعددة، تعارض شارة الخصم مع زوج السعر، النسب المتعارضة، وروابط الصور المؤجلة. عينات اختبارات الخصم القديمة التي كانت تحتوي أزواج أسعار غير متوافقة مع نسب الشارات جرى تصحيحها لتصبح بيانات الاختبار متسقة.
+- الإصدار المستهدف: `0.2.15`, versionCode `17`.
+- الوثيقة التفصيلية: `docs/PRICE_AND_WEBVIEW_PERFORMANCE_FIX_2026-12-22.md`.
+- حالة CI للإصدار الحالي: لا تعتمد APK قبل نجاح workflow على أحدث commit. اختبار الجهاز الفعلي (الحرارة، السلاسة، ظهور الصور في العروض) لم يحدث بعد. PR #15 ما زال مفتوحًا وغير مدمج.
