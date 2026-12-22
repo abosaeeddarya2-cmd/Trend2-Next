@@ -121,7 +121,8 @@ test('evidence validation rejects invalid price context and image URL schemes', 
   assert.equal(validatePriceEvidence({ ...base, priceContextText: '39,87 TL / kg' }).ok, false);
   const cartPrice = {
     ...base, currentPriceMinor: 49980, priceBasis: 'CART_CONDITIONAL',
-    priceContextText: 'Sepette %80 İndirim · 499,80 TL · 2.499 TL',
+    priceContextText: '499,80 TL · 2.499 TL',
+    priceLabelContextText: 'Sepette %80 İndirim · 499,80 TL · 2.499 TL',
   };
   assert.equal(validatePriceEvidence(cartPrice).ok, true);
   assert.equal(validatePriceEvidence({ ...cartPrice, currentPriceMinor: 8000 }).ok, false);
