@@ -51,6 +51,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -456,6 +458,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         mutableStateOf(offersUiPrefs.getString("discount_band", "ALL")
             ?.takeIf { saved -> PERSONAL_PRODUCT_DISCOUNT_BANDS.any { it.id == saved } } ?: "ALL")
     }
+    var selectedProductSort by remember(context) {
+        mutableStateOf(offersUiPrefs.getString("sort_order", "TIME_DESC")
+            ?.takeIf { saved -> PERSONAL_PRODUCT_SORT_OPTIONS.any { it.id == saved } } ?: "TIME_DESC")
+    }
+    var productSortMenuExpanded by remember { mutableStateOf(false) }
     var productLibraryNewSinceMillis by remember {
         mutableStateOf(context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
             .getLong("new_since_millis", 0L))
@@ -500,6 +507,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var scannerMessage by remember { mutableStateOf("افتح صفحة بحث Trendyol، فعّل المتجر، ثم ابدأ فحص الصفحة الظاهرة.") }
     var scannerBusy by remember { mutableStateOf(false) }
     var scannerPaused by remember { mutableStateOf(false) }
+    var lastStoreEngineInjectionKey by remember { mutableStateOf("") }
     var scannerSessionId by remember { mutableStateOf("") }
     var autoScanAfterNavigation by remember { mutableStateOf(false) }
     var autoScanStartInFlight by remember { mutableStateOf(false) }
@@ -842,7 +850,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         // Keep one shared "last search" cutoff across retailers; do not reset it when
         // a saved-link cycle advances from one store to another.
         ensureNewProductEpoch()
-        val options = JSONObject().put("maxScrollSteps", 40).put("maxDurationMs", 360000)
+        val options = JSONObject().put("maxScrollSteps", 120).put("maxDurationMs", 600000).put("initialContentGraceMs", 15000)
         val safeOptions = JSONObject.quote(options.toString())
         scannerBusy = true
         scannerPaused = false
@@ -1003,7 +1011,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             return
         }
         val options=JSONObject().put("speedLevel",settings.optInt("speedLevel",5).coerceIn(1,10))
-            .put("maxScrollSteps",50).put("maxDurationMs",600000)
+            .put("maxScrollSteps",200).put("maxDurationMs",600000).put("initialContentGraceMs",18000)
             .put("minimumDiscountPercent",normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
             .put("applyDiscountThreshold",settings.optString("monitorMode","advertised_discount") == "advertised_discount")
 
@@ -1225,6 +1233,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     "PAGE_HIDDEN" -> "توقّف لأن الصفحة أصبحت مخفية"
                                     "CHALLENGE_DETECTED" -> "توقّف بسبب صفحة تحقق/حماية"
                                     "BATCH_UPLOAD_FAILED" -> "فشل حفظ دفعة؛ لم تُحسب كمنتجات محفوظة"
+                                    "PRODUCT_LIST_NOT_READY" -> "لم تظهر بطاقات منتجات Trendyol بعد انتظار اكتمال تحميل الصفحة؛ راجع خطأ React في سجل المتصفح أو أعد تحميل الرابط يدويًا"
                                     "USER_STOP" -> "أوقفته يدويًا"
                                     else -> event.optString("reason", "اكتمل الفحص")
                                 }
@@ -1385,6 +1394,12 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 scannerMessage = "بدأ محرك $storeName المستقل؛ الحفظ محلي فقط إلى حين اعتماد مصدر المتجر."
                                 recordBrowserEvent(scannerMessage)
                             }
+                            "scan-waiting" -> {
+                                scannerMessage = "ينتظر محرك $storeName ظهور بطاقات المنتجات بعد تحميل الموقع؛ لا يعتبر الصفحة فارغة فورًا."
+                            }
+                            "scan-diagnostic" -> {
+                                recordBrowserEvent("تشخيص محرك $storeName: " + event.toString())
+                            }
                             "scan-progress" -> {
                                 scannerMessage = "$storeName · تمرير ${event.optInt("step")} · مستخرج ${event.optInt("extracted")}"
                             }
@@ -1393,6 +1408,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 scannerPaused = false
                                 val reason = when (event.optString("reason")) {
                                     "PAGE_END_CONFIRMED" -> "اكتمل المرور حتى نهاية الصفحة"
+                                    "PRODUCT_CARDS_NOT_FOUND" -> "لم تظهر بطاقات منتجات مطابقة لمحددات هذا المتجر بعد انتظار تحميل الصفحة؛ راجع تشخيص المحددات"
                                     "SCROLL_BUDGET_REACHED" -> "اكتملت ميزانية التمرير"
                                     "TIME_BUDGET_REACHED" -> "انتهت مهلة الفحص"
                                     "CHALLENGE_DETECTED" -> "توقف عند صفحة تحقق/حماية"
@@ -1732,6 +1748,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         }
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                // A new main-frame navigation gets one engine injection. Repeated
+                                // onPageFinished callbacks for that same navigation must not reset
+                                // the local scanner instance or start the same search twice.
+                                lastStoreEngineInjectionKey = ""
                                 if (autoAdvanceLocalEngineCycle && !autoStartLocalEngineAfterNavigation && !scannerBusy) {
                                     // A navigation not started by the local cycle cancels its pending continuation.
                                     autoAdvanceLocalEngineCycle = false
@@ -1765,12 +1785,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             autoScanAfterNavigation = false
                                             autoScanStartInFlight = true
                                             scannerBusy = true
-                                            scannerMessage = "تم تحميل رابط البحث المحفوظ؛ جارٍ تهيئة الماسح وبدء قراءة المنتجات والخصومات…"
+                                            armAutoScanWatchdog()
+                                            scannerMessage = "تم تحميل رابط البحث المحفوظ؛ جارٍ انتظار ظهور بطاقات المنتجات وتهيئة الماسح…"
                                             recordBrowserEvent(scannerMessage)
                                             val profile = stores.firstOrNull { it.id == "trendyol" }
                                             val settings = runCatching { JSONObject(profile?.settingsJson ?: "{}") }.getOrDefault(JSONObject())
                                             val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
-                                                .put("maxScrollSteps", 50).put("maxDurationMs", 600000)
+                                                .put("maxScrollSteps", 200).put("maxDurationMs", 600000).put("initialContentGraceMs", 18000)
                                                 .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
                                                 .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
 
@@ -1806,26 +1827,33 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         val detectedStoreId = storeIdFor(url, stores)
                                         val otherEngineScript = detectedStoreId?.let { storeEngineScripts[it] }
                                         if (otherEngineScript != null) {
-                                            view?.evaluateJavascript(otherEngineScript) {
-                                                if (autoStartLocalEngineAfterNavigation) {
-                                                    autoStartLocalEngineAfterNavigation = false
-                                                    val safeOptions = JSONObject.quote(JSONObject().put("maxScrollSteps", 40).put("maxDurationMs", 360000).toString())
-                                                    view?.postDelayed({
-                                                        scannerBusy = true
-                                                        view?.evaluateJavascript(
-                                                            "window.Trend2StoreEngine ? window.Trend2StoreEngine.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'STORE_ENGINE_NOT_INJECTED'}"
-                                                        ) { raw ->
-                                                            val started = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
-                                                            if (!started.optBoolean("ok", false)) {
-                                                                scannerBusy = false
-                                                                scannerMessage = "تعذر بدء محرك المتجر المحفوظ: " + started.optString("error", "STORE_ENGINE_NOT_READY")
-                                                            } else {
-                                                                scannerMessage = "بدأ محرك ${StoreEngineRegistry.definition(detectedStoreId)?.displayName ?: detectedStoreId} تلقائيًا بعد فتح رابط البحث المحفوظ؛ النتائج محلية فقط."
+                                            val storeEngineInjectionKey = "$detectedStoreId|$url"
+                                            if (lastStoreEngineInjectionKey == storeEngineInjectionKey) {
+                                                recordBrowserEvent("تم تجاهل حدث اكتمال تحميل مكرر للمحرك ${StoreEngineRegistry.definition(detectedStoreId)?.displayName ?: detectedStoreId}.")
+                                            } else {
+                                                lastStoreEngineInjectionKey = storeEngineInjectionKey
+                                                view?.evaluateJavascript(otherEngineScript) {
+                                                    if (autoStartLocalEngineAfterNavigation) {
+                                                        autoStartLocalEngineAfterNavigation = false
+                                                        val safeOptions = JSONObject.quote(JSONObject().put("maxScrollSteps", 120)
+                                                            .put("maxDurationMs", 600000).put("initialContentGraceMs", 15000).toString())
+                                                        view?.postDelayed({
+                                                            scannerBusy = true
+                                                            view?.evaluateJavascript(
+                                                                "window.Trend2StoreEngine ? window.Trend2StoreEngine.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'STORE_ENGINE_NOT_INJECTED'}"
+                                                            ) { raw ->
+                                                                val started = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
+                                                                if (!started.optBoolean("ok", false)) {
+                                                                    scannerBusy = false
+                                                                    scannerMessage = "تعذر بدء محرك المتجر المحفوظ: " + started.optString("error", "STORE_ENGINE_NOT_READY")
+                                                                } else {
+                                                                    scannerMessage = "بدأ محرك ${StoreEngineRegistry.definition(detectedStoreId)?.displayName ?: detectedStoreId} تلقائيًا بعد فتح رابط البحث المحفوظ؛ النتائج محلية فقط."
+                                                                }
                                                             }
-                                                        }
-                                                    }, 900L)
-                                                } else {
-                                                    scannerMessage = "تم التعرف تلقائيًا على ${StoreEngineRegistry.definition(detectedStoreId)?.displayName ?: detectedStoreId} وتحميل محركه المستقل. اضغط بدء الفحص للبدء؛ الحفظ محلي فقط."
+                                                        }, 900L)
+                                                    } else {
+                                                        scannerMessage = "تم التعرف تلقائيًا على ${StoreEngineRegistry.definition(detectedStoreId)?.displayName ?: detectedStoreId} وتحميل محركه المستقل. اضغط بدء الفحص للبدء؛ الحفظ محلي فقط."
+                                                    }
                                                 }
                                             }
                                         } else if (autoScanAfterNavigation) {
@@ -2003,23 +2031,39 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     host !in setOf("www.trendyol.com", "trendyol.com") -> scannerMessage = "افتح صفحة بحث أو تصنيف Trendyol أولًا."
                                                     scannerScript.isBlank() -> scannerMessage = "ملف ماسح Trendyol غير موجود داخل التطبيق؛ أعد تثبيت إصدار يحتوي عليه."
                                                     else -> {
-                                                        scannerBusy = true
-                                                        scannerMessage = "جارٍ بدء فحص الصفحة الظاهرة…"
-                                                        val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
-                                                            .put("maxScrollSteps", 50).put("maxDurationMs", 600000)
-                                                            .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
-                                                            .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
-                                                            .put("imageAfterMatch", settings.optBoolean("imageAfterMatch",true))
-                                                        val safeOptions = JSONObject.quote(options.toString())
-                                                        webView?.evaluateJavascript(
-                                                            "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
-                                                        ) { result ->
-                                                            val response = runCatching { JSONObject(result ?: "{}") }.getOrDefault(JSONObject())
-                                                            if (!response.optBoolean("ok", false)) {
-                                                                scannerBusy = false
-                                                                scannerMessage = "تعذر بدء الماسح: " + response.optString("error", "الصفحة غير جاهزة")
-                                                            } else {
-                                                                beginNewProductScanEpoch()
+                                                        val view = webView
+                                                        if (view == null) {
+                                                            scannerMessage = "المتصفح غير جاهز بعد."
+                                                        } else {
+                                                            scannerBusy = true
+                                                            autoScanStartInFlight = true
+                                                            scannerMessage = "جارٍ تهيئة ماسح Trendyol والتحقق من جاهزية الصفحة…"
+                                                            armAutoScanWatchdog()
+                                                            val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
+                                                                .put("maxScrollSteps", 200).put("maxDurationMs", 600000).put("initialContentGraceMs", 18000)
+                                                                .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
+                                                                .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
+                                                                .put("imageAfterMatch", settings.optBoolean("imageAfterMatch",true))
+                                                            val safeOptions = JSONObject.quote(options.toString())
+                                                            // A page can finish before React has mounted; reinject the versioned runner
+                                                            // immediately before starting instead of assuming the prior page callback ran.
+                                                            view.evaluateJavascript(scannerScript) {
+                                                                view.postDelayed({
+                                                                    view.evaluateJavascript(
+                                                                        "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
+                                                                    ) { result ->
+                                                                        val response = runCatching { JSONObject(result ?: "{}") }.getOrDefault(JSONObject())
+                                                                        if (!response.optBoolean("ok", false)) {
+                                                                            scannerBusy = false
+                                                                            autoScanStartInFlight = false
+                                                                            autoScanGeneration += 1
+                                                                            scannerMessage = "تعذر بدء الماسح: " + response.optString("error", "الصفحة غير جاهزة")
+                                                                            recordBrowserEvent(scannerMessage)
+                                                                        } else {
+                                                                            beginNewProductScanEpoch()
+                                                                        }
+                                                                    }
+                                                                }, 500L)
                                                             }
                                                         }
                                                     }
@@ -2482,12 +2526,23 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 Text(productLibraryMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 if (deviceToken.isNullOrBlank()) Text("اربط الجهاز بالخادم لمزامنة الأرشيف وسجل الأسعار بين الهاتف وتيليجرام. تبقى نتائج الفحص المحلي ظاهرة هنا.", color = Orange, style = MaterialTheme.typography.labelSmall)
                                 val newCutoffMillis = productLibraryNewSinceMillis.takeIf { it > 0L } ?: 0L
-                                val displayedPersonalListings = if (personalProductsMode == "new") {
-                                    filterNewPersonalProducts(remoteListings, newCutoffMillis)
-                                } else remoteListings
-                                val filteredPersonalListings = filterPersonalProductsByDiscountBand(
-                                    displayedPersonalListings, selectedDiscountBand
-                                )
+                                var filteredPersonalListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+                                LaunchedEffect(remoteListings, personalProductsMode, newCutoffMillis, selectedDiscountBand, selectedProductSort) {
+                                    // Filtering and sorting thousands of cached offers must not block Compose's UI thread.
+                                    val rowsSnapshot = remoteListings
+                                    val modeSnapshot = personalProductsMode
+                                    val cutoffSnapshot = newCutoffMillis
+                                    val bandSnapshot = selectedDiscountBand
+                                    val sortSnapshot = selectedProductSort
+                                    filteredPersonalListings = withContext(Dispatchers.Default) {
+                                        val displayed = if (modeSnapshot == "new") filterNewPersonalProducts(rowsSnapshot, cutoffSnapshot)
+                                            else rowsSnapshot
+                                        sortPersonalProducts(
+                                            filterPersonalProductsByDiscountBand(displayed, bandSnapshot),
+                                            sortSnapshot
+                                        )
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2525,6 +2580,43 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             ),
                                             modifier = Modifier.height(34.dp)
                                         )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("فرز العروض", color = Color.White, fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelMedium)
+                                    Spacer(Modifier.weight(1f))
+                                    Box {
+                                        OutlinedButton(
+                                            onClick = { productSortMenuExpanded = true },
+                                            modifier = Modifier.heightIn(min = 34.dp),
+                                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                PERSONAL_PRODUCT_SORT_OPTIONS.firstOrNull { it.id == selectedProductSort }?.label ?: "الأحدث أولاً",
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = productSortMenuExpanded,
+                                            onDismissRequest = { productSortMenuExpanded = false }
+                                        ) {
+                                            PERSONAL_PRODUCT_SORT_OPTIONS.forEach { option ->
+                                                DropdownMenuItem(
+                                                    text = { Text(option.label, style = MaterialTheme.typography.bodySmall) },
+                                                    onClick = {
+                                                        selectedProductSort = option.id
+                                                        offersUiPrefs.edit().putString("sort_order", option.id).apply()
+                                                        productSortMenuExpanded = false
+                                                    }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 Text(
@@ -2570,8 +2662,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         fontScale = offersBaseDensity.fontScale * offersListZoom
                                     )
                                 ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth()
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)
                                             .graphicsLayer {
                                                 // During a pinch, redraw through a layer instead of remeasuring every product card.
                                                 val transientScale = (liveOffersListZoom.floatValue / offersListZoom).coerceIn(0.5f, 2f)
@@ -2621,9 +2713,15 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     }
                                                 }
                                             },
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        contentPadding = PaddingValues(bottom = 8.dp)
                                     ) {
-                                filteredPersonalListings.forEach { item ->
+                                items(
+                                    items = filteredPersonalListings,
+                                    key = { item -> item.optString("listingKey").ifBlank {
+                                        (item.optString("storeId") + ":" + item.optString("listingId")).ifBlank { "row-${item.hashCode()}" }
+                                    } }
+                                ) { item ->
                                     val listingKey = item.optString("listingKey")
                                     val currentMinor = item.optLong("latestPriceMinor", -1L)
                                     val referenceMinor = item.optLong("referencePriceMinor", -1L)
@@ -2634,7 +2732,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             val oldPriceMinor = personalProductPreviousPriceMinor(item, currentMinor)
                                             val visibleDiscount = personalProductDiscountPercent(item, currentMinor)
                                             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                                val thumbnailSize = (maxWidth * 0.64f).coerceIn(140.dp, 320.dp)
+                                                val thumbnailSize = 104.dp.coerceIn(88.dp, 120.dp)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
                                                 ProductThumbnail(item.productImageUrls(), size = thumbnailSize, onLoadFailure = { recordImageLoadFailure(it) })
                                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3583,7 +3681,7 @@ private fun desktopUserAgent(context: Context): String {
 }
 
 private class BrowserConsoleDeduper(
-    private val suppressionWindowMs: Long = 8_000L,
+    private val suppressionWindowMs: Long = 60_000L,
     private val maxEntries: Int = 256
 ) {
     private data class Entry(var lastLoggedAt: Long, var suppressed: Int)
@@ -3597,7 +3695,7 @@ private class BrowserConsoleDeduper(
         val prior = entries[key]
         if (prior != null && nowMs - prior.lastLoggedAt in 0..suppressionWindowMs) {
             prior.suppressed += 1
-            val reportEvery = if (level.equals("ERROR", ignoreCase = true)) 10 else 25
+            val reportEvery = if (level.equals("ERROR", ignoreCase = true)) 10 else 100
             if (prior.suppressed % reportEvery != 0) return null
             return "WebView $level: تكرر التحذير نفسه ${prior.suppressed} مرة خلال ${suppressionWindowMs / 1000} ثوانٍ · $safeSource:$line"
         }
