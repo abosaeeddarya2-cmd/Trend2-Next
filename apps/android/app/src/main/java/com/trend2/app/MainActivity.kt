@@ -1846,54 +1846,61 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             modifier = Modifier.fillMaxWidth()
                                         ) { Text(if (linkCursorBusy) "جارٍ فتح الرابط المحفوظ…" else "بدء دورة الروابط المحفوظة") }
                                         Button(onClick = {
-                                            val host = try { URI(webView?.url ?: "").host?.lowercase() } catch (_: Exception) { null }
-                                            val settings = runCatching { JSONObject(selectedStore.settingsJson) }.getOrDefault(JSONObject())
-                                            when {
-                                                selectedStore.id != "trendyol" -> scannerMessage = "الماسح الحالي مخصص لـ Trendyol فقط."
-                                                host !in setOf("www.trendyol.com", "trendyol.com") -> scannerMessage = "افتح صفحة بحث أو تصنيف Trendyol أولًا."
-                                                scannerScript.isBlank() -> scannerMessage = "ملف ماسح Trendyol غير موجود داخل التطبيق؛ أعد تثبيت إصدار يحتوي عليه."
-                                                else -> {
-                                                    scannerBusy = true
-                                                    scannerMessage = "جارٍ بدء فحص الصفحة الظاهرة…"
-                                                    val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
-                                                        .put("maxScrollSteps", 50).put("maxDurationMs", 600000)
-                                                        .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
-                                                        .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
-
-                                                        .put("imageAfterMatch", settings.optBoolean("imageAfterMatch",true))
-                                                    val safeOptions = JSONObject.quote(options.toString())
-                                                    webView?.evaluateJavascript(
-                                                        "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
-                                                    ) { result ->
-                                                        val response = runCatching { JSONObject(result ?: "{}") }.getOrDefault(JSONObject())
-                                                        if (!response.optBoolean("ok", false)) {
-                                                            scannerBusy = false
-                                                            scannerMessage = "تعذر بدء الماسح: " + response.optString("error", "الصفحة غير جاهزة")
-                                                        } else {
-                                                            beginNewProductScanEpoch()
+                                            if (selectedStore.id != "trendyol") {
+                                                startOtherStoreLocalEngine()
+                                            } else {
+                                                val host = try { URI(webView?.url ?: "").host?.lowercase() } catch (_: Exception) { null }
+                                                val settings = runCatching { JSONObject(selectedStore.settingsJson) }.getOrDefault(JSONObject())
+                                                when {
+                                                    host !in setOf("www.trendyol.com", "trendyol.com") -> scannerMessage = "افتح صفحة بحث أو تصنيف Trendyol أولًا."
+                                                    scannerScript.isBlank() -> scannerMessage = "ملف ماسح Trendyol غير موجود داخل التطبيق؛ أعد تثبيت إصدار يحتوي عليه."
+                                                    else -> {
+                                                        scannerBusy = true
+                                                        scannerMessage = "جارٍ بدء فحص الصفحة الظاهرة…"
+                                                        val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
+                                                            .put("maxScrollSteps", 50).put("maxDurationMs", 600000)
+                                                            .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
+                                                            .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
+                                                            .put("imageAfterMatch", settings.optBoolean("imageAfterMatch",true))
+                                                        val safeOptions = JSONObject.quote(options.toString())
+                                                        webView?.evaluateJavascript(
+                                                            "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
+                                                        ) { result ->
+                                                            val response = runCatching { JSONObject(result ?: "{}") }.getOrDefault(JSONObject())
+                                                            if (!response.optBoolean("ok", false)) {
+                                                                scannerBusy = false
+                                                                scannerMessage = "تعذر بدء الماسح: " + response.optString("error", "الصفحة غير جاهزة")
+                                                            } else {
+                                                                beginNewProductScanEpoch()
+                                                            }
                                                         }
                                                     }
                                                 }
                                             }
                                         }, enabled = !scannerBusy, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9F3336))) {
-                                            Text(if (scannerBusy) "Hunter يعمل على الصفحة…" else "بدء فحص الصفحة المفتوحة")
+                                            Text(if (scannerBusy) "المحرك يعمل على الصفحة…" else "بدء فحص الصفحة المفتوحة")
                                         }
-                                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.fillMaxWidth()) {
-                                            OutlinedButton(onClick={ webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.pause()",null) },
-                                                enabled=scannerBusy && !scannerPaused,modifier=Modifier.weight(1f)) { Text("إيقاف مؤقت") }
-                                            OutlinedButton(onClick={ webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.resume()",null) },
-                                                enabled=scannerBusy && scannerPaused,modifier=Modifier.weight(1f)) { Text("استئناف") }
+                                        if (selectedStore.id == "trendyol") {
+                                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.fillMaxWidth()) {
+                                                OutlinedButton(onClick={ webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.pause()",null) },
+                                                    enabled=scannerBusy && !scannerPaused,modifier=Modifier.weight(1f)) { Text("إيقاف مؤقت") }
+                                                OutlinedButton(onClick={ webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.resume()",null) },
+                                                    enabled=scannerBusy && scannerPaused,modifier=Modifier.weight(1f)) { Text("استئناف") }
+                                            }
                                         }
                                         OutlinedButton(onClick = {
-                                            webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('USER_STOP')", null)
+                                            webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('USER_STOP'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
                                             scannerBusy = false; scannerPaused=false
                                             scannerMessage = "تم إرسال أمر الإيقاف."
                                         }, enabled = scannerBusy, modifier = Modifier.fillMaxWidth()) { Text("إيقاف Hunter") }
                                         Text(scannerMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                         Text("المتجر الحالي: " + selectedStore.name + " · فحص مرئي يدوي فقط · بلا حد ثابت لعدد المنتجات · حد التمرير والوقت فقط", color = Muted, style = MaterialTheme.typography.labelSmall)
                                         Text("جاهزية التشغيل المجدول فقط: " + readinessArabic(selectedStore.readiness), color = Muted, style = MaterialTheme.typography.labelSmall)
-                                        if (selectedStore.readiness == "FIXTURES_REQUIRED") {
+                                        if (selectedStore.id == "trendyol" && selectedStore.readiness == "FIXTURES_REQUIRED") {
                                             Text("هذه الحالة لا تمنع الفحص اليدوي. ابدأ الفحص ما دامت صفحة Trendyol والتطبيق ظاهرين على الشاشة.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        if (StoreEngineRegistry.isLocalCaptureOnly(selectedStore.id)) {
+                                            Text("هذا محرك مستقل ويحفظ النتائج على الهاتف فقط. لن يرسل الأسعار أو التنبيهات للخادم قبل اعتماد مصدر المتجر واختبارات المطابقة.", color = Orange, style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
                                 }
