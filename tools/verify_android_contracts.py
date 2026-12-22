@@ -203,6 +203,7 @@ checks = {
     "android_control_center_tabs_have_colored_symbols": all(symbol in source for symbol in ("⚙️", "🔗", "🛍️", "📊", "🧭", "🔐", "🏬")) and "selectedContainerColor = visual.second.copy(alpha = 0.30f)" in source,
     "android_offer_cards_show_matching_store_brand": "StoreBrandBadge(item.optString(\"storeId\").ifBlank { \"trendyol\" })" in source and all(value in source for value in ("Trendyol", "Amazon Türkiye", "Hepsiburada", "Teknosa", "MediaMarkt Türkiye")),
     "android_active_and_new_offers_aggregate_all_store_profiles": "private suspend fun loadAllStorePersonalListings(" in source and "stores.distinctBy { it.id }" in source and "loadLocalPendingListings(context, storeId, 0)" in source and "fetchPersonalListingsPage(" in source and "filterNewPersonalProducts(merged, cutoffEpochMillis)" in source,
+    "android_local_retailer_scans_start_shared_new_products_epoch": "beginNewProductScanEpoch()" in source[source.find("fun startOtherStoreLocalEngine()"):source.find("fun startSavedLinkCycle()")],
     "android_offer_current_price_is_prominent_and_has_currency_icon": "💰" in source and "Color(0xFF4ADE80)" in source and "fontSize = 19.sp" in source,
     "android_seven_control_center_tabs_are_present": all(f'"{key}" to "{label}"' in source for key, label in [
         ("control", "التحكم"), ("links", "الروابط"), ("offers", "العروض"),
