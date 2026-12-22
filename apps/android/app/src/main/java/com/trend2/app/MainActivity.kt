@@ -3695,7 +3695,7 @@ private fun shouldIgnoreExpectedWebViewNoise(message: String): Boolean {
         normalized.contains("not used because image loading is disabled")) return true
     if (normalized.contains("was preloaded using link preload but not used within a few seconds") &&
         normalized.contains("cdn.dsmcdn.com") &&
-        (Regex("""\\.(svg|png|jpe?g|webp|avif)(?:[?\\s]|$)""", RegexOption.IGNORE_CASE).containsMatchIn(message) ||
+        (Regex("""\.(svg|png|jpe?g|webp|avif)(?:[?\s]|$)""", RegexOption.IGNORE_CASE).containsMatchIn(message) ||
             normalized.contains("/mnresize/"))) return true
     // Trendyol's Turkish ICU message falls back to simple interpolation; this is
     // a retailer localization warning, not an Android scanner failure.
