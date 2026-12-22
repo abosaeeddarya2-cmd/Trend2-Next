@@ -347,6 +347,7 @@ test('keeps the cart price and does not parse the 80 percent basket label as 80 
  assert.equal(item.advertisedDiscountPercent,80);
  assert.equal(item.priceBasis,'CART_CONDITIONAL');
  assert.match(item.priceContextText,/Sepette/i);
+ assert.match(item.priceLabelContextText,/%80/);
  assert.equal(result.thresholdMatched,1);
 });
 
@@ -368,4 +369,5 @@ test('does not accept numeric itemprop content when its parent contains a basket
  assert.equal(item.referencePriceMinor,249900);
  assert.equal(item.advertisedDiscountPercent,80);
  assert.equal(item.priceBasis,'CART_CONDITIONAL');
+ assert.match(item.priceLabelContextText,/%80/);
 });
