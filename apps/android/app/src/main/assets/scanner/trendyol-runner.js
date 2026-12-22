@@ -141,12 +141,12 @@
         var contextNode = node.parentElement;
         var contextText = '';
         try { contextText = String(contextNode && (contextNode.innerText || contextNode.textContent) || '')
-          .replace(/\\s+/g, ' ').trim().slice(0,180); } catch (_) {}
+          .replace(/\s+/g, ' ').trim().slice(0,180); } catch (_) {}
         var discountContext = /[%٪％]/.test(contextText) &&
           /discount|indirim|sepette|sepet/i.test(contextText);
         // If the same compact price block also contains an actual currency-bearing
         // amount, do not accept an unlabelled content number as another price.
-        var hasCurrencyMarker = /(?:₺|\\bTL\\b|\\bTRY\\b)/i.test(contextText);
+        var hasCurrencyMarker = /(?:₺|\bTL\b|\bTRY\b)/i.test(contextText);
         if (discountContext && hasCurrencyMarker) continue;
       }
       return {minor:amount,text:value,node:node};
