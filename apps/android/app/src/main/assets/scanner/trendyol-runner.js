@@ -283,7 +283,17 @@
       node = node.parentElement;
       depth++;
     }
-    if (fallback) return fallback;
+    if (fallback) {
+      // Continue a short distance outside the first known card boundary: discount
+      // badges and seller labels are sometimes siblings on the outer campaign wrapper.
+      node = fallback.parentElement;
+      for (depth = 0; node && node !== document.body && depth < 4; depth++, node = node.parentElement) {
+        var outerIds = uniqueProductIds(node);
+        if (outerIds.length === 1 && outerIds[0] === expectedId) fallback = node;
+        else if (outerIds.length > 1) break;
+      }
+      return fallback;
+    }
 
     // Unknown templates get a smaller bounded fallback walk.
     node = anchor;
