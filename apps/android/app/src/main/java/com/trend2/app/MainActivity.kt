@@ -2726,6 +2726,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 val updated = withContext(Dispatchers.IO) { updatePersonalListing(serverBase, deviceToken!!, listingKey,
                                                                     JSONObject().put("favorite", !item.optBoolean("favorite", false))) }
                                                                 productLibraryMessage = if (updated) "تم تحديث المفضلة." else "تعذر تحديث المفضلة."
+                                                                personalProductModeCache.clear()
                                                                 val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
                                                                  remoteListings = loadAllStorePersonalListings(
                                                                      context, stores, personalProductsMode, cutoff, serverBase, deviceToken
@@ -2751,6 +2752,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                     updatePersonalListing(serverBase, deviceToken!!, listingKey, JSONObject().put("status", target))
                                                                 }
                                                                 if (!statusSaved) error("PERSONAL_LISTING_STATUS_NOT_SAVED")
+                                                                personalProductModeCache.clear()
                                                                 val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
                                                                  remoteListings = loadAllStorePersonalListings(
                                                                      context, stores, personalProductsMode, cutoff, serverBase, deviceToken
@@ -2780,6 +2782,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             val updated = withContext(Dispatchers.IO) { updatePersonalListing(serverBase, deviceToken!!, listingKey,
                                                                 JSONObject().put("alertsEnabled", nextEnabled)) }
                                                             if (!updated) error("PERSONAL_ALERT_SETTING_NOT_SAVED")
+                                                            personalProductModeCache.clear()
                                                             val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
                                                              remoteListings = loadAllStorePersonalListings(
                                                                  context, stores, personalProductsMode, cutoff, serverBase, deviceToken
