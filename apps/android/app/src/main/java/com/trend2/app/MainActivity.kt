@@ -1910,13 +1910,16 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         android.webkit.ConsoleMessage.MessageLevel.ERROR,
                         android.webkit.ConsoleMessage.MessageLevel.WARNING
                     )) {
-                    val level = consoleMessage.messageLevel().name
-                    browserConsoleDeduper.next(
-                        level = level,
-                        message = consoleMessage.message(),
-                        source = consoleMessage.sourceId(),
-                        line = consoleMessage.lineNumber()
-                    )?.let(::recordBrowserEvent)
+                    val message = consoleMessage.message()
+                    if (!shouldIgnoreExpectedWebViewNoise(message)) {
+                        val level = consoleMessage.messageLevel().name
+                        browserConsoleDeduper.next(
+                            level = level,
+                            message = message,
+                            source = consoleMessage.sourceId(),
+                            line = consoleMessage.lineNumber()
+                        )?.let(::recordBrowserEvent)
+                    }
                 }
                 return true
             }
@@ -3684,6 +3687,33 @@ private fun desktopUserAgent(context: Context): String {
     return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeVersion Safari/537.36"
 }
 
+private fun shouldIgnoreExpectedWebViewNoise(message: String): Boolean {
+    val normalized = message.lowercase(java.util.Locale.ROOT)
+    // Trend2 intentionally blocks retailer page images in WebView. The site's
+    // preload warnings are expected side effects of that explicit performance policy.
+    if (normalized.contains("a preload for") &&
+        normalized.contains("not used because image loading is disabled")) return true
+    if (normalized.contains("was preloaded using link preload but not used within a few seconds") &&
+        normalized.contains("cdn.dsmcdn.com") &&
+        (Regex("""\\.(svg|png|jpe?g|webp|avif)(?:[?\\s]|$)""", RegexOption.IGNORE_CASE).containsMatchIn(message) ||
+            normalized.contains("/mnresize/"))) return true
+    // Trendyol's Turkish ICU message falls back to simple interpolation; this is
+    // a retailer localization warning, not an Android scanner failure.
+    if (normalized.contains("[i18n] icu format failed") &&
+        normalized.contains("falling back to simple interpolation")) return true
+    return false
+}
+
+private fun isNonCriticalRetailerConsoleLine(value: String): Boolean {
+    val normalized = value.lowercase(java.util.Locale.ROOT)
+    return normalized.contains("withkbt") || normalized.contains("getkbt") ||
+        normalized.contains("props of sd-basket-highlight fragment is not present") ||
+        normalized.contains("props of web-navigation-account-menu fragment is not present") ||
+        normalized.contains("[puzzle] dependency ty-react1926 not found") ||
+        normalized.contains("[puzzle] dependency ty-sf-common-legacy not found") ||
+        normalized.contains("[meta pixel] - invalid parameter format for currency")
+}
+
 private class BrowserConsoleDeduper(
     private val suppressionWindowMs: Long = 60_000L,
     private val maxEntries: Int = 256
@@ -3699,14 +3729,12 @@ private class BrowserConsoleDeduper(
         val prior = entries[key]
         if (prior != null && nowMs - prior.lastLoggedAt in 0..suppressionWindowMs) {
             prior.suppressed += 1
-            val reportEvery = if (level.equals("ERROR", ignoreCase = true)) 10 else 100
-            if (prior.suppressed % reportEvery != 0) return null
-            return "WebView $level: تكرر التحذير نفسه ${prior.suppressed} مرة خلال ${suppressionWindowMs / 1000} ثوانٍ · $safeSource:$line"
+            return null
         }
         val repeats = prior?.suppressed ?: 0
         entries[key] = Entry(nowMs, 0)
         while (entries.size > maxEntries) entries.remove(entries.keys.first())
-        val repeatNote = if (repeats > 0) " · تكرر سابقًا $repeats مرة" else ""
+        val repeatNote = if (repeats > 0) " · تكرر $repeats مرة منذ التسجيل السابق" else ""
         return "WebView $level: $safeMessage$repeatNote · $safeSource:$line"
     }
 }
@@ -3869,6 +3897,7 @@ private fun ImagesGallerySheet(onDismiss: () -> Unit) {
 }
 
 private fun isDiagnosticErrorLine(value: String): Boolean {
+    if (isNonCriticalRetailerConsoleLine(value)) return false
     val normalized = value.lowercase(java.util.Locale.ROOT)
     return listOf("error", "fatal", "exception", "failed", "failure", "timeout", "timed out",
         "تعذر", "فشل", "خطأ", "مرفوض", "رفض", "not_found", "not found", "invalid", "denied", "crash")
@@ -3899,7 +3928,8 @@ private fun BrowserLogsSheet(
     onDismiss: () -> Unit
 ) {
     val showingErrors = mode == "errors"
-    val visibleLogs = logs.filter { isDiagnosticErrorLine(it) == showingErrors }
+    val externalRetailerNotes = logs.filter(::isNonCriticalRetailerConsoleLine)
+    val visibleLogs = logs.filter { !isNonCriticalRetailerConsoleLine(it) && isDiagnosticErrorLine(it) == showingErrors }
     val visibleScannerEvents = scannerEvents.filter { isScannerDiagnosticError(it) == showingErrors }
     Column(
         Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(18.dp),
@@ -3914,8 +3944,18 @@ private fun BrowserLogsSheet(
                 "يعرض هذا القسم تسلسل التشغيل العادي: بدء الفحص، التمرير، إعادة المحاولة، قراءة البطاقات وحفظ النتائج. الأخطاء موجودة في شاشة مستقلة.",
             color = Muted, style = MaterialTheme.typography.bodySmall
         )
-        Text("أحداث المتصفح والتطبيق: " + visibleLogs.size + " · أحداث الماسح: " + visibleScannerEvents.size,
+        Text("أحداث المتصفح والتطبيق: " + visibleLogs.size + " · أحداث الماسح: " + visibleScannerEvents.size +
+            (if (showingErrors) " · ملاحظات Trendyol غير الحرجة: " + externalRetailerNotes.size else ""),
             color = Orange, style = MaterialTheme.typography.labelSmall)
+        if (showingErrors && externalRetailerNotes.isNotEmpty()) {
+            Text("ملاحظات من خدمات Trendyol الخارجية (ليست أعطالًا في محرك Trend2)", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold)
+            Text("تتضمن خدمات قياس/تتبّع ومكوّنات اختيارية قد لا تكون متاحة لكل صفحة. تبقى منفصلة عن أخطاء تحميل الصفحة أو استخراج المنتجات.",
+                color = Muted, style = MaterialTheme.typography.labelSmall)
+            externalRetailerNotes.distinct().takeLast(12).forEach { line ->
+                Text(line, color = Muted, style = MaterialTheme.typography.labelSmall)
+                HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             Button(onClick = onCopy, modifier = Modifier.weight(1f)) { Text("نسخ التقرير الكامل") }
             OutlinedButton(onClick = onExport, modifier = Modifier.weight(1f)) { Text("تحميل JSON") }
