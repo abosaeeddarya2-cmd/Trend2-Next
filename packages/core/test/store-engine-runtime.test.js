@@ -184,6 +184,29 @@ test('each additional retailer has a separate store-specific adapter configurati
   }
 });
 
+test('each store engine distinguishes supported search URLs from product detail URLs', () => {
+  const expectations = {
+    amazon_tr: { search: '/s', product: '/dp/B0TEST12345' },
+    hepsiburada: { search: '/ara', product: '/telefon-p-HBCV000123' },
+    teknosa: { search: '/arama', product: '/p/telefon-123456' },
+    mediamarkt_tr: { search: '/search', product: '/product/telefon-123456' }
+  };
+  for (const [storeId, relativePath] of Object.entries(adapterPaths)) {
+    const adapterSource = readFileSync(new URL(relativePath, import.meta.url), 'utf8');
+    let config = null;
+    const window = {
+      Trend2StoreEngineFactory: {
+        create(value) { config = value; return { storeId: value.storeId }; }
+      }
+    };
+    vm.runInNewContext(adapterSource, { window, Object, Array, String, RegExp });
+    const sample = expectations[storeId];
+    assert.equal(config.searchPathPattern.test(sample.search), true, storeId + ' search path not recognized');
+    assert.equal(config.productDetailPattern.test(sample.product), true, storeId + ' product detail path not recognized');
+    assert.equal(config.searchPathPattern.test(sample.product), false, storeId + ' product path mistaken as search');
+  }
+});
+
 test('runtime extracts visible DOM product facts and marks every batch local-only', async () => {
   const env = createEnvironment();
   const started = env.scanner.start({ maxScrollSteps: 4, maxDurationMs: 15000 });
