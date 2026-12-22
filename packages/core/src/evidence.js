@@ -53,7 +53,7 @@ export function validatePriceEvidence(raw) {
     /[%٪％]/.test(priceLabelContext);
   if (cartDiscountContext) {
     const currencyAmounts = currencyAmountsInContext(priceLabelContext);
-    const hasCurrencyMarker = /(?:₺|\bTL\b|\bTRY\b)/i.test(priceContext);
+    const hasCurrencyMarker = /(?:₺|\bTL\b|\bTRY\b)/i.test(priceLabelContext);
     if (!hasCurrencyMarker || currencyAmounts.length === 0) {
       errors.push('CART_DISCOUNT_CONTEXT_MISSING_CURRENCY_PRICE');
     } else if (!currencyAmounts.includes(raw.currentPriceMinor)) {
