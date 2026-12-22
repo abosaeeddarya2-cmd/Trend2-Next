@@ -499,7 +499,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             val definition = StoreEngineRegistry.definition(storeId) ?: return@mapNotNull null
             val adapter = runCatching { context.assets.open(definition.assetPath).bufferedReader().use { it.readText() } }.getOrDefault("")
             if (storeEngineRuntimeScript.isBlank() || adapter.isBlank()) null
-            else storeId to (storeEngineRuntimeScript + "\\n" + adapter)
+            else storeId to (storeEngineRuntimeScript + "\n" + adapter)
         }.toMap()
     }
     val pendingStoreScannerUploads = remember { AtomicInteger(0) }
@@ -1212,8 +1212,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             val batch = JSONObject(rawPayload)
                             batchId = batch.optString("batchId")
                             val storeId = batch.optString("storeId")
-                            val currentUrl = webView?.url ?: currentUrl
-                            val currentStoreId = storeIdFor(currentUrl, stores)
+                            val currentPageUrl = webView?.url ?: currentUrl
+                            val currentStoreId = storeIdFor(currentPageUrl, stores)
                             if (!scannerBusy || storeId != currentStoreId ||
                                 !StoreEngineRegistry.isLocalCaptureOnly(storeId)) {
                                 error("LOCAL_ONLY_SCANNER_CONTEXT_CHANGED")
@@ -1597,7 +1597,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 if (scannerBusy) {
-                                    view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('PAGE_NAVIGATED')", null)
+                                    view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('PAGE_NAVIGATED'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
                                     scannerBusy = false
                                     scannerMessage = "توقف الفحص بسبب الانتقال إلى صفحة أخرى."
                                 }
@@ -1660,13 +1660,20 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         } else {
                                             view?.evaluateJavascript(scannerScript, null)
                                         }
-                                    } else if (autoScanAfterNavigation) {
-                                        autoScanAfterNavigation = false
-                                        autoScanStartInFlight = false
-                                        autoScanGeneration += 1
-                                        scannerBusy = false
-                                        scannerMessage = "تعذر متابعة الدورة لأن الرابط التالي ليس صفحة بحث Trendyol."
-                                        linkCursorMessage = scannerMessage
+                                    } else {
+                                        val detectedStoreId = storeIdFor(url, stores)
+                                        val otherEngineScript = detectedStoreId?.let { storeEngineScripts[it] }
+                                        if (otherEngineScript != null) {
+                                            view?.evaluateJavascript(otherEngineScript, null)
+                                            scannerMessage = "تم التعرف تلقائيًا على ${StoreEngineRegistry.definition(detectedStoreId)?.displayName ?: detectedStoreId} وتحميل محركه المستقل. الحفظ محلي فقط إلى حين اعتماد المصدر."
+                                        } else if (autoScanAfterNavigation) {
+                                            autoScanAfterNavigation = false
+                                            autoScanStartInFlight = false
+                                            autoScanGeneration += 1
+                                            scannerBusy = false
+                                            scannerMessage = "تعذر متابعة الدورة لأن الرابط التالي ليس صفحة بحث Trendyol."
+                                            linkCursorMessage = scannerMessage
+                                        }
                                     }
                                     recordBrowserEvent("اكتمل التحميل ${safeHostLabel(url)}")
                                 }
@@ -1679,7 +1686,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     loading = false
                                     navigationError = "تعذر تحميل الصفحة: ${error?.description ?: "خطأ اتصال"}"
                                     if (scannerBusy) {
-                                        view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('MAIN_FRAME_LOAD_ERROR')", null)
+                                        view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('MAIN_FRAME_LOAD_ERROR'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
                                         scannerBusy = false
                                         autoScanAfterNavigation = false
                                         autoScanStartInFlight = false
@@ -1737,6 +1744,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             }
         }
                         addJavascriptInterface(scannerBridge, "Trend2NativeScanner")
+                        addJavascriptInterface(storeScannerBridge, "Trend2NativeStoreScanner")
                         loadUrl(currentUrl)
                         webView = this
                     }
