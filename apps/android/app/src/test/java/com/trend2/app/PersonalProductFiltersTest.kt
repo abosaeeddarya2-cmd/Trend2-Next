@@ -185,6 +185,47 @@ class PersonalProductFiltersTest {
     }
 
     @Test
+    fun discountBandsAreContiguousAndUseHalfOpenBoundariesExceptTheFinalHundred() {
+        val rows = listOf(
+            69.99, 70.0, 74.99, 75.0, 79.99, 80.0, 84.99,
+            85.0, 89.99, 90.0, 94.99, 95.0, 99.99, 100.0
+        ).mapIndexed { index, discount ->
+            JSONObject()
+                .put("listingId", "product-$index")
+                .put("latestPriceMinor", 10_000L)
+                .put("advertisedDiscountPercent", discount)
+        } + JSONObject().put("listingId", "unknown").put("latestPriceMinor", 10_000L)
+
+        val expected = mapOf(
+            "70_75" to listOf(70.0, 74.99),
+            "75_80" to listOf(75.0, 79.99),
+            "80_85" to listOf(80.0, 84.99),
+            "85_90" to listOf(85.0, 89.99),
+            "90_95" to listOf(90.0, 94.99),
+            "95_100" to listOf(95.0, 99.99, 100.0)
+        )
+        expected.forEach { (bandId, percentages) ->
+            val actual = filterPersonalProductsByDiscountBand(rows, bandId)
+                .map { personalProductDiscountPercent(it, it.optLong("latestPriceMinor")) }
+            assertEquals("Unexpected boundary handling for $bandId", percentages, actual)
+        }
+        assertEquals(rows.size, filterPersonalProductsByDiscountBand(rows, "ALL").size)
+        assertEquals(0, filterPersonalProductsByDiscountBand(rows, "unknown-band").size - rows.size)
+    }
+
+    @Test
+    fun discountBandsDoNotIncludeUnknownOrBelowSeventyDiscounts() {
+        val rows = listOf(
+            JSONObject().put("listingId", "below").put("latestPriceMinor", 10_000L)
+                .put("advertisedDiscountPercent", 69.9),
+            JSONObject().put("listingId", "unknown").put("latestPriceMinor", 10_000L)
+        )
+        assertTrue(filterPersonalProductsByDiscountBand(rows, "70_75").isEmpty())
+        assertEquals(setOf("below", "unknown"),
+            filterPersonalProductsByDiscountBand(rows, "ALL").map { it.optString("listingId") }.toSet())
+    }
+
+    @Test
     fun supportsLegacyEpochSecondsAndMilliseconds() {
         val expected = cutoff
         assertTrue(isNewPersonalProduct((expected / 1000L).toString(), "", cutoff))
