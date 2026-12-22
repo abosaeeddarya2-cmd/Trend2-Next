@@ -2114,6 +2114,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 val target = cursor.optString("url")
                                                 require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
                                                 val targetStoreId = storeIdFor(target, stores)
+                                                autoAdvanceLocalEngineCycle = false
                                                 autoStartLocalEngineAfterNavigation = targetStoreId != null &&
                                                     StoreEngineRegistry.isLocalCaptureOnly(targetStoreId)
                                                 withContext(Dispatchers.Main.immediate) { webView?.loadUrl(target) }
