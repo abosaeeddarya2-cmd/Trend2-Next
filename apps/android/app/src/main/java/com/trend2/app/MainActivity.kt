@@ -306,7 +306,7 @@ private fun PersonalProductActivityEvent(event: JSONObject, onImageLoadFailure: 
                                 }
                             }
                             if (current > 0L) Text(
-                                String.format(java.util.Locale.US, "السعر الجديد %.2f %s", current / 100.0, item.optString("currency", "TRY")),
+                                String.format(java.util.Locale.US, "%s %.2f %s", if (item.optString("priceBasis") == "CART_CONDITIONAL") "سعر السلة (مشروط)" else "السعر الجديد", current / 100.0, item.optString("currency", "TRY")),
                                 color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                             if (old > current && current > 0L) Text(
                                 String.format(java.util.Locale.US, "السابق %.2f %s", old / 100.0, item.optString("currency", "TRY")),
@@ -2744,8 +2744,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                         ) {
                                                             Text("💰", style = MaterialTheme.typography.titleMedium)
                                                             Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                                                                Text("السعر الجديد", color = Color(0xFFBBF7D0),
-                                                                    style = MaterialTheme.typography.labelSmall)
+                                                                Text(
+                                                                    if (item.optString("priceBasis") == "CART_CONDITIONAL") "سعر السلة (مشروط)" else "السعر الجديد",
+                                                                    color = Color(0xFFBBF7D0),
+                                                                    style = MaterialTheme.typography.labelSmall
+                                                                )
                                                                 Text(
                                                                     if (currentMinor > 0) String.format(java.util.Locale.US, "%.2f %s", currentMinor / 100.0, item.optString("currency", "TRY")) else "غير متاح",
                                                                     color = Color(0xFF4ADE80), fontWeight = FontWeight.ExtraBold,
@@ -2941,6 +2944,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     val historyPriceData = JSONObject()
                                                         .put("referencePriceMinor", observation.optLong("referencePriceMinor", 0L))
                                                         .put("advertisedDiscountPercent", observation.optDouble("advertisedDiscountPercent", -1.0))
+                                                        .put("priceBasis", observation.optString("priceBasis"))
                                                     val referenceMinor = personalProductPreviousPriceMinor(historyPriceData, amountMinor)
                                                     val discount = personalProductDiscountPercent(historyPriceData, amountMinor)
                                                     if (discount in 1.0..100.0) {
@@ -2950,7 +2954,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp), modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
                                                         }
                                                     }
-                                                    Text(String.format(java.util.Locale.US, "السعر الجديد: %.2f %s", amountMinor / 100.0, currency),
+                                                    Text(String.format(java.util.Locale.US, "%s: %.2f %s",
+                                                        if (observation.optString("priceBasis") == "CART_CONDITIONAL") "سعر السلة (مشروط)" else "السعر الجديد",
+                                                        amountMinor / 100.0, currency),
                                                         color = if (observation.optBoolean("confirmed", false)) Color(0xFF4ADE80) else Orange,
                                                         fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                                                     if (referenceMinor > amountMinor && amountMinor > 0L) Text(
