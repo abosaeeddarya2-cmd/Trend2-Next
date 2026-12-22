@@ -4,8 +4,22 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.UnknownHostException
+import javax.net.ssl.SSLHandshakeException
 
 class ProductImageSourcePolicyTest {
+    @Test
+    fun imageNetworkFailuresExposeDnsAndTlsCategories() {
+        assertEquals(
+            "NETWORK_CONNECT_DNS_UNAVAILABLE",
+            classifyProductImageFailure("CONNECT", UnknownHostException("host"))
+        )
+        assertEquals(
+            "NETWORK_RESPONSE_TLS_HANDSHAKE",
+            classifyProductImageFailure("RESPONSE", SSLHandshakeException("handshake"))
+        )
+    }
+
     @Test
     fun acceptsHttpsTrendyolCdnImagesAndProtocolRelativeSources() {
         assertEquals(
