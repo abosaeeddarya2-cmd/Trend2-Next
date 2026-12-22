@@ -1354,6 +1354,46 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 }
                                 scannerMessage = "$storeName · $reason · إجمالي مستخرج ${event.optInt("extracted")} · النتائج محلية فقط"
                                 recordBrowserEvent("انتهى محرك $storeName: " + scannerMessage)
+                                if (event.optString("reason") == "PAGE_END_CONFIRMED" && autoAdvanceLocalEngineCycle) {
+                                    scope.launch {
+                                        try {
+                                            val profile = stores.firstOrNull { it.id == storeId } ?: error("STORE_NOT_FOUND")
+                                            val settings = runCatching { JSONObject(profile.settingsJson) }.getOrDefault(JSONObject())
+                                            val cycleMode = settings.optString("cycleMode", "once")
+                                            if (cycleMode !in setOf("once", "continuous")) {
+                                                autoAdvanceLocalEngineCycle = false
+                                                return@launch
+                                            }
+                                            val currentPageUrl = withContext(Dispatchers.Main.immediate) { webView?.url ?: currentUrl }
+                                            val cursor = advanceSavedSearchLink(storeId, currentPageUrl)
+                                            val wrapped = cursor.optBoolean("wrapped", false)
+                                            if (cycleMode == "once" && wrapped) {
+                                                autoAdvanceLocalEngineCycle = false
+                                                scannerMessage = "اكتملت دورة روابط $storeName مرة واحدة؛ بقيت المنتجات محفوظة محليًا."
+                                                recordBrowserEvent(scannerMessage)
+                                            } else {
+                                                if (wrapped && cycleMode == "continuous") {
+                                                    val interval = settings.optInt("scanIntervalMinutes", 15).coerceIn(5, 10080)
+                                                    scannerMessage = "اكتملت دورة $storeName؛ استراحة $interval دقيقة قبل الدورة التالية."
+                                                    recordBrowserEvent(scannerMessage)
+                                                    delay(interval * 60_000L)
+                                                    beginNewProductScanEpoch()
+                                                }
+                                                val target = cursor.optString("url")
+                                                require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
+                                                autoStartLocalEngineAfterNavigation = true
+                                                withContext(Dispatchers.Main.immediate) { webView?.loadUrl(target) }
+                                            }
+                                        } catch (nextError: Exception) {
+                                            autoAdvanceLocalEngineCycle = false
+                                            autoStartLocalEngineAfterNavigation = false
+                                            scannerMessage = "انتهى فحص $storeName؛ تعذر الانتقال للرابط التالي: " + (nextError.message ?: "خطأ")
+                                            recordBrowserEvent(scannerMessage)
+                                        }
+                                    }
+                                } else if (autoAdvanceLocalEngineCycle && event.optString("reason") != "PAGE_END_CONFIRMED") {
+                                    autoAdvanceLocalEngineCycle = false
+                                }
                             }
                         }
                     } catch (_: Exception) { }
