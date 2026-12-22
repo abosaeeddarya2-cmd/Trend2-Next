@@ -1950,51 +1950,28 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                     val panelUiScale = (panelUiScalePercent / 100f).coerceIn(0.65f, 1f)
                     CompositionLocalProvider(LocalDensity provides Density(density.density * panelUiScale, fontScale = density.fontScale * 0.90f)) {
                     Box(Modifier.fillMaxSize()) {
+                    val tabs = listOf("control" to "التحكم", "links" to "الروابط", "offers" to "العروض", "monitor" to "المراقبة", "more" to "المزيد", "backup" to "النسخ", "stores" to "المتاجر")
+                    val tabVisuals = mapOf(
+                        "control" to ("⚙️" to Color(0xFF38BDF8)),
+                        "links" to ("🔗" to Color(0xFF34D399)),
+                        "offers" to ("🛍️" to Color(0xFFF59E0B)),
+                        "monitor" to ("📊" to Color(0xFFA78BFA)),
+                        "more" to ("🧭" to Color(0xFF60A5FA)),
+                        "backup" to ("🔐" to Color(0xFF2DD4BF)),
+                        "stores" to ("🏬" to Color(0xFFF472B6))
+                    )
                     Column(
                         Modifier.fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(
                                 start = 9.dp,
-                                top = if (expanded) 78.dp else 8.dp,
+                                top = if (expanded) 133.dp else 8.dp,
                                 end = 9.dp,
                                 bottom = if (expanded) 28.dp else 8.dp
                             ),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                     if (expanded) {
-                        val tabs = listOf("control" to "التحكم", "links" to "الروابط", "offers" to "العروض", "monitor" to "المراقبة", "more" to "المزيد", "backup" to "النسخ", "stores" to "المتاجر")
-                        val tabVisuals = mapOf(
-                            "control" to ("⚙️" to Color(0xFF38BDF8)),
-                            "links" to ("🔗" to Color(0xFF34D399)),
-                            "offers" to ("🛍️" to Color(0xFFF59E0B)),
-                            "monitor" to ("📊" to Color(0xFFA78BFA)),
-                            "more" to ("🧭" to Color(0xFF60A5FA)),
-                            "backup" to ("🔐" to Color(0xFF2DD4BF)),
-                            "stores" to ("🏬" to Color(0xFFF472B6))
-                        )
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            tabs.forEach { (id, label) ->
-                                val visual = tabVisuals.getValue(id)
-                                FilterChip(
-                                    selected = selectedPanelTab == id,
-                                    onClick = { selectedPanelTab = id },
-                                    label = {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                            Text(visual.first, style = MaterialTheme.typography.labelMedium)
-                                            Text(label, maxLines = 1, softWrap = false,
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp))
-                                        }
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = visual.second.copy(alpha = 0.30f),
-                                        selectedLabelColor = visual.second,
-                                        containerColor = Color(0xFF17283D),
-                                        labelColor = Muted
-                                    ),
-                                    modifier = Modifier.height(50.dp)
-                                )
-                            }
-                        }
                         when (selectedPanelTab) {
                             "control" -> {
                                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF283342)), modifier = Modifier.fillMaxWidth()) {
@@ -3304,6 +3281,39 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         }
                         Text("اسحب ⠿ لتحريك اللوحة، أو اسحب أي زاوية لتغيير حجمها. تم تصغير النصوص لتناسب الهاتف.", color = Muted, style = MaterialTheme.typography.labelSmall)
                     }
+                    }
+                    // Fixed navigation stays outside the vertical scroll container.
+                    if (expanded) {
+                        Row(
+                            Modifier.align(Alignment.TopStart)
+                                .fillMaxWidth()
+                                .padding(start = 9.dp, top = 78.dp, end = 9.dp)
+                                .background(Panel.copy(alpha = 0.99f))
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            tabs.forEach { (id, label) ->
+                                val visual = tabVisuals.getValue(id)
+                                FilterChip(
+                                    selected = selectedPanelTab == id,
+                                    onClick = { selectedPanelTab = id },
+                                    label = {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Text(visual.first, style = MaterialTheme.typography.labelMedium)
+                                            Text(label, maxLines = 1, softWrap = false,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp))
+                                        }
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = visual.second.copy(alpha = 0.30f),
+                                        selectedLabelColor = visual.second,
+                                        containerColor = Color(0xFF17283D),
+                                        labelColor = Muted
+                                    ),
+                                    modifier = Modifier.height(50.dp)
+                                )
+                            }
+                        }
                     }
                     Row(
                         modifier = Modifier.align(Alignment.TopCenter)
