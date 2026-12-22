@@ -7,6 +7,47 @@ import java.time.ZoneOffset
 import org.json.JSONObject
 import kotlin.math.roundToLong
 
+internal data class PersonalProductDiscountBand(
+    val id: String,
+    val label: String,
+    val minimumPercent: Double? = null,
+    val maximumPercent: Double? = null,
+    val includeMaximum: Boolean = false
+) {
+    fun contains(percent: Double): Boolean {
+        if (id == "ALL") return true
+        if (!percent.isFinite()) return false
+        val minimum = minimumPercent ?: return false
+        val maximum = maximumPercent ?: return false
+        return percent >= minimum && if (includeMaximum) percent <= maximum else percent < maximum
+    }
+}
+
+internal val PERSONAL_PRODUCT_DISCOUNT_BANDS = listOf(
+    PersonalProductDiscountBand("ALL", "الكل"),
+    PersonalProductDiscountBand("70_75", "70–75%", 70.0, 75.0),
+    PersonalProductDiscountBand("75_80", "75–80%", 75.0, 80.0),
+    PersonalProductDiscountBand("80_85", "80–85%", 80.0, 85.0),
+    PersonalProductDiscountBand("85_90", "85–90%", 85.0, 90.0),
+    PersonalProductDiscountBand("90_95", "90–95%", 90.0, 95.0),
+    PersonalProductDiscountBand("95_100", "95–100%", 95.0, 100.0, includeMaximum = true)
+)
+
+/** Applies the same deterministic discount buckets to active, favorite, and new lists. */
+internal fun filterPersonalProductsByDiscountBand(
+    rows: List<JSONObject>,
+    selectedBandId: String
+): List<JSONObject> {
+    val band = PERSONAL_PRODUCT_DISCOUNT_BANDS.firstOrNull { it.id == selectedBandId }
+        ?: PERSONAL_PRODUCT_DISCOUNT_BANDS.first()
+    if (band.id == "ALL") return rows
+    return rows.filter { item ->
+        val latest = item.optLong("latestPriceMinor", 0L).takeIf { it > 0L }
+            ?: item.optLong("currentPriceMinor", 0L)
+        band.contains(personalProductDiscountPercent(item, latest))
+    }
+}
+
 /** Parses discovery timestamps from API ISO values, legacy ISO-offset values, or epoch seconds/millis. */
 internal fun parsePersonalProductTimestampMillis(value: String): Long? {
     val raw = value.trim()
