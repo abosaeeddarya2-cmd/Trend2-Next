@@ -2526,6 +2526,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 Text(productLibraryMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 if (deviceToken.isNullOrBlank()) Text("اربط الجهاز بالخادم لمزامنة الأرشيف وسجل الأسعار بين الهاتف وتيليجرام. تبقى نتائج الفحص المحلي ظاهرة هنا.", color = Orange, style = MaterialTheme.typography.labelSmall)
                                 val newCutoffMillis = productLibraryNewSinceMillis.takeIf { it > 0L } ?: 0L
+                                var displayedPersonalListingsCount by remember { mutableStateOf(0) }
                                 var filteredPersonalListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
                                 LaunchedEffect(remoteListings, personalProductsMode, newCutoffMillis, selectedDiscountBand, selectedProductSort) {
                                     // Filtering and sorting thousands of cached offers must not block Compose's UI thread.
@@ -2534,14 +2535,16 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     val cutoffSnapshot = newCutoffMillis
                                     val bandSnapshot = selectedDiscountBand
                                     val sortSnapshot = selectedProductSort
-                                    filteredPersonalListings = withContext(Dispatchers.Default) {
+                                    val prepared = withContext(Dispatchers.Default) {
                                         val displayed = if (modeSnapshot == "new") filterNewPersonalProducts(rowsSnapshot, cutoffSnapshot)
                                             else rowsSnapshot
-                                        sortPersonalProducts(
+                                        displayed.size to sortPersonalProducts(
                                             filterPersonalProductsByDiscountBand(displayed, bandSnapshot),
                                             sortSnapshot
                                         )
                                     }
+                                    displayedPersonalListingsCount = prepared.first
+                                    filteredPersonalListings = prepared.second
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -2624,7 +2627,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     color = Muted, style = MaterialTheme.typography.labelSmall
                                 )
                                 if (filteredPersonalListings.isEmpty()) Text(
-                                    if (displayedPersonalListings.isEmpty()) {
+                                    if (displayedPersonalListingsCount == 0) {
                                         when (personalProductsMode) {
                                             "archived" -> "لا توجد منتجات مؤرشفة."
                                             "new" -> "لا توجد منتجات جديدة في هذا الفحص. المنتجات النشطة تظهر في قائمة «النشطة» ولا تُعرض هنا."
