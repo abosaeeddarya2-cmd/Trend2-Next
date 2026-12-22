@@ -1,4 +1,46 @@
-# Test results — 2026-12-21 (Europe/Istanbul)
+# Test results — 2026-12-22 (Europe/Istanbul)
+
+## 2026-12-22 — PR #15 offers UI and isolated multi-store adapters
+
+- Repository: `abosaeeddarya2-cmd/Trend2-Next`.
+- Branch: `fix/image-diagnostics-persistent-new-offers-2026-12-22`; tested commit: `257cdbf5f9737279fea9bff77de4a3a83ce2274c`.
+- PR [#15](https://github.com/abosaeeddarya2-cmd/Trend2-Next/pull/15) targets `main`, is OPEN and is not merged.
+- Exact-head GitHub Actions run [51029287205](https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/51029287205): all three jobs completed successfully.
+- Source and contract verification: PASS; Android static contracts **257/257**.
+- Node + Worker tests: **130/130 PASS**.
+- SQLite migration/constraint verification: **PASS**.
+- Control Center contracts: **91/91 PASS**.
+- Operations configuration: **PASS**.
+- Android `:app:testDebugUnitTest`, debug APK assembly, package metadata and APK Signature Scheme v2 verification: **PASS**.
+- APK identity: `com.trend2.app`, versionName `0.2.11`, versionCode `13`, Debug.
+- APK SHA-256: `e1759c74315dff1e2dac8b7aeffc224a89a46e8646f667fd0b49047ae849d621`.
+- Workflow artifacts: APK `17533633269`; source `17534323735`; Worker/server `17533179102`.
+- APK artifact ZIP SHA-256: `e7bd5ebcba2738c3d2d4d4be594dd27b8687216b71a522ea30f6b9bcefb45c92`.
+- Source artifact ZIP SHA-256: `e6e9c7a4e2ef13c9bb884acb2a918d1cb61a5dd748f0cd9944e8868e76ed2449`.
+- The APK artifact ZIP was downloaded and extracted; the contained APK digest matched the sidecar and the digest above.
+- Local `npm run verify` against the extracted source archive: PASS; 130 Node tests passed, SQLite migration check passed, Android contracts 257/257, Control Center 91/91, operations and syntax/catalog checks passed.
+
+### PR #15 implementation and test scope
+
+- Offers-list pinch zoom uses a graphics-layer transform during the gesture and commits the scale once after the gesture; offer-mode tabs are compact and color-coded.
+- Amazon Türkiye, Hepsiburada, Teknosa and MediaMarkt Türkiye have separate exact-host JavaScript adapters, routed only to the matching site.
+- New-retailer results are persisted locally in Room with `localOnly=true`, `serverSyncEligible=false`, and `SOURCE_APPROVAL_REQUIRED`. These adapters do not create Trendyol outbox batches, call the Worker ingest path, or send remote Telegram alerts.
+- Tests validate adapter registration, URL-pattern configuration, lookalike-host rejection, generic visible-DOM extraction, local-only payload labeling, native-save acknowledgement behavior and challenge stopping.
+- Test limitation: this fixture coverage is not a live-DOM test of all retailer selectors. Current live page structure, correct product title/current/reference prices, seller identity and images remain unverified on Amazon Türkiye, Hepsiburada, Teknosa and MediaMarkt Türkiye.
+
+### External gates still NOT RUN
+
+- Pinch-to-zoom smoothness, long-list scrolling, offer filter layout and touch behavior on the actual Android phone.
+- Live search and product pages on the four additional stores, comparing extracted title, current price, reference price, seller, URL and image with what the page displays.
+- Store-specific image host qualification and image display.
+- Real Android install/update, saved-link cycle navigation and stop behavior on device.
+- Cloudflare Worker deployment, remote D1 migration, Queue/bindings/secrets and production health verification.
+- Live Telegram WebApp authentication, webhook pairing, scan command round-trip and message delivery.
+- Persistent release signing. This is a Debug APK; a different signing certificate may prevent in-place update of an already installed build. Export app data/backup before replacing an installation.
+
+Do not treat a successful CI build or mock fixture as proof of live retailer extraction, a production deployment, or physical-device behavior.
+
+---
 
 ## Latest canonical mainline build — PR #7 merged
 
