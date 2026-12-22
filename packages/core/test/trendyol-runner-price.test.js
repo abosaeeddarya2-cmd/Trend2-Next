@@ -21,3 +21,15 @@ test('rejects coupon price text', () => {
 test('rejects shipping price text', () => {
  assert.equal(parser()('kargo ₺49'),null);
 });
+
+test('rejects naked numbers and discount percentages as visible currency prices', () => {
+ const parse = parser();
+ assert.equal(parse('80'),null);
+ assert.equal(parse('%80'),null);
+ assert.equal(parse('Sepette %80 İndirim'),null);
+ assert.equal(parse('80,00'),null);
+});
+test('parses a cart price but refuses a neighbouring percentage token', () => {
+ const parse = parser();
+ assert.equal(parse('Sepette %80 İndirim · 499,80 TL'),49980);
+});
