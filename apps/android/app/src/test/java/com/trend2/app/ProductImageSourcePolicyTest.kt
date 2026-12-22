@@ -21,6 +21,25 @@ class ProductImageSourcePolicyTest {
     }
 
     @Test
+    fun imageDecodeArithmeticErrorsAreNotReportedAsNetworkFailures() {
+        assertEquals(
+            "DECODE_OTHER_ARITHMETICEXCEPTION",
+            classifyProductImageFailure("DECODE", ArithmeticException("divide by zero"))
+        )
+    }
+
+    @Test
+    fun imageSampleSizeNeverOverflowsOrBecomesZero() {
+        val sample = calculateSafeProductImageSampleSize(
+            Int.MAX_VALUE, Int.MAX_VALUE, targetMaxDimension = 960, maxPixels = 900_000L
+        )
+        assertTrue(sample != null && sample > 0)
+        assertEquals(0, sample!! and (sample - 1))
+        assertNull(calculateSafeProductImageSampleSize(0, 300))
+        assertNull(calculateSafeProductImageSampleSize(300, -1))
+    }
+
+    @Test
     fun acceptsHttpsTrendyolCdnImagesAndProtocolRelativeSources() {
         assertEquals(
             "https://cdn.dsmcdn.com/mnresize/600/-/ty123/product/media/images/1_org_zoom.jpg",
