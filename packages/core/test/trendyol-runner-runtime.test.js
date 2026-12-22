@@ -349,3 +349,23 @@ test('keeps the cart price and does not parse the 80 percent basket label as 80 
  assert.match(item.priceContextText,/Sepette/i);
  assert.equal(result.thresholdMatched,1);
 });
+
+test('does not accept numeric itemprop content when its parent contains a basket discount and a real currency price',async()=>{
+ const root=new N('body');
+ const scope=root.append(new N('section',{class:'product-detail-container'}));
+ scope.append(new N('h1',{},'Ojo Language Of Flowers Blissful Magnolia Kokulu Mum 650 gr'));
+ const price=scope.append(new N('div',{class:'product-price-container'}));
+ price.append(new N('span',{class:'prc-box-dscntd',itemprop:'price',content:'80'},'80'));
+ price.append(new N('span',{class:'basket-discount-label'},'Sepette %80 İndirim'));
+ price.append(new N('span',{class:'prc-box-dscntd'},'499.80 TL'));
+ price.append(new N('span',{class:'prc-box-orgnl'},'2499 TL'));
+ const e=env(root,null,'https://www.trendyol.com/ojo/blissful-magnolia-p-1205987791?merchantId=675777');
+ assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent:70,applyDiscountThreshold:true}).ok,true);
+ const result=await done(e);
+ assert.equal(result.extracted,1);
+ const item=e.batches[0].items[0];
+ assert.equal(item.currentPriceMinor,49980);
+ assert.equal(item.referencePriceMinor,249900);
+ assert.equal(item.advertisedDiscountPercent,80);
+ assert.equal(item.priceBasis,'CART_CONDITIONAL');
+});
