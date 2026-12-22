@@ -77,6 +77,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
@@ -387,7 +389,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var offersListZoom by remember(context) {
         mutableFloatStateOf(offersUiPrefs.getFloat("list_zoom", 1f).coerceIn(0.75f, 1.50f))
     }
-    val currentOffersListZoom by rememberUpdatedState(offersListZoom)
+    // Live pinch scale updates only the graphics layer; committed density/measurement changes once at gesture end.
+    val liveOffersListZoom = remember { mutableFloatStateOf(offersListZoom) }
+    SideEffect { liveOffersListZoom.floatValue = offersListZoom }
     var selectedDiscountBand by remember(context) {
         mutableStateOf(offersUiPrefs.getString("discount_band", "ALL")
             ?.takeIf { saved -> PERSONAL_PRODUCT_DISCOUNT_BANDS.any { it.id == saved } } ?: "ALL")
@@ -1990,66 +1994,74 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     "all" to "الكل",
                                     "archived" to "المؤرشفة"
                                 )
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                                    listOf(offerModes.take(3), offerModes.drop(3)).forEach { rowModes ->
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                                            rowModes.forEach { (mode, label) ->
-                                                val selected = personalProductsMode == mode
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        val newCutoff = if (mode == "new") ensureNewProductEpoch() else productLibraryNewSinceMillis
-                                                        personalProductsMode = mode
-                                                        if (mode == "new") productLibraryNewSinceMillis = newCutoff
-                                                        if (mode == "new") {
-                                                            // Never leave the previous Active results visible while the New query is loading.
-                                                            remoteListings = emptyList()
-                                                            productLibraryMessage = "جارٍ تحميل المنتجات الجديدة لهذا الفحص فقط…"
-                                                        }
-                                                        productLibraryNextCursor = null
-                                                        productLibraryLocalOffset = 0
-                                                        productLibraryHasMoreLocal = false
-                                                        scope.launch {
-                                                            productLibraryBusy = true
-                                                            try {
-                                                                val cached = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, mode) }
-                                                                val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
-                                                                productLibraryHasMoreLocal = local.size == 100
-                                                                productLibraryLocalOffset = local.size
-                                                                val merged = mergeLocalPendingListings(cached, local)
-                                                                remoteListings = if (mode == "new") filterNewPersonalProducts(merged, newCutoff) else merged
-                                                                if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
-                                                                    val discoveredAfter = newCutoff.takeIf { mode == "new" && it > 0L }
-                                                                        ?.let { java.time.Instant.ofEpochMilli(it).toString() }
-                                                                    val page = withContext(Dispatchers.IO) {
-                                                                        fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId,
-                                                                            when (mode) { "archived" -> "archived"; "all" -> "all"; else -> "active" },
-                                                                            mode == "favorites", discoveredAfter = discoveredAfter)
-                                                                    }
-                                                                    productLibraryNextCursor = page.nextCursor
-                                                                    val merged = mergePersonalProductSources(cached, page.rows, local)
-                                                                    remoteListings = if (mode == "new") filterNewPersonalProducts(merged, newCutoff) else merged
-                                                                    withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, mode, remoteListings) }
-                                                                    if (mode == "active") {
-                                                                        savePersonalWidgetSnapshot(context, page.rows)
-                                                                        refreshTrend2ProductsWidget(context)
-                                                                    }
-                                                                    productLibraryMessage = "تم تحديث قائمة " + label
-                                                                }
-                                                            } catch (error: Exception) {
-                                                                productLibraryMessage = "تعذر تحديث المكتبة؛ تظهر النتائج المحلية المطابقة: " + (error.message ?: "خطأ")
-                                                            } finally { productLibraryBusy = false }
-                                                        }
-                                                    },
-                                                    enabled = !productLibraryBusy,
-                                                    modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 42.dp),
-                                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
-                                                    colors = if (selected) ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF263B51)) else ButtonDefaults.outlinedButtonColors()
-                                                ) {
-                                                    Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    offerModes.forEach { (mode, label) ->
+                                        val selected = personalProductsMode == mode
+                                        val optionColor = when (mode) {
+                                            "active" -> Color(0xFF0F766E)
+                                            "new" -> Color(0xFFC2410C)
+                                            "favorites" -> Color(0xFF9D174D)
+                                            "all" -> Color(0xFF1D4ED8)
+                                            else -> Color(0xFF475569)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                val newCutoff = if (mode == "new") ensureNewProductEpoch() else productLibraryNewSinceMillis
+                                                personalProductsMode = mode
+                                                if (mode == "new") productLibraryNewSinceMillis = newCutoff
+                                                if (mode == "new") {
+                                                    remoteListings = emptyList()
+                                                    productLibraryMessage = "جارٍ تحميل المنتجات الجديدة لهذا الفحص فقط…"
                                                 }
-                                            }
-                                            repeat(3 - rowModes.size) { Spacer(Modifier.weight(1f)) }
+                                                productLibraryNextCursor = null
+                                                productLibraryLocalOffset = 0
+                                                productLibraryHasMoreLocal = false
+                                                scope.launch {
+                                                    productLibraryBusy = true
+                                                    try {
+                                                        val cached = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, mode) }
+                                                        val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
+                                                        productLibraryHasMoreLocal = local.size == 100
+                                                        productLibraryLocalOffset = local.size
+                                                        val merged = mergeLocalPendingListings(cached, local)
+                                                        remoteListings = if (mode == "new") filterNewPersonalProducts(merged, newCutoff) else merged
+                                                        if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
+                                                            val discoveredAfter = newCutoff.takeIf { mode == "new" && it > 0L }
+                                                                ?.let { java.time.Instant.ofEpochMilli(it).toString() }
+                                                            val page = withContext(Dispatchers.IO) {
+                                                                fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId,
+                                                                    when (mode) { "archived" -> "archived"; "all" -> "all"; else -> "active" },
+                                                                    mode == "favorites", discoveredAfter = discoveredAfter)
+                                                            }
+                                                            productLibraryNextCursor = page.nextCursor
+                                                            val merged = mergePersonalProductSources(cached, page.rows, local)
+                                                            remoteListings = if (mode == "new") filterNewPersonalProducts(merged, newCutoff) else merged
+                                                            withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, mode, remoteListings) }
+                                                            if (mode == "active") {
+                                                                savePersonalWidgetSnapshot(context, page.rows)
+                                                                refreshTrend2ProductsWidget(context)
+                                                            }
+                                                            productLibraryMessage = "تم تحديث قائمة " + label
+                                                        }
+                                                    } catch (error: Exception) {
+                                                        productLibraryMessage = "تعذر تحديث المكتبة؛ تظهر النتائج المحلية المطابقة: " + (error.message ?: "خطأ")
+                                                    } finally { productLibraryBusy = false }
+                                                }
+                                            },
+                                            enabled = !productLibraryBusy,
+                                            modifier = Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 36.dp),
+                                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = if (selected) optionColor else Color(0xFF132235),
+                                                contentColor = if (selected) Color.White else Muted
+                                            )
+                                        ) {
+                                            Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -2157,7 +2169,14 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 val filteredPersonalListings = filterPersonalProductsByDiscountBand(
                                     displayedPersonalListings, selectedDiscountBand
                                 )
-                                Text("تصنيف المنتجات حسب نسبة الخصم", color = Color.White, fontWeight = FontWeight.Bold)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("نطاق الخصم", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                                    Text("المعروض " + filteredPersonalListings.size, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -2170,7 +2189,22 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 selectedDiscountBand = band.id
                                                 offersUiPrefs.edit().putString("discount_band", band.id).apply()
                                             },
-                                            label = { Text(band.label, maxLines = 1, softWrap = false) }
+                                            label = { Text(band.label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = when (band.id) {
+                                                    "ALL" -> Color(0xFF334155)
+                                                    "70_75" -> Color(0xFF854D0E)
+                                                    "75_80" -> Color(0xFF9A3412)
+                                                    "80_85" -> Color(0xFF9D174D)
+                                                    "85_90" -> Color(0xFF6B21A8)
+                                                    "90_95" -> Color(0xFF1D4ED8)
+                                                    else -> Color(0xFF047857)
+                                                },
+                                                selectedLabelColor = Color.White,
+                                                containerColor = Color(0xFF132235),
+                                                labelColor = Muted
+                                            ),
+                                            modifier = Modifier.height(34.dp)
                                         )
                                     }
                                 }
@@ -2204,6 +2238,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                     TextButton(onClick = {
+                                        liveOffersListZoom.floatValue = 1f
                                         offersListZoom = 1f
                                         offersUiPrefs.edit().putFloat("list_zoom", 1f).apply()
                                     }) {
@@ -2217,42 +2252,56 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     )
                                 ) {
                                     Column(
-                                        modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
-                                            awaitEachGesture {
-                                                awaitFirstDown(requireUnconsumed = false)
-                                                do {
-                                                    val event = awaitPointerEvent()
-                                                    val pressedChanges = event.changes.filter { it.pressed }
-                                                    if (pressedChanges.size >= 2) {
-                                                        // Calculate pinch scale from the average distance of the active
-                                                        // pointers to their centroid; one-finger scrolling is untouched.
-                                                        val previousCenterX = pressedChanges.map { it.previousPosition.x }.average().toFloat()
-                                                        val previousCenterY = pressedChanges.map { it.previousPosition.y }.average().toFloat()
-                                                        val currentCenterX = pressedChanges.map { it.position.x }.average().toFloat()
-                                                        val currentCenterY = pressedChanges.map { it.position.y }.average().toFloat()
-                                                        val previousSpan = pressedChanges.map { change ->
-                                                            val dx = change.previousPosition.x - previousCenterX
-                                                            val dy = change.previousPosition.y - previousCenterY
-                                                            kotlin.math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
-                                                        }.average().toFloat()
-                                                        val currentSpan = pressedChanges.map { change ->
-                                                            val dx = change.position.x - currentCenterX
-                                                            val dy = change.position.y - currentCenterY
-                                                            kotlin.math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
-                                                        }.average().toFloat()
-                                                        val gestureZoom = if (previousSpan > 0.1f) currentSpan / previousSpan else 1f
-                                                        if (gestureZoom.isFinite() && kotlin.math.abs(gestureZoom - 1f) > 0.001f) {
-                                                            val nextZoom = (currentOffersListZoom * gestureZoom).coerceIn(0.75f, 1.50f)
-                                                            if (kotlin.math.abs(nextZoom - currentOffersListZoom) > 0.001f) {
-                                                                offersListZoom = nextZoom
-                                                                offersUiPrefs.edit().putFloat("list_zoom", nextZoom).apply()
-                                                            }
-                                                            pressedChanges.forEach { it.consume() }
-                                                        }
-                                                    }
-                                                } while (event.changes.any { it.pressed })
+                                        modifier = Modifier.fillMaxWidth()
+                                            .graphicsLayer {
+                                                // During a pinch, redraw through a layer instead of remeasuring every product card.
+                                                val transientScale = (liveOffersListZoom.floatValue / offersListZoom).coerceIn(0.5f, 2f)
+                                                scaleX = transientScale
+                                                scaleY = transientScale
+                                                transformOrigin = TransformOrigin(0f, 0f)
                                             }
-                                        },
+                                            .pointerInput(Unit) {
+                                                awaitEachGesture {
+                                                    awaitFirstDown(requireUnconsumed = false)
+                                                    var zoomChanged = false
+                                                    do {
+                                                        val event = awaitPointerEvent()
+                                                        val pressedChanges = event.changes.filter { it.pressed }
+                                                        if (pressedChanges.size >= 2) {
+                                                            val previousCenterX = pressedChanges.map { it.previousPosition.x }.average().toFloat()
+                                                            val previousCenterY = pressedChanges.map { it.previousPosition.y }.average().toFloat()
+                                                            val currentCenterX = pressedChanges.map { it.position.x }.average().toFloat()
+                                                            val currentCenterY = pressedChanges.map { it.position.y }.average().toFloat()
+                                                            val previousSpan = pressedChanges.map { change ->
+                                                                val dx = change.previousPosition.x - previousCenterX
+                                                                val dy = change.previousPosition.y - previousCenterY
+                                                                kotlin.math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
+                                                            }.average().toFloat()
+                                                            val currentSpan = pressedChanges.map { change ->
+                                                                val dx = change.position.x - currentCenterX
+                                                                val dy = change.position.y - currentCenterY
+                                                                kotlin.math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
+                                                            }.average().toFloat()
+                                                            val gestureZoom = if (previousSpan > 0.1f) currentSpan / previousSpan else 1f
+                                                            if (gestureZoom.isFinite() && kotlin.math.abs(gestureZoom - 1f) > 0.001f) {
+                                                                val currentScale = liveOffersListZoom.floatValue
+                                                                val nextScale = (currentScale * gestureZoom).coerceIn(0.75f, 1.50f)
+                                                                if (kotlin.math.abs(nextScale - currentScale) > 0.001f) {
+                                                                    liveOffersListZoom.floatValue = nextScale
+                                                                    zoomChanged = true
+                                                                    pressedChanges.forEach { it.consume() }
+                                                                }
+                                                            }
+                                                        }
+                                                    } while (event.changes.any { it.pressed })
+                                                    // Commit once when the gesture finishes. Compose remeasures the list only once.
+                                                    if (zoomChanged) {
+                                                        val committedScale = liveOffersListZoom.floatValue
+                                                        offersListZoom = committedScale
+                                                        offersUiPrefs.edit().putFloat("list_zoom", committedScale).apply()
+                                                    }
+                                                }
+                                            },
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                 filteredPersonalListings.forEach { item ->
@@ -2266,7 +2315,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             val oldPriceMinor = personalProductPreviousPriceMinor(item, currentMinor)
                                             val visibleDiscount = personalProductDiscountPercent(item, currentMinor)
                                             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                                val thumbnailSize = (maxWidth * (0.64f * offersListZoom)).coerceIn(140.dp, 320.dp)
+                                                val thumbnailSize = (maxWidth * 0.64f).coerceIn(140.dp, 320.dp)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
                                                 ProductThumbnail(item.productImageUrls(), size = thumbnailSize, onLoadFailure = { recordImageLoadFailure(it) })
                                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
