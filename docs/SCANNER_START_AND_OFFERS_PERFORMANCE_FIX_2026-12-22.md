@@ -18,11 +18,8 @@
 
 ## Offers list
 
-- Six persisted sorting options: price ascending/descending, discount ascending/descending, and discovery time newest/oldest.
-- Sorting keys are extracted once per row, with stable tie-breaks and unknown values last.
-- Filtering and sorting run on Dispatchers.Default.
-- Offer cards are displayed through a bounded LazyColumn and compact 104dp thumbnails to reduce eager composition and image decode pressure.
-- Existing pinch zoom is kept.
+- The earlier 104dp fixed thumbnail size was reverted after user feedback. Product thumbnails now use the earlier larger responsive size: 64% of available card width, constrained to 140–320dp.
+- The LazyColumn, background filtering/sorting and stable row keys remain enabled; the performance changes no longer depend on shrinking product images.
 
 ## Verification
 
