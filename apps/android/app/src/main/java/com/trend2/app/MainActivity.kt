@@ -819,7 +819,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     val selectedStore = stores.firstOrNull { it.id == selectedStoreId } ?: stores.firstOrNull() ?: StoreProfile(
         id = "trendyol", name = "Trendyol", readiness = "FIXTURES_REQUIRED",
         origins = listOf("https://www.trendyol.com"),
-        settingsJson = """{"enabled":false,"monitorMode":"advertised_discount","imageAfterMatch":true}""",
+        settingsJson = """{"enabled":false,"monitorMode":"advertised_discount"}""",
         settingsFields = emptyList(), configurationModes = listOf("advertised_discount", "price_history_drop"),
         supportedModes = emptyList()
     )
@@ -1009,8 +1009,6 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             .put("maxScrollSteps",200).put("maxDurationMs",600000).put("initialContentGraceMs",18000)
             .put("minimumDiscountPercent",normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
             .put("applyDiscountThreshold",settings.optString("monitorMode","advertised_discount") == "advertised_discount")
-
-            .put("imageAfterMatch",settings.optBoolean("imageAfterMatch",true))
         val safe=JSONObject.quote(options.toString())
         val js=when(action) {
             "scan_start" -> "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safe + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
@@ -1784,8 +1782,6 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 .put("maxScrollSteps", 200).put("maxDurationMs", 600000).put("initialContentGraceMs", 18000)
                                                 .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
                                                 .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
-
-                                                .put("imageAfterMatch", settings.optBoolean("imageAfterMatch",true))
                                             val safeOptions = JSONObject.quote(options.toString())
                                             view?.evaluateJavascript(scannerScript) {
                                                 view?.postDelayed({
@@ -2033,7 +2029,6 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 .put("maxScrollSteps", 200).put("maxDurationMs", 600000).put("initialContentGraceMs", 18000)
                                                                 .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
                                                                 .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
-                                                                .put("imageAfterMatch", settings.optBoolean("imageAfterMatch",true))
                                                             val safeOptions = JSONObject.quote(options.toString())
                                                             // A page can finish before React has mounted; reinject the versioned runner
                                                             // immediately before starting instead of assuming the prior page callback ran.
@@ -4062,7 +4057,7 @@ private fun StoreSettingsSheet(
                 }
             }
         }
-        store.settingsFields.filter(::visible).forEach { field ->
+        store.settingsFields.filter(::visible).filter { it.key != "imageAfterMatch" }.forEach { field ->
             val value = settings.opt(field.key)
             when (field.type) {
                 "boolean" -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -4114,7 +4109,6 @@ private fun StoreSettingsSheet(
                     update(field.key, typed)
                 }, field.min, field.max, field.step, field.type == "time")
             }
-            if (field.key == "imageAfterMatch") Text("تُحفظ روابط الصور الآمنة في مكتبة المنتجات وسجل الأسعار، وتُحمّل الصورة عند عرضها. يحدد هذا الخيار توقيت إرفاق الصورة أثناء الفحص فقط.", color = Muted, style = MaterialTheme.typography.labelSmall)
             if (field.locked) Text("قيد ثابت لحماية دقة التنبيهات والموارد.", color = Muted, style = MaterialTheme.typography.labelSmall)
         }
         if (store.readiness != "SCAN_READY") Text("يمكن حفظ تفعيل المتجر كإعداد. بدء الفحص الآلي يظل محجوبًا حتى اعتماد مصدر البيانات والمحرك والمسارات والاختبارات.", color = Orange, style = MaterialTheme.typography.bodySmall)
