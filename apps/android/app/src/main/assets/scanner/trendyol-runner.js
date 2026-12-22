@@ -67,10 +67,13 @@
   function currencyToken(value) {
     var source = normalizeDigits(value).replace(/\s+/g, ' ').trim();
     if (!source || source.length > 180 || NON_PRODUCT_CONTEXT.test(source)) return '';
-    var pattern = /(?:₺\s*)?((?:\d{1,3}(?:[.,\s]\d{3})+|\d+)(?:[.,]\d{1,2})?)(?:\s*(?:TL|₺))?/gi;
+    // Visible page text is a price only when it carries an explicit currency marker.
+    // Do not treat a naked number such as the 80 in "%80 İndirim" as 80 TL.
+    var numberPattern = '(?:\\d{1,3}(?:[.,\\s]\\d{3})+|\\d+)(?:[.,]\\d{1,2})?';
+    var pattern = new RegExp('(?:₺\\s*(' + numberPattern + ')|(' + numberPattern + ')\\s*(?:TL|₺|TRY|Türk\\\\s*Lirası)(?![A-Za-z]))','gi');
     var matches = [];
     var match;
-    while ((match = pattern.exec(source)) !== null) matches.push({start:match.index,end:pattern.lastIndex,text:match[1]});
+    while ((match = pattern.exec(source)) !== null) matches.push({start:match.index,end:pattern.lastIndex,text:match[1] || match[2]});
     var excluded = new Set();
     var unit = /(?:\/\s*|per\s*)(?:adet|ad|parça|piece|unit|item|kg|gr|g|lt|l|ml|metre|m2)\b/ig;
     var unitMatch;
@@ -114,10 +117,16 @@
       /(?:price|prc|fiyat)/i.test(className) || node.hasAttribute('data-price') ||
       node.hasAttribute('data-sale-price') || node.hasAttribute('data-current-price') ||
       node.hasAttribute('data-discounted-price');
-    if (text && !NON_PRODUCT_CONTEXT.test(text)) {
-      var parsed = amountMinor(text, semantic);
+    var visibleCurrencyToken = text ? currencyToken(text) : '';
+    // A percentage-only node must never fall through to numeric metadata such as
+    // itemprop=price=80. A real cart price may coexist with a discount label only
+    // when exactly one currency-bearing amount is present in the node text.
+    var percentageOnlyText = /[%٪％]/.test(text) && !visibleCurrencyToken;
+    if (text && !NON_PRODUCT_CONTEXT.test(text) && !percentageOnlyText) {
+      var parsed = amountMinor(text, false);
       if (parsed != null) return {minor:parsed,text:text,node:node};
     }
+    if (percentageOnlyText) return null;
     var attrs = ['content','data-sale-price','data-current-price','data-discounted-price','data-original-price','data-list-price','data-old-price','data-previous-price'];
     for (var i = 0; i < attrs.length; i++) {
       var value = String(node.getAttribute(attrs[i]) || '').trim();
@@ -602,7 +611,8 @@
       variantKey: 'default', condition: 'NEW',
       priceBasis: /sepette|sepet/i.test(currentPriceLabelContext) ? 'CART_CONDITIONAL' : 'STANDARD_BUY_NOW',
       priceContextText: currentPriceLabelContext.slice(0,180),
-      priceContextText: priceContext.slice(0,240), imageUrl: image, imageUrls: imageUrls, observedAt: new Date().toISOString()
+      priceEvidenceText: priceContext.slice(0,240),
+      imageUrl: image, imageUrls: imageUrls, observedAt: new Date().toISOString()
     },diagnostic:diagnostic,reason:null};
     return extracted;
   }
