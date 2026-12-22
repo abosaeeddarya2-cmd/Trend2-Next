@@ -2731,19 +2731,14 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 val updated = withContext(Dispatchers.IO) { updatePersonalListing(serverBase, deviceToken!!, listingKey,
                                                                     JSONObject().put("favorite", !item.optBoolean("favorite", false))) }
                                                                 productLibraryMessage = if (updated) "تم تحديث المفضلة." else "تعذر تحديث المفضلة."
-                                                                val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
-                                                                    ?.let { java.time.Instant.ofEpochMilli(it).toString() }
-                                                                val latest = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
-                                                                    if (personalProductsMode == "archived") "archived" else "active",
-                                                                    personalProductsMode == "favorites", newSince) }
-                                                                remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(latest, productLibraryNewSinceMillis) else latest
-                                                                withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest) }
-                                                                val activeRows = if (personalProductsMode == "active") latest else withContext(Dispatchers.IO) {
-                                                                    fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", false)
-                                                                }
-                                                                if (personalProductsMode != "active") savePersonalProductsCache(context, selectedStoreId, "active", activeRows)
-                                                                savePersonalWidgetSnapshot(context, activeRows)
-                                                                refreshTrend2ProductsWidget(context)
+                                                                val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
+                                                                 remoteListings = loadAllStorePersonalListings(
+                                                                     context, stores, personalProductsMode, cutoff, serverBase, deviceToken
+                                                                 )
+                                                                 val activeRows = if (personalProductsMode == "active") remoteListings else
+                                                                     loadAllStorePersonalListings(context, stores, "active", 0L, serverBase, deviceToken)
+                                                                 savePersonalWidgetSnapshot(context, activeRows)
+                                                                 refreshTrend2ProductsWidget(context)
                                                             } catch (error: Exception) { productLibraryMessage = "تعذر تحديث المفضلة: " + (error.message ?: "خطأ") }
                                                         }
                                                     }, modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 46.dp),
@@ -2761,26 +2756,15 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                     updatePersonalListing(serverBase, deviceToken!!, listingKey, JSONObject().put("status", target))
                                                                 }
                                                                 if (!statusSaved) error("PERSONAL_LISTING_STATUS_NOT_SAVED")
-                                                                val currentModeStatus = when (personalProductsMode) {
-                                                                    "archived" -> "archived"
-                                                                    "all" -> "all"
-                                                                    else -> "active"
-                                                                }
-                                                                val currentModeCutoff = if (personalProductsMode == "new") productLibraryNewSinceMillis.takeIf { it > 0L }
-                                                                    ?.let { java.time.Instant.ofEpochMilli(it).toString() } else null
-                                                                val refreshedModeRows = withContext(Dispatchers.IO) {
-                                                                    fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
-                                                                        currentModeStatus, personalProductsMode == "favorites", currentModeCutoff)
-                                                                }
-                                                                remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(refreshedModeRows, productLibraryNewSinceMillis)
-                                                                    else refreshedModeRows
-                                                                withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, refreshedModeRows) }
-                                                                val activeRows = if (target == "active") remoteListings else withContext(Dispatchers.IO) {
-                                                                    fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", false)
-                                                                }
-                                                                if (target == "archived") savePersonalProductsCache(context, selectedStoreId, "active", activeRows)
-                                                                savePersonalWidgetSnapshot(context, activeRows)
-                                                                refreshTrend2ProductsWidget(context)
+                                                                val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
+                                                                 remoteListings = loadAllStorePersonalListings(
+                                                                     context, stores, personalProductsMode, cutoff, serverBase, deviceToken
+                                                                 )
+                                                                 val activeRows = loadAllStorePersonalListings(
+                                                                     context, stores, "active", 0L, serverBase, deviceToken
+                                                                 )
+                                                                 savePersonalWidgetSnapshot(context, activeRows)
+                                                                 refreshTrend2ProductsWidget(context)
                                                                 productLibraryMessage = if (target == "archived") "نُقل المنتج إلى الأرشيف وأُوقفت تنبيهاته؛ تاريخه محفوظ." else "تمت استعادة المنتج إلى القائمة النشطة؛ التنبيهات تبقى متوقفة حتى تفعيلها يدويًا."
                                                             } catch (error: Exception) { productLibraryMessage = "تعذر تغيير حالة المنتج: " + (error.message ?: "خطأ") }
                                                         }
@@ -2801,17 +2785,15 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             val updated = withContext(Dispatchers.IO) { updatePersonalListing(serverBase, deviceToken!!, listingKey,
                                                                 JSONObject().put("alertsEnabled", nextEnabled)) }
                                                             if (!updated) error("PERSONAL_ALERT_SETTING_NOT_SAVED")
-                                                            val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
-                                                                ?.let { java.time.Instant.ofEpochMilli(it).toString() }
-                                                            val latest = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
-                                                                "active", personalProductsMode == "favorites", newSince) }
-                                                            remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(latest, productLibraryNewSinceMillis) else latest
-                                                            withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest) }
-                                                            if (personalProductsMode == "active") {
-                                                                savePersonalWidgetSnapshot(context, latest)
-                                                                refreshTrend2ProductsWidget(context)
-                                                            }
-                                                            productLibraryMessage = if (nextEnabled) "تم تفعيل تنبيه هذا المنتج." else "تم إيقاف تنبيه هذا المنتج؛ سجل الأسعار محفوظ."
+                                                            val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
+                                                             remoteListings = loadAllStorePersonalListings(
+                                                                 context, stores, personalProductsMode, cutoff, serverBase, deviceToken
+                                                             )
+                                                             if (personalProductsMode == "active") {
+                                                                 savePersonalWidgetSnapshot(context, remoteListings)
+                                                                 refreshTrend2ProductsWidget(context)
+                                                             }
+                                                             productLibraryMessage = if (nextEnabled) "تم تفعيل تنبيه هذا المنتج." else "تم إيقاف تنبيه هذا المنتج؛ سجل الأسعار محفوظ."
                                                         } catch (error: Exception) {
                                                             productLibraryMessage = "تعذر تغيير التنبيه: " + (error.message ?: "خطأ")
                                                         }
@@ -4262,17 +4244,35 @@ private suspend fun loadAllStorePersonalListings(
         val cachedRows = withContext(Dispatchers.IO) {
             cacheModes.flatMap { cacheMode -> loadPersonalProductsCache(context, storeId, cacheMode) }
         }
-        val localRows = withContext(Dispatchers.IO) { loadLocalPendingListings(context, storeId, 0) }
-        val serverRows = if (serverBase.isNotBlank() && !deviceToken.isNullOrBlank()) {
+        // Drain all local Room pages; do not stop at the first 100 rows.
+        val localRows = mutableListOf<JSONObject>()
+        var localOffset = 0
+        while (true) {
+            val localPage = withContext(Dispatchers.IO) { loadLocalPendingListings(context, storeId, localOffset) }
+            localRows += localPage
+            if (localPage.size < 100) break
+            localOffset += localPage.size
+        }
+
+        // Drain all Worker pages per store, guarding against a repeated cursor.
+        val serverRows = mutableListOf<JSONObject>()
+        if (serverBase.isNotBlank() && !deviceToken.isNullOrBlank()) {
             runCatching {
-                withContext(Dispatchers.IO) {
-                    fetchPersonalListingsPage(
-                        serverBase, deviceToken, storeId, status,
-                        safeMode == "favorites", discoveredAfter = discoveredAfter
-                    ).rows
-                }
-            }.getOrDefault(emptyList())
-        } else emptyList()
+                var cursor: String? = null
+                val seenCursors = mutableSetOf<String>()
+                do {
+                    val page = withContext(Dispatchers.IO) {
+                        fetchPersonalListingsPage(
+                            serverBase, deviceToken, storeId, status,
+                            safeMode == "favorites", cursor = cursor, discoveredAfter = discoveredAfter
+                        )
+                    }
+                    serverRows += page.rows
+                    cursor = page.nextCursor
+                    if (!cursor.isNullOrBlank() && !seenCursors.add(cursor)) break
+                } while (!cursor.isNullOrBlank())
+            }
+        }
 
         val merged = mergePersonalProductSources(cachedRows, serverRows, localRows).map { row ->
             if (row.optString("storeId").isBlank()) row.put("storeId", storeId)
