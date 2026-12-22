@@ -2191,7 +2191,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             val oldPriceMinor = personalProductPreviousPriceMinor(item, currentMinor)
                                             val visibleDiscount = personalProductDiscountPercent(item, currentMinor)
                                             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                                val thumbnailSize = (maxWidth * 0.58f).coerceIn(168.dp, 280.dp)
+                                                val thumbnailSize = (maxWidth * 0.64f).coerceIn(180.dp, 300.dp)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
                                                 ProductThumbnail(item.productImageUrls(), size = thumbnailSize, onLoadFailure = { recordImageLoadFailure(it) })
                                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
