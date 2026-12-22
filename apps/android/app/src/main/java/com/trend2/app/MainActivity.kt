@@ -3242,6 +3242,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             }
                         }
                     }
+                    // Fixed offers filters stay visible while only the product list scrolls.
                     if (expanded && selectedPanelTab == "offers") {
                         Column(
                             Modifier.align(Alignment.TopStart)
