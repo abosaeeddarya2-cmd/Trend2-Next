@@ -460,6 +460,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var scannerSessionId by remember { mutableStateOf("") }
     var autoScanAfterNavigation by remember { mutableStateOf(false) }
     var autoScanStartInFlight by remember { mutableStateOf(false) }
+    var autoStartLocalEngineAfterNavigation by remember { mutableStateOf(false) }
     var autoScanGeneration by remember { mutableIntStateOf(0) }
     var linkCursorMessage by remember { mutableStateOf("مؤشر الروابط المحفوظة: لم يبدأ بعد.") }
     var linkCursorBusy by remember { mutableStateOf(false) }
@@ -775,6 +776,49 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         settingsFields = emptyList(), configurationModes = listOf("advertised_discount", "price_history_drop"),
         supportedModes = emptyList()
     )
+
+    fun startOtherStoreLocalEngine() {
+        if (scannerBusy || pendingStoreScannerUploads.get() > 0) return
+        val view = webView
+        if (view == null) {
+            scannerMessage = "المتصفح غير جاهز بعد."
+            return
+        }
+        val pageUrl = view.url ?: currentUrl
+        val detectedStoreId = storeIdFor(pageUrl, stores)
+        if (detectedStoreId != selectedStore.id || !StoreEngineRegistry.isLocalCaptureOnly(selectedStore.id)) {
+            scannerMessage = "افتح رابطًا تابعًا للمتجر المحدد أولًا؛ لم يطابق الرابط هذا المحرك."
+            return
+        }
+        val script = storeEngineScripts[selectedStore.id]
+        if (script.isNullOrBlank()) {
+            scannerMessage = "ملف محرك هذا المتجر غير موجود في النسخة الحالية."
+            return
+        }
+        val options = JSONObject().put("maxScrollSteps", 40).put("maxDurationMs", 360000)
+        val safeOptions = JSONObject.quote(options.toString())
+        scannerBusy = true
+        scannerPaused = false
+        beginNewProductScanEpoch()
+        scannerMessage = "جارٍ بدء محرك ${selectedStore.name}؛ يحفظ النتائج على الهاتف فقط."
+        view.evaluateJavascript(script) {
+            view.post {
+                view.evaluateJavascript(
+                    "window.Trend2StoreEngine ? window.Trend2StoreEngine.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'STORE_ENGINE_NOT_INJECTED'}"
+                ) { raw ->
+                    val started = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
+                    if (!started.optBoolean("ok", false)) {
+                        scannerBusy = false
+                        scannerMessage = "تعذر بدء محرك ${selectedStore.name}: " + started.optString("error", "STORE_ENGINE_NOT_READY")
+                        recordBrowserEvent(scannerMessage)
+                    } else {
+                        scannerMessage = "بدأ محرك ${selectedStore.name} المستقل؛ النتائج محلية فقط ولا تُرسل للخادم قبل اعتماد المصدر."
+                        recordBrowserEvent(scannerMessage)
+                    }
+                }
+            }
+        }
+    }
 
     fun startSavedLinkCycle() {
         if (linkCursorBusy || scannerBusy || autoScanAfterNavigation || autoScanStartInFlight) return
