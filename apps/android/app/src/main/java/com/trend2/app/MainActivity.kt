@@ -53,6 +53,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -77,6 +79,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.calculateZoom
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -381,6 +384,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var remoteLinks by remember(context) { mutableStateOf(localFirstStore.listLinks("trendyol")) }
     var remoteListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var personalProductsMode by remember { mutableStateOf("active") }
+    val offersUiPrefs = remember(context) { context.getSharedPreferences("trend2_offers_ui", Context.MODE_PRIVATE) }
+    var offersListZoom by remember(context) {
+        mutableFloatStateOf(offersUiPrefs.getFloat("list_zoom", 1f).coerceIn(0.75f, 1.50f))
+    }
+    val currentOffersListZoom by rememberUpdatedState(offersListZoom)
     var productLibraryNewSinceMillis by remember {
         mutableStateOf(context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
             .getLong("new_since_millis", 0L))
@@ -2180,6 +2188,52 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     },
                                     color = Muted, style = MaterialTheme.typography.bodySmall
                                 )
+                                val offersBaseDensity = LocalDensity.current
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "كبّر أو صغّر قائمة المنتجات بإصبعين",
+                                        color = Muted,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                    TextButton(onClick = {
+                                        offersListZoom = 1f
+                                        offersUiPrefs.edit().putFloat("list_zoom", 1f).apply()
+                                    }) {
+                                        Text("إعادة الحجم")
+                                    }
+                                }
+                                CompositionLocalProvider(
+                                    LocalDensity provides Density(
+                                        offersBaseDensity.density * offersListZoom,
+                                        fontScale = offersBaseDensity.fontScale * offersListZoom
+                                    )
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
+                                            awaitEachGesture {
+                                                awaitFirstDown(requireUnconsumed = false)
+                                                do {
+                                                    val event = awaitPointerEvent()
+                                                    if (event.changes.count { it.pressed } >= 2) {
+                                                        val gestureZoom = event.calculateZoom()
+                                                        if (gestureZoom.isFinite() && kotlin.math.abs(gestureZoom - 1f) > 0.001f) {
+                                                            val nextZoom = (currentOffersListZoom * gestureZoom).coerceIn(0.75f, 1.50f)
+                                                            if (kotlin.math.abs(nextZoom - currentOffersListZoom) > 0.001f) {
+                                                                offersListZoom = nextZoom
+                                                                offersUiPrefs.edit().putFloat("list_zoom", nextZoom).apply()
+                                                            }
+                                                            event.changes.forEach { it.consume() }
+                                                        }
+                                                    }
+                                                } while (event.changes.any { it.pressed })
+                                            }
+                                        },
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                 displayedPersonalListings.forEach { item ->
                                     val listingKey = item.optString("listingKey")
                                     val currentMinor = item.optLong("latestPriceMinor", -1L)
@@ -2191,7 +2245,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             val oldPriceMinor = personalProductPreviousPriceMinor(item, currentMinor)
                                             val visibleDiscount = personalProductDiscountPercent(item, currentMinor)
                                             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                                val thumbnailSize = (maxWidth * 0.64f).coerceIn(180.dp, 300.dp)
+                                                val thumbnailSize = (maxWidth * (0.64f * offersListZoom)).coerceIn(140.dp, 320.dp)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
                                                 ProductThumbnail(item.productImageUrls(), size = thumbnailSize, onLoadFailure = { recordImageLoadFailure(it) })
                                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2345,6 +2399,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 }
                                             }
                                         }
+                                    }
+                                }
                                     }
                                 }
                                 if (productLibraryNextCursor != null || productLibraryHasMoreLocal) {
