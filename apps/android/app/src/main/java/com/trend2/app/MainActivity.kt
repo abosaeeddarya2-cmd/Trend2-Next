@@ -3452,27 +3452,14 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     failed
                                 }
                                 if (selectedPanelTab == "offers") {
-                                    val localListingsNow = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
-                                    val cachedListingsNow = withContext(Dispatchers.IO) {
-                                        loadPersonalProductsCache(context, selectedStoreId, personalProductsMode)
+                                    runCatching {
+                                        val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
+                                        remoteListings = loadAllStorePersonalListings(
+                                            context, synced.profiles, personalProductsMode, cutoff, normalizedBase, token
+                                        )
+                                    }.onFailure {
+                                        productLibraryMessage = "تم إقران الجهاز؛ تعذر تحديث بعض قوائم المنتجات."
                                     }
-                                    val mergedLocalListingsNow = mergePersonalProductSources(cachedListingsNow, emptyList(), localListingsNow)
-                                    remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedLocalListingsNow, productLibraryNewSinceMillis) else mergedLocalListingsNow
-                                    try {
-                                        val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
-                                        ?.let { java.time.Instant.ofEpochMilli(it).toString() }
-                                    val remoteListingsNow = runCatching {
-                                        fetchPersonalListings(normalizedBase, token, selectedStoreId,
-                                            if (personalProductsMode == "archived") "archived" else if (personalProductsMode == "all") "all" else "active",
-                                            personalProductsMode == "favorites", newSince)
-                                    }.getOrElse { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
-                                        val mergedListings = mergePersonalProductSources(cachedListingsNow, remoteListingsNow, localListingsNow)
-                                        remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedListings, productLibraryNewSinceMillis)
-                                            else mergedListings
-                                        withContext(Dispatchers.IO) {
-                                            savePersonalProductsCache(context, selectedStoreId, personalProductsMode, remoteListings)
-                                        }
-                                    } catch (_: Exception) { }
                                 }
                                 stores = synced.profiles
                                 remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
