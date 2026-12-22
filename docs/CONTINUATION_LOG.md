@@ -440,3 +440,28 @@
 - APK, complete source archive, and Worker/Server archive artifacts were downloaded and checked for existence.
 - Important package boundary: the included Worker delivery manifest explicitly calls the Worker a control-plane foundation and states live store scanning is not implemented. The ZIP contains no API/bot tokens, D1 IDs, or signing keystores. Do not describe this as a full deployed live scanning backend.
 - Device-level thermal/smoothness and live Trendyol DOM acceptance remain untested. PR #15 remains open and unmerged.
+
+## 2026-12-22 — تثبيت تبويبات لوحة التحكم وتصنيف تشخيصات WebView (0.2.17)
+
+### إصلاح واجهة لوحة التحكم
+- نقل شريط تبويبات لوحة التحكم السبعة (التحكم، الروابط، العروض، المراقبة، المزيد، النسخ، المتاجر) خارج عمود التمرير العمودي.
+- بقي شريط التبويبات ثابتًا داخل اللوحة أسفل شريط عنوان Trend2، بينما تتحرك محتويات التبويب المختار فقط.
+- عُدّل الفراغ العلوي لمنطقة المحتوى القابلة للتمرير إلى 133dp كي لا تبدأ العناصر خلف شريط التبويبات الثابت.
+- لا يزال شريط التبويبات قابلًا للتمرير أفقيًا عند ضيق عرض اللوحة؛ المقصود تثبيته رأسيًا، وليس إلغاء تمريره أفقيًا.
+- لم تتغير وظيفة تحريك اللوحة أو تغيير حجمها من الزوايا.
+
+### تحليل سجلات المستخدم (الإصدار المرسل 0.2.16)
+- تحذيرات A preload ... not used because image loading is disabled متوقعة لأن WebView يمنع تنزيل صور صفحة Trendyol عمدًا عبر loadsImagesAutomatically=false وblockNetworkImage=true. هذه ليست أخطاء ماسح، ولم يتم تمكين صور صفحة المتجر مجددًا.
+- تحذيرات [i18n] ICU format failed ... falling back to simple interpolation صادرة من حزمة Trendyol التركية وتذكر الرجوع إلى تنسيق أبسط؛ لا تشير وحدها إلى فشل استخراج المنتج.
+- رسائل WithKBT وMergen getKBT failed: TypeError: Failed to fetch صادرة من اتصال/خدمة خارجية داخل موقع Trendyol. لا يثبت السجل أنها عطلت المسح؛ الصفحة أكملت التحميل وأظهرت أحداث تهيئة الماسح. لا يمكن إصلاح نقطة النهاية الخارجية من كود Trend2.
+- رسائل Props of sd-basket-highlight... وweb-navigation-account-menu... تشير إلى أن أجزاء اختيارية من صفحة Trendyol لم تقدم خصائصها في القالب الحالي.
+- تحذيرات [Puzzle] Dependency ... not found وMeta Pixel invalid parameter format for currency تخص مكونات/تتبع الموقع الخارجية وليست أخطاء في كود الماسح.
+- ضجيج التكرار كان يزداد برسائل كل 100 أو 10 تكرارات خلال دقيقة. تم تعديل BrowserConsoleDeduper لتسجيل الرسالة الأولى فقط خلال نافذة 60 ثانية، ثم إضافة عدد التكرارات عند ظهور الرسالة مجددًا بعد انتهاء النافذة.
+- تمت إضافة فلترة للتحذيرات المعروفة الناتجة مباشرة عن حظر صور المتجر وعن fallback الخاص بترجمة Trendyol، مع إبقاء رسائل الموقع الخارجية غير الحرجة في قسم منفصل بدل احتسابها كأخطاء في محرك Trend2.
+- أخطاء تحميل المستند الرئيسي، وأخطاء الماسح نفسه، ومشكلات الحفظ والمزامنة تبقى ضمن سجل الأخطاء العادي ولا تُخفى بهذه الفلاتر.
+
+### الإصدار والحالة
+- الإصدار المستهدف: 0.2.17, versionCode 19.
+- الملفات المعدلة: MainActivity.kt, build.gradle.kts, tools/verify_android_contracts.py.
+- CI على أحدث commit مطلوب قبل تسليم APK. لم يتم اختبار تثبيت/لمس/تمرير فعلي على الهاتف.
+- PR #15 ما زال الفرع العامل؛ لا يُعد التغيير مدمجًا في main ما لم تؤكد GitHub حالة الدمج.
