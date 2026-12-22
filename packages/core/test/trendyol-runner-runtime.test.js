@@ -149,7 +149,7 @@ test('extracts a product from current p-card Trendyol DOM',async()=>{
 });
 test('reads wrapper-level discount attributes after card wrapper class changes',async()=>{
  const root=new N('body');
- const wrapper=card('765432101',true,null,129990,649950);
+ const wrapper=card('765432101',true,null,142989,649950);
  wrapper.className='campaign-product-shell';
  wrapper.attributes['data-discount-percent']='78';
  root.append(wrapper);
@@ -238,7 +238,7 @@ test('reads visible percentage text on an unknown badge class but ignores materi
  assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(material),null);
 });
 test('accepts every Trendyol discount from the configured minimum through 100 percent',async()=>{
- const products=Array.from({length:31},(_,i)=>[70+i,Math.max(1000,100000-(70+i)*800)]).concat([[69,31000]]);
+ const products=Array.from({length:31},(_,i)=>[70+i,Math.max(1000,Math.round(100000*(100-(70+i))/100))]).concat([[69,31000]]);
  async function scan(minimumDiscountPercent){
   const root=new N('body');products.forEach(([badge,price],i)=>root.append(card(String(700000000+i),true,badge,price,100000)));
   const e=env(root);assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent,applyDiscountThreshold:true}).ok,true);
@@ -271,7 +271,7 @@ test('pauses hidden WebView then resumes pending extraction',async()=>{let e,hid
 
 test('finds renamed Trendyol product cards without counting hidden nested product links',async()=>{
  const root=new N('body');
- const wrapper=card('765432188',true,82,20000,100000);
+ const wrapper=card('765432188',true,82,18000,100000);
  wrapper.className='campaign-product-shell';
  const hiddenRail=wrapper.append(new N('div',{class:'hidden-recommendations'}));
  hiddenRail.hidden=true;
