@@ -1198,6 +1198,112 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         )
     }
 
+    val storeScannerBridge = remember {
+        Trend2NativeStoreScannerBridge(
+            onBatch = { rawPayload ->
+                if (pendingStoreScannerUploads.incrementAndGet() > 1) {
+                    pendingStoreScannerUploads.decrementAndGet()
+                    false
+                } else {
+                    scope.launch {
+                        var batchId = ""
+                        val acknowledgement = JSONObject().put("ok", false).put("error", "LOCAL_ONLY_BATCH_SAVE_FAILED")
+                        try {
+                            val batch = JSONObject(rawPayload)
+                            batchId = batch.optString("batchId")
+                            val storeId = batch.optString("storeId")
+                            val currentUrl = webView?.url ?: currentUrl
+                            val currentStoreId = storeIdFor(currentUrl, stores)
+                            if (!scannerBusy || storeId != currentStoreId ||
+                                !StoreEngineRegistry.isLocalCaptureOnly(storeId)) {
+                                error("LOCAL_ONLY_SCANNER_CONTEXT_CHANGED")
+                            }
+                            val items = batch.optJSONArray("items") ?: JSONArray()
+                            val saved = withContext(Dispatchers.IO) {
+                                localFirstStore.saveLocalOnlyProducts(storeId, items)
+                            }
+                            val count = saved.optInt("stored")
+                            if (selectedPanelTab == "offers" && selectedStoreId == storeId) {
+                                val cached = withContext(Dispatchers.IO) {
+                                    loadPersonalProductsCache(context, storeId, personalProductsMode)
+                                }
+                                val localRows = withContext(Dispatchers.IO) {
+                                    loadLocalPendingListings(context, storeId, 0)
+                                }
+                                val merged = mergePersonalProductSources(cached, remoteListings, localRows)
+                                remoteListings = if (personalProductsMode == "new" && productLibraryNewSinceMillis > 0L) {
+                                    filterNewPersonalProducts(merged, productLibraryNewSinceMillis)
+                                } else merged
+                            }
+                            acknowledgement.put("ok", true)
+                                .put("storeId", storeId)
+                                .put("stored", count)
+                                .put("localOnly", true)
+                                .put("serverStored", 0)
+                                .put("sourceApprovalState", "SOURCE_APPROVAL_REQUIRED")
+                            scannerMessage = "حُفظ محليًا في ${StoreEngineRegistry.definition(storeId)?.displayName ?: storeId}: $count منتجًا. لم تُرسل الأسعار إلى الخادم أو Telegram قبل اعتماد مصدر المتجر."
+                        } catch (error: Exception) {
+                            val reason = error.message ?: "LOCAL_ONLY_BATCH_SAVE_FAILED"
+                            acknowledgement.put("ok", false).put("error", reason.take(180))
+                            scannerMessage = "تعذر حفظ نتائج المحرك المحلي: " + reason
+                            recordBrowserEvent(scannerMessage)
+                        } finally {
+                            pendingStoreScannerUploads.decrementAndGet()
+                            if (batchId.isNotBlank()) {
+                                webView?.post {
+                                    val safeBatch = JSONObject.quote(batchId)
+                                    val safeResult = JSONObject.quote(acknowledgement.toString())
+                                    webView?.evaluateJavascript(
+                                        "window.Trend2StoreEngine && window.Trend2StoreEngine.ackBatch(" +
+                                            safeBatch + ", JSON.parse(" + safeResult + "));",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    true
+                }
+            },
+            onEvent = { rawEvent ->
+                scope.launch {
+                    try {
+                        val event = JSONObject(rawEvent)
+                        val storeId = event.optString("storeId")
+                        val storeName = StoreEngineRegistry.definition(storeId)?.displayName ?: storeId
+                        when (event.optString("type")) {
+                            "scan-start" -> {
+                                scannerBusy = true
+                                scannerSessionId = event.optString("sessionId")
+                                scannerMessage = "بدأ محرك $storeName المستقل؛ الحفظ محلي فقط إلى حين اعتماد مصدر المتجر."
+                                recordBrowserEvent(scannerMessage)
+                            }
+                            "scan-progress" -> {
+                                scannerMessage = "$storeName · تمرير ${event.optInt("step")} · مستخرج ${event.optInt("extracted")}"
+                            }
+                            "scan-complete" -> {
+                                scannerBusy = false
+                                scannerPaused = false
+                                val reason = when (event.optString("reason")) {
+                                    "PAGE_END_CONFIRMED" -> "اكتمل المرور حتى نهاية الصفحة"
+                                    "SCROLL_BUDGET_REACHED" -> "اكتملت ميزانية التمرير"
+                                    "TIME_BUDGET_REACHED" -> "انتهت مهلة الفحص"
+                                    "CHALLENGE_DETECTED" -> "توقف عند صفحة تحقق/حماية"
+                                    "PAGE_HIDDEN" -> "أوقف لأن التطبيق أصبح مخفيًا"
+                                    "USER_STOP" -> "أوقف يدويًا"
+                                    "LOCAL_SAVE_FAILED" -> "تعذر حفظ الدفعة محليًا"
+                                    else -> event.optString("reason", "اكتمل الفحص")
+                                }
+                                scannerMessage = "$storeName · $reason · إجمالي مستخرج ${event.optInt("extracted")} · النتائج محلية فقط"
+                                recordBrowserEvent("انتهى محرك $storeName: " + scannerMessage)
+                            }
+                        }
+                    } catch (_: Exception) { }
+                }
+            }
+        )
+    }
+
     BackHandler(enabled = webView?.canGoBack() == true) {
         webView?.goBack()
     }
