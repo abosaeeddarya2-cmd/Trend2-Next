@@ -4290,7 +4290,8 @@ private suspend fun loadAllStorePersonalListings(
         }
         val visibleRows = if (safeMode == "new") filterNewPersonalProducts(merged, cutoffEpochMillis) else merged
         withContext(Dispatchers.IO) {
-            savePersonalProductsCache(context, storeId, safeMode, visibleRows)
+            // Local-only retailer rows already live in Room; do not reclassify them as server-synced cache rows.
+            savePersonalProductsCache(context, storeId, safeMode, visibleRows.filterNot { it.optBoolean("localOnly", false) })
         }
         allRows += visibleRows
     }
