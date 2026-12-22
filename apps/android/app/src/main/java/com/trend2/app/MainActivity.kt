@@ -230,7 +230,7 @@ private fun PersonalProductActivityEvent(event: JSONObject, onImageLoadFailure: 
                     val old = personalProductPreviousPriceMinor(item, current)
                     val discount = personalProductDiscountPercent(item, current)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ProductThumbnail(item.productImageUrls(), size = 88.dp, onLoadFailure = onImageLoadFailure)
+                        ProductThumbnail(item.productImageUrls(), size = 128.dp, onLoadFailure = onImageLoadFailure)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(item.optString("title", "منتج").take(72), color = Color.White,
                                 fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
@@ -2191,7 +2191,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             val oldPriceMinor = personalProductPreviousPriceMinor(item, currentMinor)
                                             val visibleDiscount = personalProductDiscountPercent(item, currentMinor)
                                             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                                val thumbnailSize = (maxWidth * 0.48f).coerceAtMost(240.dp)
+                                                val thumbnailSize = (maxWidth * 0.58f).coerceIn(168.dp, 280.dp)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
                                                 ProductThumbnail(item.productImageUrls(), size = thumbnailSize, onLoadFailure = { recordImageLoadFailure(it) })
                                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2385,7 +2385,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         text = {
                                             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 productHistoryListing?.let { selected ->
-                                                    ProductThumbnail(selected.productImageUrls(), size = 176.dp, onLoadFailure = { recordImageLoadFailure(it) })
+                                                    ProductThumbnail(selected.productImageUrls(), size = 224.dp, onLoadFailure = { recordImageLoadFailure(it) })
                                                     Text(selected.optString("title", "المنتج"), fontWeight = FontWeight.Bold)
                                                 }
                                                 if (productHistoryRows.isEmpty()) Text("لا توجد ملاحظات أسعار محفوظة خلال الفترة المحددة.", color = Muted)
