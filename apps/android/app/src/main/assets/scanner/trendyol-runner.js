@@ -4,14 +4,15 @@
 
   var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
   var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,.p-card-chldrn-cntnr,.prdct-cntnr-wrppr,.p-card-wrppr,[data-testid="product-card"],[data-testid*="product-card"],article';
+  // Prefer explicit current/sale-price selectors. Broad "*price*" data-testid selectors
+  // can point at installment, recommendation, or auxiliary labels and are intentionally excluded.
   var CURRENT_PRICE_SELECTORS = [
-    '.prc-box-dscntd','[class*="prc-box-dscntd"]','.prc-dsc','.prc-dscntd','.product-price-container .prc-dsc',
-    '.price-promotion-container .prc-box-dscntd','.discountedPriceBox .prc-box-dscntd',
-    '.prc-box-sllng','[class*="prc-box-sllng"]','[class*="sellingPrice"]',
-    '[class*="price-current"]','[class*="priceCurrent"]','[data-testid*="current-price"]','[data-testid*="currentPrice"]',
-    '[data-testid*="sale-price"]','[data-testid*="discounted-price"]','[data-testid*="salePrice"]',
-    '[data-sale-price]','[data-current-price]','[data-discounted-price]','[data-price]',
-    '[class*="price-box-current"]','[class*="price__current"]','[data-testid*="price"]','[itemprop="price"]'
+    '.prc-box-dscntd','[class*="prc-box-dscntd"]','.prc-dsc','.prc-dscntd',
+    '.product-price-container .prc-dsc','.price-promotion-container .prc-box-dscntd',
+    '.discountedPriceBox .prc-box-dscntd','.prc-box-sllng','[class*="prc-box-sllng"]',
+    '[class*="sellingPrice"]','[class*="price-current"]','[class*="priceCurrent"]',
+    '[data-sale-price]','[data-current-price]','[data-discounted-price]',
+    '[class*="price-box-current"]','[class*="price__current"]','[itemprop="price"]'
   ];
   var ORIGINAL_PRICE_SELECTORS = [
     '.prc-box-orgnl','[class*="prc-box-orgnl"]','.prc-orgnl','.prc-org','[class*="originalPrice"]','[class*="oldPrice"]',
@@ -50,7 +51,7 @@
   function isHidden(node) {
     var current = node;
     var depth = 0;
-    while (current && depth < 24) {
+    while (current && depth < 10) {
       try {
         if (current.hidden || current.hasAttribute('hidden') ||
             String(current.getAttribute('aria-hidden') || '').toLowerCase() === 'true') return true;
@@ -115,14 +116,14 @@
       node.hasAttribute('data-discounted-price');
     if (text && !NON_PRODUCT_CONTEXT.test(text)) {
       var parsed = amountMinor(text, semantic);
-      if (parsed != null) return {minor:parsed,text:text};
+      if (parsed != null) return {minor:parsed,text:text,node:node};
     }
     var attrs = ['content','data-sale-price','data-current-price','data-discounted-price','data-original-price','data-list-price','data-old-price','data-previous-price'];
     for (var i = 0; i < attrs.length; i++) {
       var value = String(node.getAttribute(attrs[i]) || '').trim();
       if (!value || NON_PRODUCT_CONTEXT.test(value)) continue;
       var amount = amountMinor(value, attrs[i] !== 'content' || semantic);
-      if (amount != null) return {minor:amount,text:value};
+      if (amount != null) return {minor:amount,text:value,node:node};
     }
     return null;
   }
@@ -154,8 +155,8 @@
         if (n >= 1 && n <= 100) values.add(n);
       }
     });
-    if (values.size === 0) return null;
-    return Math.max.apply(null, Array.from(values));
+    if (values.size !== 1) return null;
+    return values.values().next().value;
   }
   function badgeNodeText(node) {
     var parts = [
@@ -169,14 +170,8 @@
       var raw = node.getAttribute(attrs[i]);
       if (raw != null && String(raw).trim()) parts.push(String(raw).trim());
     }
-    try {
-      ['::before','::after'].forEach(function (pseudo) {
-        var style = window.getComputedStyle(node,pseudo);
-        var content = style && style.content ? String(style.content) : '';
-        if (content && content !== 'none' && content !== 'normal') parts.push(content.replace(/^["']|["']$/g,''));
-      });
-    } catch (_) {}
-    return parts.filter(Boolean).join(' ').replace(/\s+/g,' ').trim().slice(0,160);
+    // Avoid repeated getComputedStyle(::before/::after) calls for every text node.
+    return parts.filter(Boolean).join(' ').replace(/\\s+/g,' ').trim().slice(0,160);
   }
   function readBadge(card) {
     var explicit = [];
@@ -187,7 +182,7 @@
       if (dataKeys.some(function (key) { return card.hasAttribute && card.hasAttribute(key); }) && explicit.indexOf(card) < 0) explicit.push(card);
     } catch (_) {}
     try { explicit = explicit.concat(Array.from(card.querySelectorAll(DISCOUNT_SELECTOR))); } catch (_) {}
-    try { fallback = Array.from(card.querySelectorAll('span,small,strong,b,em,i,div,p,label,a')); } catch (_) {}
+    try { fallback = Array.from(card.querySelectorAll('span,small,strong,b,em,i')); } catch (_) {}
     var nodes = [];
     var seenNodes = new Set();
     explicit.concat(fallback).forEach(function (node) {
@@ -195,6 +190,7 @@
     });
     var best = null;
     var bestScore = -1;
+    var bestAmbiguous = false;
     function consider(rawText, semantic) {
       var text = normalizeDigits(rawText).replace(/[٪％]/g,'%').replace(/[−–—]/g,'-').replace(/\s+/g,' ').trim();
       if (!text || text.length > 180 || NON_PRODUCT_CONTEXT.test(text) || NON_DISCOUNT_CONTEXT.test(text)) return;
@@ -206,12 +202,15 @@
       if (found == null) return;
       var score = semantic ? 100 : (/%/.test(text) ? 24 : 0);
       score += text.length <= 14 ? 12 : (text.length <= 48 ? 6 : 0);
-      if (score > bestScore || (score === bestScore && found > best)) {
+      if (score > bestScore) {
         best = found;
         bestScore = score;
+        bestAmbiguous = false;
+      } else if (score === bestScore && found !== best) {
+        bestAmbiguous = true;
       }
     }
-    for (var i = 0; i < nodes.length && i < 260; i++) {
+    for (var i = 0; i < nodes.length && i < 100; i++) {
       var node = nodes[i];
       if (isHidden(node)) continue;
       var className = '';
@@ -239,7 +238,7 @@
     });
     var completeText = cardText.replace(/\s+/g,' ').trim();
     if (completeText.length <= 420 && /[%٪％]/.test(completeText)) consider(completeText,false);
-    return best;
+    return bestAmbiguous ? null : best;
   }
   function productIdFromUrl(url) {
     var match = String(url || '').match(/-p-(\d+)/i);
@@ -271,19 +270,27 @@
     var node = anchor;
     var fallback = null;
     var depth = 0;
-    // A few Trendyol layouts place the card itself on the product anchor.
-    while (node && node !== document.body && depth < 18) {
-      if (!isHidden(node)) {
+    // Run subtree product-ID checks only at known card/container boundaries instead of
+    // re-querying every ancestor. This avoids repeated large DOM scans per product.
+    while (node && node !== document.body && depth < 16) {
+      var matchesCardBoundary = false;
+      try { matchesCardBoundary = !!(node.matches && node.matches(CARD_SELECTOR)); } catch (_) {}
+      if (matchesCardBoundary) {
         var ids = uniqueProductIds(node);
-        if (ids.indexOf(expectedId) >= 0) {
-          // Keep walking upward while the subtree contains only this visible product.
-          // This includes badges rendered as siblings of the inner product-content node.
-          // Stop expanding as soon as a second visible product is part of the subtree.
-          if (ids.length === 1) fallback = node;
-        }
+        if (ids.length === 1 && ids[0] === expectedId) fallback = node;
+        else if (ids.length > 1) break;
       }
       node = node.parentElement;
       depth++;
+    }
+    if (fallback) return fallback;
+
+    // Unknown templates get a smaller bounded fallback walk.
+    node = anchor;
+    for (depth = 0; node && node !== document.body && depth < 8; depth++, node = node.parentElement) {
+      var fallbackIds = uniqueProductIds(node);
+      if (fallbackIds.length === 1 && fallbackIds[0] === expectedId) fallback = node;
+      else if (fallbackIds.length > 1) break;
     }
     return fallback;
   }
@@ -371,27 +378,32 @@
     function fallbackPriceCandidates(card) {
     var nodes = [];
     try {
-      nodes = Array.from(card.querySelectorAll('span,div,p,strong,b,del,s,[itemprop="price"],[data-sale-price],[data-current-price],[data-discounted-price]'));
+      nodes = Array.from(card.querySelectorAll('span,small,strong,b,em,div,p,[itemprop="price"],[data-sale-price],[data-current-price],[data-discounted-price]'));
     } catch (_) {}
     var found = [];
-    var seen = new Set();
-    for (var i = 0; i < nodes.length && i < 160; i++) {
+    var seen = new Map();
+    for (var i = 0; i < nodes.length && i < 100; i++) {
       var node = nodes[i];
       if (isHidden(node)) continue;
-      var text = String(node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+      var text = String(node.innerText || node.textContent || '').replace(/\\s+/g, ' ').trim();
       if (!text || text.length > 90 || NON_PRODUCT_CONTEXT.test(text)) continue;
       var className = '';
       try { className = String(node.className && node.className.baseVal || node.className || '').toLowerCase(); } catch (_) {}
       var semantic = String(node.getAttribute('itemprop') || '').toLowerCase() === 'price' ||
         node.hasAttribute('data-sale-price') || node.hasAttribute('data-current-price') ||
-        node.hasAttribute('data-discounted-price') || /(?:price|prc)/i.test(className);
+        node.hasAttribute('data-discounted-price') || /(?:price|prc|fiyat)/i.test(className);
       if (!semantic && !/(?:TL|₺)/i.test(text)) continue;
       var value = readPrice(node);
-      if (!value || seen.has(value.minor)) continue;
-      seen.add(value.minor);
-      found.push({minor:value.minor,text:value.text,node:node});
+      if (!value) continue;
+      var currentSignal = /(?:sale|selling|discount|current|dscntd|prc-box-sllng|fiyat)/i.test(className) ||
+        node.hasAttribute('data-sale-price') || node.hasAttribute('data-current-price') ||
+        node.hasAttribute('data-discounted-price');
+      var candidate = {minor:value.minor,text:value.text,node:node,semantic:semantic,currentSignal:currentSignal};
+      var previous = seen.get(value.minor);
+      if (!previous || (candidate.currentSignal && !previous.currentSignal)) seen.set(value.minor,candidate);
     }
-    return found;
+    seen.forEach(function (candidate) { found.push(candidate); });
+    return found.sort(function (a,b) { return a.minor - b.minor; });
   }
   function fallbackDiscount(card) { return readBadge(card); }
   function extractCard(anchor, expectedId, detailScope, detailUrl) {
@@ -405,18 +417,23 @@
     var original = firstPrice(card, ORIGINAL_PRICE_SELECTORS);
     var candidates = fallbackPriceCandidates(card);
     if (!current && candidates.length) {
-      // When classes change, use the lowest currency-bearing value as current; only a
-      // distinct higher value may be used as a reference and badge reconciliation still applies.
+      // When selectors change, avoid choosing the absolute minimum blindly: it can be
+      // an installment fragment. For 3+ distinct currency values choose the lower median;
+      // with the usual current+old pair, the lower value remains the current price.
       var sorted = candidates.slice().sort(function (a,b) { return a.minor - b.minor; });
-      current = {minor:sorted[0].minor,text:sorted[0].text};
+      var currentSignal = sorted.filter(function (item) { return item.currentSignal; });
+      var chosen = currentSignal.length
+        ? currentSignal[0]
+        : sorted[sorted.length >= 3 ? Math.floor((sorted.length - 1) / 2) : 0];
+      current = {minor:chosen.minor,text:chosen.text,node:chosen.node};
       if (!original && sorted.length > 1) {
         var highest = sorted[sorted.length - 1];
-        if (highest.minor > current.minor) original = {minor:highest.minor,text:highest.text};
+        if (highest.minor > current.minor) original = {minor:highest.minor,text:highest.text,node:highest.node};
       }
     } else if (current && !original && candidates.length > 1) {
       var higher = candidates.filter(function (item) { return item.minor > current.minor; })
         .sort(function (a,b) { return b.minor - a.minor; })[0];
-      if (higher) original = {minor:higher.minor,text:higher.text};
+      if (higher) original = {minor:higher.minor,text:higher.text,node:higher.node};
     }
     if (!current) return {item:null,reason:'PRICE_NOT_FOUND',diagnostic:{
       cardClass:String(card.getAttribute('class') || '').slice(0,100),
@@ -490,13 +507,6 @@
       try { imageNodes = Array.from(card.querySelectorAll('img')).slice(0,8); } catch (_) {}
       var imageGate = window.__TREND2_IMAGE_GATE_V1__;
       imageNodes.forEach(function (img) {
-        // The image gate defers loading by replacing src with a transparent placeholder.
-        // Read every safe source without releasing it or triggering network fetches.
-        try {
-          if (imageGate && typeof imageGate.getImageSources === 'function') {
-            imageGate.getImageSources(img).forEach(addImageCandidate);
-          }
-        } catch (_) {}
         ['data-zoom-image','data-original','data-src','data-lazy-src','data-image',
           'data-original-src','data-product-image','data-t2-gate-src'].forEach(function (key) {
           try { addImageCandidate(img.getAttribute(key)); } catch (_) {}
@@ -536,10 +546,19 @@
       imageUrls = imageUrls.sort(function (a,b) { return imageScore(a) - imageScore(b); }).slice(0,8);
       image = imageUrls[0] || null;
     } catch (_) {}
-    var priceContext = (current.text || '') + ' ' + (original ? original.text : '');
+    var currentPriceContext = String(current.text || '');
+    try {
+      var priceParent = current.node && current.node.parentElement;
+      var parentPriceContext = priceParent && String(priceParent.innerText || priceParent.textContent || '').replace(/\\s+/g,' ').trim();
+      if (parentPriceContext && parentPriceContext.length <= 180) currentPriceContext = parentPriceContext;
+    } catch (_) {}
+    var priceContext = currentPriceContext + ' ' + (original ? original.text : '');
     if (NON_PRODUCT_CONTEXT.test(priceContext)) return {item:null,reason:'NON_PRODUCT_PRICE_CONTEXT'};
     var diagnostic = {
       cardClass:String(card.getAttribute('class') || '').slice(0,100),
+      currentPriceText:String(current.text || '').slice(0,100),
+      referencePriceText:String(original && original.text || '').slice(0,100),
+      priceCandidates:candidates.slice(0,8).map(function (item) { return item.text; }),
       badgeText:discount,
       imageFound:!!image,
       imageSourceCount:imageUrls.length,
@@ -569,12 +588,11 @@
       listingId: productId, title: title, productUrl: productUrl.href.split('#')[0],
       currentPriceMinor: current.minor, referencePriceMinor: original ? original.minor : null,
       advertisedDiscountPercent: discount, currency: 'TRY', sellerKey: productUrl.searchParams.get('merchantId') || 'unknown',
-      variantKey: 'default', condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW',
+      variantKey: 'default', condition: 'NEW',
+      priceBasis: /sepette|sepet/i.test(currentPriceContext) ? 'CART_CONDITIONAL' : 'STANDARD_BUY_NOW',
+      priceContextText: currentPriceContext.slice(0,180),
       priceContextText: priceContext.slice(0,240), imageUrl: image, imageUrls: imageUrls, observedAt: new Date().toISOString()
     },diagnostic:diagnostic,reason:null};
-    // Keep the DOM reference internal: it is used only for image release after
-    // threshold qualification and must never enter JSON events or product payloads.
-    try { Object.defineProperty(extracted, 'card', {value:card, enumerable:false}); } catch (_) {}
     return extracted;
   }
   function delay(ms) { return new Promise(function (resolve) { setTimeout(resolve,ms); }); }
@@ -596,11 +614,12 @@
   function visibleProductAnchorCount() {
     var anchors = [];
     try { anchors = Array.from(document.querySelectorAll(PRODUCT_LINK_SELECTOR)); } catch (_) {}
-    var count = 0;
+    // Readiness only needs evidence that a Trendyol product link has mounted. Visibility
+    // checks require repeated computed-style traversal and are deferred to the actual scan.
     for (var i = 0; i < anchors.length && i < 3000; i++) {
-      if (!isHidden(anchors[i]) && allowedProductUrl(anchors[i].href || anchors[i].getAttribute('href'))) count++;
+      if (allowedProductUrl(anchors[i].href || anchors[i].getAttribute('href'))) return 1;
     }
-    return count;
+    return 0;
   }
   function sendBatch(items, state) {
     if (!items.length) return Promise.resolve({ok:true,stored:0,qualified:0,enqueued:0});
@@ -738,7 +757,7 @@
     };
   }
   async function runLoop(state) {
-    var delays = [2000,1650,1400,1200,1000,850,700,600,500,450];
+    var delays = [1700,1500,1350,1200,1100,1000,925,875,825,800];
     var stepHeight = Math.max(360,Math.min(900,Math.floor((window.innerHeight || 700) * 0.72)));
     var buffer = [];
     var bottomStable = 0;
@@ -793,30 +812,39 @@
             state.lastNewProductAt = Date.now();
             state.scanned++;
           }
-          uniqueAnchors.set(detailId,{detailScope:findProductDetailScope(detailId),productUrl:detailUrl.href});
+          state.anchorById.set(detailId,{detailScope:findProductDetailScope(detailId),productUrl:detailUrl.href});
         }
       } else {
         var anchors = [];
         try { anchors = Array.from(document.querySelectorAll(PRODUCT_LINK_SELECTOR)); } catch (_) {}
         for (var ai = 0; ai < anchors.length && ai < 1200; ai++) {
-          var candidateUrl = allowedProductUrl(anchors[ai].href || anchors[ai].getAttribute('href'));
+          var candidateAnchor = anchors[ai];
+          if (!candidateAnchor || state.knownAnchors.has(candidateAnchor)) continue;
+          if (isHidden(candidateAnchor)) continue;
+          var candidateUrl = allowedProductUrl(candidateAnchor.href || candidateAnchor.getAttribute('href'));
           var candidateId = candidateUrl ? productIdFromUrl(candidateUrl.pathname) : '';
-          if (!candidateId || isHidden(anchors[ai]) || state.completed.has(candidateId) || state.ignored.has(candidateId)) continue;
+          if (!candidateId) {
+            state.knownAnchors.add(candidateAnchor);
+            continue;
+          }
+          state.knownAnchors.add(candidateAnchor);
+          if (state.completed.has(candidateId) || state.ignored.has(candidateId)) continue;
           if (!state.discovered.has(candidateId)) {
             state.discovered.add(candidateId);
             state.discoveredAt.set(candidateId,Date.now());
             state.lastNewProductAt = Date.now();
             state.scanned++;
           }
-          if (uniqueAnchors.has(candidateId)) {
+          if (state.anchorById.has(candidateId)) {
             state.duplicateAnchors++;
-            var previous = uniqueAnchors.get(candidateId);
-            if (isHidden(previous) && !isHidden(anchors[ai])) uniqueAnchors.set(candidateId,anchors[ai]);
           } else {
-            uniqueAnchors.set(candidateId,anchors[ai]);
+            state.anchorById.set(candidateId,candidateAnchor);
           }
         }
       }
+      state.anchorById.forEach(function (anchor,id) {
+        if (!state.completed.has(id) && !state.ignored.has(id)) uniqueAnchors.set(id,anchor);
+      });
       var processedThisStep = 0;
       var entries = Array.from(uniqueAnchors.entries());
       for (var i = 0; i < entries.length && state.running && !state.paused; i++) {
@@ -836,6 +864,7 @@
           : (state.productDetailMode ? extractCard(null,id,null,location.href) : extractCard(anchor,id));
         if (result && result.item) {
           state.completed.add(id);
+          state.anchorById.delete(id);
           state.extracted++;
           if (result.item.advertisedDiscountPercent == null || result.item.referencePriceMinor == null) state.discountUnknown++;
           var badgePercent = result.item.advertisedDiscountPercent;
@@ -844,6 +873,14 @@
             result.item.referencePriceMinor > result.item.currentPriceMinor)
             ? ((result.item.referencePriceMinor - result.item.currentPriceMinor) / result.item.referencePriceMinor) * 100
             : null;
+          // A promotional percentage that conflicts with the extracted price pair is not
+          // trusted. Fall back to the arithmetic value instead of saving a false 98% deal.
+          var badgePriceMismatch = badgePercent != null && pairPercent != null &&
+            Math.abs(badgePercent - pairPercent) > 1;
+          if (badgePriceMismatch) {
+            result.item.advertisedDiscountPercent = null;
+            badgePercent = null;
+          }
           var filterPercent = badgePercent != null ? badgePercent : pairPercent;
           var thresholdPassed = !state.applyDiscountThreshold || state.minimumDiscountPercent <= 0 ||
             (filterPercent != null && filterPercent >= state.minimumDiscountPercent);
@@ -851,19 +888,13 @@
             listingId:id,currentPriceMinor:result.item.currentPriceMinor,
             referencePriceMinor:result.item.referencePriceMinor,
             advertisedDiscountPercent:badgePercent,calculatedDiscountPercent:pairPercent,
-            thresholdMetric:filterPercent,thresholdPassed:thresholdPassed,
+            badgePriceMismatch:badgePriceMismatch,thresholdMetric:filterPercent,thresholdPassed:thresholdPassed,
             referencePricePresent:Number.isSafeInteger(result.item.referencePriceMinor),
             badgePresent:badgePercent != null,
             imageFound:!!result.item.imageUrl,imageSourceCount:(result.item.imageUrls || []).length,
             imageSourceHost:result.item.imageUrl ? (new URL(result.item.imageUrl).hostname.toLowerCase()) : '',
             diagnostic:result.diagnostic || null
           });
-          if (thresholdPassed && state.imageAfterMatch) {
-            try {
-              var imageGate = window.__TREND2_IMAGE_GATE_V1__;
-              if (imageGate && typeof imageGate.releaseCard === 'function') imageGate.releaseCard(result.card,1);
-            } catch (_) {}
-          }
           if (state.applyDiscountThreshold && state.minimumDiscountPercent > 0 && filterPercent == null) {
             state.discountUnknownFiltered++;
           } else if (state.applyDiscountThreshold && state.minimumDiscountPercent > 0 && filterPercent < state.minimumDiscountPercent) {
@@ -887,6 +918,7 @@
             else if (reason === 'PRICE_NOT_FOUND') state.priceNotFound++;
             else state.otherRejected++;
             state.ignored.add(id);
+            state.anchorById.delete(id);
             state.unresolved.set(id,reason);
             var sample = {listingId:id,reason:reason,attempts:attemptNo,
               url:String((anchor && anchor.productUrl) || (anchor && anchor.href) ||
@@ -901,6 +933,8 @@
             event('card-rejected',sample);
           }
         }
+        // Yield regularly so WebView can draw and respond while large cards batches are parsed.
+        if (processedThisStep > 0 && processedThisStep % 8 === 0) await delay(24);
 
         if (buffer.length >= 10 && !(await flushBuffer(buffer,state))) break;
       }
@@ -974,7 +1008,7 @@
       startedAt:Date.now(),lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,
       minimumDiscountPercent:normalizeDiscountPercent(config.minimumDiscountPercent),
       applyDiscountThreshold:config.applyDiscountThreshold !== false,imageAfterMatch:config.imageAfterMatch !== false,thresholdMatched:0,belowThreshold:0,discountUnknownFiltered:0,
-      discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
+      discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),anchorById:new Map(),knownAnchors:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
     document.addEventListener('visibilitychange',onVisibilityChange);
     event('started',{sessionId:run.sessionId,speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
