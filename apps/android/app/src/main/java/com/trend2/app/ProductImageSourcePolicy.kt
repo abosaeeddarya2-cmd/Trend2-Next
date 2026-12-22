@@ -8,7 +8,7 @@ import kotlin.math.abs
  * the size used by the offers card before falling back to the original full-size asset.
  */
 internal object ProductImageSourcePolicy {
-    private const val TARGET_WIDTH = 640
+    private const val TARGET_WIDTH = 900
 
     fun normalize(raw: String?): String? {
         val value = raw?.trim().orEmpty()
