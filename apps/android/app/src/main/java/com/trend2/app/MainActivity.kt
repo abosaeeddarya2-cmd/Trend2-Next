@@ -461,6 +461,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var autoScanAfterNavigation by remember { mutableStateOf(false) }
     var autoScanStartInFlight by remember { mutableStateOf(false) }
     var autoStartLocalEngineAfterNavigation by remember { mutableStateOf(false) }
+    var autoAdvanceLocalEngineCycle by remember { mutableStateOf(false) }
     var autoScanGeneration by remember { mutableIntStateOf(0) }
     var linkCursorMessage by remember { mutableStateOf("مؤشر الروابط المحفوظة: لم يبدأ بعد.") }
     var linkCursorBusy by remember { mutableStateOf(false) }
@@ -822,26 +823,39 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
 
     fun startSavedLinkCycle() {
         if (linkCursorBusy || scannerBusy || autoScanAfterNavigation || autoScanStartInFlight) return
+        val targetStoreId = selectedStore.id
+        val isTrendyol = targetStoreId == "trendyol"
+        val isLocalEngine = StoreEngineRegistry.isLocalCaptureOnly(targetStoreId)
+        if (!isTrendyol && !isLocalEngine) {
+            scannerMessage = "لا يوجد محرك فحص معتمد لهذا المتجر حتى الآن."
+            return
+        }
         beginNewProductScanEpoch()
         scope.launch {
             linkCursorBusy = true
             try {
-                require(selectedStore.id == "trendyol") { "SCANNER_STORE_NOT_SUPPORTED" }
-                val cursor = advanceSavedSearchLink(selectedStore.id, "")
+                require(isTrendyol || storeEngineScripts[targetStoreId].isNullOrBlank().not()) {
+                    "STORE_ENGINE_SCRIPT_NOT_READY"
+                }
+                val cursor = advanceSavedSearchLink(targetStoreId, "")
                 val target = cursor.optString("url")
                 require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
-                autoScanAfterNavigation = true
+                autoScanAfterNavigation = isTrendyol
+                autoStartLocalEngineAfterNavigation = isLocalEngine
+                autoAdvanceLocalEngineCycle = isLocalEngine
                 autoScanStartInFlight = false
                 scannerMessage = "جارٍ فتح الرابط المحفوظ " + cursor.optInt("position") +
-                    " من " + cursor.optInt("total") + " لبدء الفحص تلقائيًا…"
+                    " من " + cursor.optInt("total") + " لبدء محرك " + selectedStore.name + "…"
                 linkCursorMessage = scannerMessage
                 withContext(Dispatchers.Main.immediate) {
                     require(webView != null) { "WEBVIEW_NOT_READY" }
                     webView?.loadUrl(target)
-                    armAutoScanWatchdog()
+                    if (isTrendyol) armAutoScanWatchdog()
                 }
             } catch (error: Exception) {
                 autoScanAfterNavigation = false
+                autoStartLocalEngineAfterNavigation = false
+                autoAdvanceLocalEngineCycle = false
                 linkCursorMessage = "تعذر بدء دورة الروابط: " + (error.message ?: "خطأ")
                 scannerMessage = linkCursorMessage
             } finally {
@@ -1863,7 +1877,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         Text("يفحص الصفحة المفتوحة داخل WebView على الهاتف فقط. الخادم لا يفتح المتجر ولا يشغّل متصفحًا؛ بل يتحقق من البيانات ويحفظها ويرسل التنبيهات.", color = Muted, style = MaterialTheme.typography.bodySmall)
                                         Button(
                                             onClick = { startSavedLinkCycle() },
-                                            enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight && selectedStore.id == "trendyol",
+                                            enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight &&
+                                        (selectedStore.id == "trendyol" || StoreEngineRegistry.isLocalCaptureOnly(selectedStore.id)),
                                             modifier = Modifier.fillMaxWidth()
                                         ) { Text(if (linkCursorBusy) "جارٍ فتح الرابط المحفوظ…" else "بدء دورة الروابط المحفوظة") }
                                         Button(onClick = {
@@ -2017,7 +2032,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight && selectedStore.id == "trendyol",
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text(if (linkCursorBusy) "جارٍ فتح الرابط المحفوظ…" else "بدء دورة الروابط المحفوظة") }
-                                Text("يتعرف التطبيق على نطاق الرابط ويحفظه للمتجر الصحيح. Trendyol يستخدم محركه المعتاد؛ المحركات الأخرى مستقلة وتحفظ محليًا فقط حتى اعتماد مصادرها.",
+                                Text("يتعرف التطبيق على نطاق الرابط ويحفظه للمتجر الصحيح. دورة Trendyol تستخدم محركها المعتاد؛ المتاجر الأخرى تستخدم محركات مستقلة بحفظ محلي فقط حتى اعتماد مصادرها.",
                                     color = Muted, style = MaterialTheme.typography.labelSmall)
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(enabled = !linkCursorBusy, onClick = {
