@@ -3762,6 +3762,7 @@ private fun loadBrowserLogs(context: Context): List<String> = try {
     val raw = context.getSharedPreferences("trend2_browser_state", 0).getString("browser_events", "[]") ?: "[]"
     val array = org.json.JSONArray(raw)
     (0 until array.length()).mapNotNull { array.optString(it).takeIf { value -> value.isNotBlank() } }
+        .filterNot(::shouldIgnoreExpectedWebViewNoise)
 } catch (_: Exception) { emptyList() }
 
 private fun saveBrowserLog(context: Context, current: List<String>, message: String?): List<String> {
@@ -3860,7 +3861,7 @@ private fun buildDiagnosticExport(
         .put("appVersionName", packageInfo?.versionName.orEmpty())
         .put("appVersionCode", versionCode)
         .put("pageUrl", pageUrl.take(500))
-        .put("browserApplicationEvents", org.json.JSONArray(browserLogs))
+        .put("browserApplicationEvents", org.json.JSONArray(browserLogs.filterNot(::shouldIgnoreExpectedWebViewNoise)))
         .put("scannerEvents", structuredEvents)
         .put("imageLoadDiagnostics", org.json.JSONArray(imageLoadEvents))
         .toString(2)
@@ -3944,7 +3945,11 @@ private fun BrowserLogsSheet(
 ) {
     val showingErrors = mode == "errors"
     val externalRetailerNotes = logs.filter(::isNonCriticalRetailerConsoleLine)
-    val visibleLogs = logs.filter { !isNonCriticalRetailerConsoleLine(it) && isDiagnosticErrorLine(it) == showingErrors }
+        .filterNot(::shouldIgnoreExpectedWebViewNoise)
+    val visibleLogs = logs.filter {
+        !isNonCriticalRetailerConsoleLine(it) && !shouldIgnoreExpectedWebViewNoise(it) &&
+            isDiagnosticErrorLine(it) == showingErrors
+    }
     val visibleScannerEvents = scannerEvents.filter { isScannerDiagnosticError(it) == showingErrors }
     Column(
         Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(18.dp),
