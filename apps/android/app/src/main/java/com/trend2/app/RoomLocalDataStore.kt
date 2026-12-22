@@ -731,6 +731,8 @@ internal class RoomLocalDataStore(context: Context) {
                 .put("latestConfirmed", row.syncState == "synced")
                 .put("localPending", row.syncState == "pending")
                 .put("localRejected", row.syncState == "rejected").put("rejectionReason", row.rejectionReason)
+                .put("localOnly", raw.optBoolean("localOnly", false))
+                .put("sourceApprovalState", raw.optString("sourceApprovalState"))
                 .put("url", row.productUrl)
                 .put("imageUrl", row.imageUrl.ifBlank { raw.optString("image_url") })
                 .put("imageUrls", raw.optJSONArray("imageUrls") ?: raw.optJSONArray("images") ?: JSONArray())
