@@ -3,7 +3,7 @@ const DISALLOWED_CONTEXT = /coupon|voucher|shipping|delivery|installment|monthly
 const CURRENCY_AMOUNT_PATTERN = '(?:\\d{1,3}(?:[.,\\s]\\d{3})+|\\d+)(?:[.,]\\d{1,2})?';
 
 function parseCurrencyMinor(raw) {
-  const compact = String(raw ?? '').replace(/\\s+/g, '');
+  const compact = String(raw ?? '').replace(/\s+/g, '');
   if (!compact) return null;
   const comma = compact.lastIndexOf(',');
   const dot = compact.lastIndexOf('.');
@@ -19,16 +19,16 @@ function parseCurrencyMinor(raw) {
     fraction = compact.slice(index + 1).padEnd(2, '0').slice(0, 2);
   }
   whole = whole.replace(/[.,]/g, '');
-  if (!/^\\d+$/.test(whole) || !/^\\d{2}$/.test(fraction)) return null;
+  if (!/^\d+$/.test(whole) || !/^\d{2}$/.test(fraction)) return null;
   const minor = Number(whole) * 100 + Number(fraction);
   return Number.isSafeInteger(minor) && minor > 0 ? minor : null;
 }
 
 function currencyAmountsInContext(value) {
-  const text = String(value ?? '').replace(/\\s+/g, ' ').trim();
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
   if (!text || text.length > 500) return [];
-  const pattern = new RegExp('(?:₺\\\\s*(' + CURRENCY_AMOUNT_PATTERN + ')|(' +
-    CURRENCY_AMOUNT_PATTERN + ')\\\\s*(?:TL|TRY|₺)(?![A-Za-z]))', 'gi');
+  const pattern = new RegExp('(?:₺\\s*(' + CURRENCY_AMOUNT_PATTERN + ')|(' +
+    CURRENCY_AMOUNT_PATTERN + ')\\s*(?:TL|TRY|₺)(?![A-Za-z]))', 'gi');
   const amounts = [];
   let match;
   while ((match = pattern.exec(text)) !== null) {
@@ -52,7 +52,7 @@ export function validatePriceEvidence(raw) {
     /[%٪％]/.test(priceContext);
   if (cartDiscountContext) {
     const currencyAmounts = currencyAmountsInContext(priceContext);
-    const hasCurrencyMarker = /(?:₺|\\bTL\\b|\\bTRY\\b)/i.test(priceContext);
+    const hasCurrencyMarker = /(?:₺|\bTL\b|\bTRY\b)/i.test(priceContext);
     if (!hasCurrencyMarker || currencyAmounts.length === 0) {
       errors.push('CART_DISCOUNT_CONTEXT_MISSING_CURRENCY_PRICE');
     } else if (!currencyAmounts.includes(raw.currentPriceMinor)) {
