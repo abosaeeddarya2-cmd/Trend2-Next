@@ -1378,7 +1378,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     scannerMessage = "اكتملت دورة $storeName؛ استراحة $interval دقيقة قبل الدورة التالية."
                                                     recordBrowserEvent(scannerMessage)
                                                     delay(interval * 60_000L)
-                                                    beginNewProductScanEpoch()
+                                                    if (!autoAdvanceLocalEngineCycle) return@launch
                                                 }
                                                 val target = cursor.optString("url")
                                                 require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
@@ -1697,6 +1697,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         }
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                if (autoAdvanceLocalEngineCycle && !autoStartLocalEngineAfterNavigation && !scannerBusy) {
+                                    // A navigation not started by the local cycle cancels its pending continuation.
+                                    autoAdvanceLocalEngineCycle = false
+                                }
                                 if (scannerBusy) {
                                     view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('PAGE_NAVIGATED'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
                                     scannerBusy = false
@@ -1970,11 +1974,12 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         }
                                         OutlinedButton(onClick = {
                                             webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('USER_STOP'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
+                                            if (linkCursorBusy && autoAdvanceLocalEngineCycle) webView?.stopLoading()
                                             scannerBusy = false; scannerPaused=false
                                             autoStartLocalEngineAfterNavigation = false
                                             autoAdvanceLocalEngineCycle = false
                                             scannerMessage = "تم إرسال أمر الإيقاف."
-                                        }, enabled = scannerBusy, modifier = Modifier.fillMaxWidth()) { Text("إيقاف Hunter") }
+                                        }, enabled = scannerBusy || autoAdvanceLocalEngineCycle, modifier = Modifier.fillMaxWidth()) { Text("إيقاف Hunter") }
                                         Text(scannerMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                         Text("المتجر الحالي: " + selectedStore.name + " · فحص مرئي يدوي فقط · بلا حد ثابت لعدد المنتجات · حد التمرير والوقت فقط", color = Muted, style = MaterialTheme.typography.labelSmall)
                                         Text("جاهزية التشغيل المجدول فقط: " + readinessArabic(selectedStore.readiness), color = Muted, style = MaterialTheme.typography.labelSmall)
@@ -2075,7 +2080,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 }
                                 Button(
                                     onClick = { startSavedLinkCycle() },
-                                    enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight && selectedStore.id == "trendyol",
+                                    enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight &&
+                                        (selectedStore.id == "trendyol" || StoreEngineRegistry.isLocalCaptureOnly(selectedStore.id)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text(if (linkCursorBusy) "جارٍ فتح الرابط المحفوظ…" else "بدء دورة الروابط المحفوظة") }
                                 Text("يتعرف التطبيق على نطاق الرابط ويحفظه للمتجر الصحيح. دورة Trendyol تستخدم محركها المعتاد؛ المتاجر الأخرى تستخدم محركات مستقلة بحفظ محلي فقط حتى اعتماد مصادرها.",
