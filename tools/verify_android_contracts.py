@@ -140,7 +140,7 @@ checks = {
     "panel_width_can_shrink_below_legacy_minimum": 'getFloat("widthDp", 320f).coerceIn(190f, 420f)' in source and "minPanelWidthDp = 190f" in source,
     "overlay_panel_has_fixed_persisted_width_and_height": ".width(effectivePanelWidth)" in source and ".height(if (expanded) effectivePanelHeight else 68.dp)" in source and 'putFloat("heightDp", panelHeightDp)' in source,
     "overlay_panel_content_remains_scrollable_inside_resized_bounds": "verticalScroll(rememberScrollState())" in source and 'putFloat("widthDp", panelWidth)' in source,
-    "panel_has_bounded_drag_handle": '"⠿"' in source and "detectDragGestures" in source and 'putFloat("leftDp",panelLeftDp)' in source and 'putFloat("topDp",panelTopDp)' in source,
+    "panel_has_bounded_drag_handle": '"⠿"' in source and "detectDragGestures" in source and 'putFloat("leftDp", panelLeftDp)' in source and 'putFloat("topDp", panelTopDp)' in source and "modifier = Modifier.align(Alignment.TopCenter)" in source,
     "panel_font_scale_remains_readable_when_width_is_reduced": "LocalDensity provides Density(density.density * panelUiScale, fontScale = density.fontScale * 0.90f)" in source and "fontScale = density.fontScale * 0.74f" not in source,
     "panel_resizes_from_all_four_corners": all(name in source for name in ("PanelResizeCorner.TOP_START", "PanelResizeCorner.TOP_END", "PanelResizeCorner.BOTTOM_START", "PanelResizeCorner.BOTTOM_END")),
     "panel_options_use_compact_spacing_and_padding": "verticalArrangement = Arrangement.spacedBy(5.dp)" in source and "start = 9.dp" in source and "Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp))" in source,
