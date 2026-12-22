@@ -18,6 +18,9 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
 
 internal data class ProductImageLoadResult(
     val bitmap: Bitmap?,
@@ -25,6 +28,42 @@ internal data class ProductImageLoadResult(
     val sourceHost: String? = null,
     val attemptedSources: Int = 0
 )
+
+/**
+ * Return a positive power-of-two sample size without integer overflow.
+ *
+ * The old implementation doubled BitmapFactory.Options.inSampleSize in a loop and
+ * divided by it on every pass. A malformed/extreme image dimension could overflow the
+ * Int to zero, causing the ArithmeticException seen in 0.2.8 diagnostics.
+ */
+internal fun calculateSafeProductImageSampleSize(
+    width: Int,
+    height: Int,
+    targetMaxDimension: Int = 960,
+    maxPixels: Long = 900_000L
+): Int? {
+    if (width <= 0 || height <= 0 || targetMaxDimension <= 0 || maxPixels <= 0L) return null
+    val sourceWidth = width.toLong()
+    val sourceHeight = height.toLong()
+
+    fun ceilDiv(value: Long, divisor: Long): Long =
+        value / divisor + if (value % divisor == 0L) 0L else 1L
+
+    var sample = 1L
+    while (true) {
+        val sampledWidth = ceilDiv(sourceWidth, sample)
+        val sampledHeight = ceilDiv(sourceHeight, sample)
+        // Each value is <= Int.MAX_VALUE, so their product is safely within Long.
+        val sampledPixels = sampledWidth * sampledHeight
+        if (max(sampledWidth, sampledHeight) <= targetMaxDimension.toLong() &&
+            sampledPixels <= maxPixels
+        ) return sample.toInt()
+
+        // More than enough for any Android Bitmap dimension; fail closed rather than overflow.
+        if (sample >= (1L shl 30)) return null
+        sample *= 2L
+    }
+}
 
 /** Classifies the underlying failure without exposing image URLs or seller data. */
 internal fun classifyProductImageFailure(stage: String, error: Throwable): String {
@@ -41,7 +80,11 @@ internal fun classifyProductImageFailure(stage: String, error: Throwable): Strin
         else -> "OTHER_" + root.javaClass.simpleName.uppercase(Locale.US)
             .replace(Regex("[^A-Z0-9_]"), "").take(32)
     }
-    return "NETWORK_" + stage.uppercase(Locale.US) + "_" + kind
+    return if (stage.equals("DECODE", ignoreCase = true)) {
+        "DECODE_$kind"
+    } else {
+        "NETWORK_" + stage.uppercase(Locale.US) + "_" + kind
+    }
 }
 
 /** One guarded image loader shared by Compose cards, launcher widgets and notifications. */
@@ -49,6 +92,7 @@ internal object Trend2ProductImages {
     private const val MAX_BYTES = 8 * 1024 * 1024
     private const val MAX_REDIRECTS = 5
     private const val TARGET_MAX_DIMENSION = 960
+    private const val MAX_DECODED_PIXELS = 900_000L
     private const val MAX_CONCURRENT_DOWNLOADS = 4
     private val imageLoadPermits = Semaphore(MAX_CONCURRENT_DOWNLOADS, true)
     private val httpClient: OkHttpClient by lazy {
@@ -191,35 +235,56 @@ internal object Trend2ProductImages {
         return ProductImageLoadResult(null, "REDIRECT_LIMIT", current.host)
     }
 
+    /**
+     * Prefer ImageDecoder (Android 9+) for WebP/AVIF and modern CDN variants.
+     * If it rejects a file, fall back to BitmapFactory with a bounded, overflow-safe
+     * inSampleSize calculation. Decoder failures are never mislabeled as network errors.
+     */
     private fun decodeImage(bytes: ByteArray, contentType: String): Bitmap? {
-        if (contentType == "image/avif" && Build.VERSION.SDK_INT >= 31) {
-            return runCatching {
-                val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
-                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                    val scale = minOf(
-                        1.0,
-                        TARGET_MAX_DIMENSION.toDouble() / maxOf(info.size.width, info.size.height).coerceAtLeast(1)
-                    )
-                    decoder.setTargetSize(
-                        (info.size.width * scale).toInt().coerceAtLeast(1),
-                        (info.size.height * scale).toInt().coerceAtLeast(1)
-                    )
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                }
-            }.getOrNull()
+        if (Build.VERSION.SDK_INT >= 28) {
+            val modern = try {
+                decodeWithImageDecoder(bytes)
+            } catch (_: Exception) {
+                null
+            }
+            if (modern != null) return modern
         }
+        if (contentType == "image/avif" && Build.VERSION.SDK_INT < 31) return null
+        return decodeWithBitmapFactory(bytes)
+    }
 
+    private fun decodeWithImageDecoder(bytes: ByteArray): Bitmap? {
+        val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val width = info.size.width
+            val height = info.size.height
+            require(width > 0 && height > 0) { "INVALID_IMAGE_DIMENSIONS" }
+            val sourcePixels = width.toLong() * height.toLong()
+            val dimensionScale = TARGET_MAX_DIMENSION.toDouble() / max(width, height).toDouble()
+            val pixelScale = sqrt(MAX_DECODED_PIXELS.toDouble() / sourcePixels.toDouble())
+            val scale = min(1.0, min(dimensionScale, pixelScale))
+            decoder.setTargetSize(
+                (width * scale).toInt().coerceIn(1, TARGET_MAX_DIMENSION),
+                (height * scale).toInt().coerceIn(1, TARGET_MAX_DIMENSION)
+            )
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+    }
+
+    private fun decodeWithBitmapFactory(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sampleSize = calculateSafeProductImageSampleSize(
+            bounds.outWidth,
+            bounds.outHeight,
+            TARGET_MAX_DIMENSION,
+            MAX_DECODED_PIXELS
+        ) ?: return null
+
         val options = BitmapFactory.Options().apply {
+            inJustDecodeBounds = false
             inPreferredConfig = Bitmap.Config.RGB_565
-            while (bounds.outWidth / inSampleSize > TARGET_MAX_DIMENSION ||
-                bounds.outHeight / inSampleSize > TARGET_MAX_DIMENSION ||
-                (bounds.outWidth.toLong() / inSampleSize) * (bounds.outHeight.toLong() / inSampleSize) > 900_000L
-            ) {
-                inSampleSize *= 2
-            }
+            inSampleSize = sampleSize
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
