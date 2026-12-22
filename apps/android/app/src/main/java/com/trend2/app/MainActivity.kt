@@ -79,7 +79,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.input.pointer.calculateZoom
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -2218,15 +2217,32 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 awaitFirstDown(requireUnconsumed = false)
                                                 do {
                                                     val event = awaitPointerEvent()
-                                                    if (event.changes.count { it.pressed } >= 2) {
-                                                        val gestureZoom = event.calculateZoom()
+                                                    val pressedChanges = event.changes.filter { it.pressed }
+                                                    if (pressedChanges.size >= 2) {
+                                                        // Calculate pinch scale from the average distance of the active
+                                                        // pointers to their centroid; one-finger scrolling is untouched.
+                                                        val previousCenterX = pressedChanges.map { it.previousPosition.x }.average().toFloat()
+                                                        val previousCenterY = pressedChanges.map { it.previousPosition.y }.average().toFloat()
+                                                        val currentCenterX = pressedChanges.map { it.position.x }.average().toFloat()
+                                                        val currentCenterY = pressedChanges.map { it.position.y }.average().toFloat()
+                                                        val previousSpan = pressedChanges.map { change ->
+                                                            val dx = change.previousPosition.x - previousCenterX
+                                                            val dy = change.previousPosition.y - previousCenterY
+                                                            kotlin.math.sqrt(dx * dx + dy * dy)
+                                                        }.average().toFloat()
+                                                        val currentSpan = pressedChanges.map { change ->
+                                                            val dx = change.position.x - currentCenterX
+                                                            val dy = change.position.y - currentCenterY
+                                                            kotlin.math.sqrt(dx * dx + dy * dy)
+                                                        }.average().toFloat()
+                                                        val gestureZoom = if (previousSpan > 0.1f) currentSpan / previousSpan else 1f
                                                         if (gestureZoom.isFinite() && kotlin.math.abs(gestureZoom - 1f) > 0.001f) {
                                                             val nextZoom = (currentOffersListZoom * gestureZoom).coerceIn(0.75f, 1.50f)
                                                             if (kotlin.math.abs(nextZoom - currentOffersListZoom) > 0.001f) {
                                                                 offersListZoom = nextZoom
                                                                 offersUiPrefs.edit().putFloat("list_zoom", nextZoom).apply()
                                                             }
-                                                            event.changes.forEach { it.consume() }
+                                                            pressedChanges.forEach { it.consume() }
                                                         }
                                                     }
                                                 } while (event.changes.any { it.pressed })
