@@ -1288,7 +1288,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 val localRows = withContext(Dispatchers.IO) {
                                     loadLocalPendingListings(context, storeId, 0)
                                 }
-                                val merged = mergePersonalProductSources(cached, remoteListings, localRows)
+                                val sameStoreRows = remoteListings.filter { it.optString("storeId", storeId) == storeId }
+                                val merged = mergePersonalProductSources(cached, sameStoreRows, localRows)
                                 remoteListings = if (personalProductsMode == "new" && productLibraryNewSinceMillis > 0L) {
                                     filterNewPersonalProducts(merged, productLibraryNewSinceMillis)
                                 } else merged
@@ -1814,6 +1815,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     navigationError = "تعذر تحميل الصفحة: ${error?.description ?: "خطأ اتصال"}"
                                     if (scannerBusy) {
                                         view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('MAIN_FRAME_LOAD_ERROR'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
+                                        autoStartLocalEngineAfterNavigation = false
+                                        autoAdvanceLocalEngineCycle = false
                                         scannerBusy = false
                                         autoScanAfterNavigation = false
                                         autoScanStartInFlight = false
@@ -2642,7 +2645,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             Text("تاريخ الاكتشاف: " + if (discovered.isBlank()) "غير متاح" else discovered, color = Muted, style = MaterialTheme.typography.labelSmall)
                                             Text("آخر تحديث للسعر: " + if (lastObserved.isBlank()) item.optString("observedAt", "غير متاح") else lastObserved, color = Muted, style = MaterialTheme.typography.labelSmall)
                                             Text(when {
-                                                item.optBoolean("localOnly", false) -> "محفوظ على الهاتف فقط · ينتظر اعتماد مصدر " + item.optString("sourceApprovalState", "المتجر")
+                                                item.optBoolean("localOnly", false) -> "محفوظ على الهاتف فقط · محرك تجريبي بانتظار اعتماد مصدر المتجر"
                                                 item.optBoolean("localRejected", false) -> "محفوظ محليًا · رفض الخادم: " + item.optString("rejectionReason", "غير معروف")
                                                 item.optBoolean("localPending", false) -> "نتيجة محلية بانتظار التحقق والمزامنة"
                                                 item.optBoolean("latestConfirmed", false) -> "سعر مؤكد · دورة تنبيه " + item.optInt("alertCycleNumber", 0) + " · " + item.optString("alertCyclePhase", "غير مسلحة")
