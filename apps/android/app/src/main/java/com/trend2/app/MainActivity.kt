@@ -800,7 +800,6 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         val safeOptions = JSONObject.quote(options.toString())
         scannerBusy = true
         scannerPaused = false
-        beginNewProductScanEpoch()
         scannerMessage = "جارٍ بدء محرك ${selectedStore.name}؛ يحفظ النتائج على الهاتف فقط."
         view.evaluateJavascript(script) {
             view.post {
@@ -1697,6 +1696,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 if (scannerBusy) {
                                     view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('PAGE_NAVIGATED'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
                                     scannerBusy = false
+                                    autoStartLocalEngineAfterNavigation = false
+                                    autoAdvanceLocalEngineCycle = false
                                     scannerMessage = "توقف الفحص بسبب الانتقال إلى صفحة أخرى."
                                 }
                                 loading = true
@@ -1768,7 +1769,6 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     val safeOptions = JSONObject.quote(JSONObject().put("maxScrollSteps", 40).put("maxDurationMs", 360000).toString())
                                                     view?.postDelayed({
                                                         scannerBusy = true
-                                                        beginNewProductScanEpoch()
                                                         view?.evaluateJavascript(
                                                             "window.Trend2StoreEngine ? window.Trend2StoreEngine.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'STORE_ENGINE_NOT_INJECTED'}"
                                                         ) { raw ->
@@ -1967,6 +1967,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         OutlinedButton(onClick = {
                                             webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('USER_STOP'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
                                             scannerBusy = false; scannerPaused=false
+                                            autoStartLocalEngineAfterNavigation = false
+                                            autoAdvanceLocalEngineCycle = false
                                             scannerMessage = "تم إرسال أمر الإيقاف."
                                         }, enabled = scannerBusy, modifier = Modifier.fillMaxWidth()) { Text("إيقاف Hunter") }
                                         Text(scannerMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
