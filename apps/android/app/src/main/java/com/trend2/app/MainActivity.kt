@@ -39,8 +39,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -556,9 +554,6 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         }.toMap()
     }
     val pendingStoreScannerUploads = remember { AtomicInteger(0) }
-    val imageGateScript = remember(context) {
-        runCatching { context.assets.open("scanner/image-gate.js").bufferedReader().use { it.readText() } }.getOrDefault("")
-    }
     val browserConsoleDeduper = remember { BrowserConsoleDeduper() }
     val pendingScannerUploads = remember { AtomicInteger(0) }
     fun recordBrowserEvent(message: String) {
@@ -1725,6 +1720,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        // Keep product image URLs in the DOM for the scanner, but do not
+                        // download/render retailer images inside WebView. Offer thumbnails
+                        // are fetched separately by Trend2ProductImages for the control panel.
+                        settings.loadsImagesAutomatically = false
+                        settings.blockNetworkImage = true
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
                         settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -1736,16 +1736,6 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = false
                         settings.userAgentString = if (desktopMode) desktopUserAgent(ctx) else WebSettings.getDefaultUserAgent(ctx)
-                        if (imageGateScript.isNotBlank() &&
-                            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                            runCatching {
-                                WebViewCompat.addDocumentStartJavaScript(
-                                    this,
-                                    imageGateScript,
-                                    setOf("https://www.trendyol.com", "https://trendyol.com")
-                                )
-                            }.onFailure { recordBrowserEvent("تعذر تفعيل تأجيل صور المنتجات: " + (it.message ?: "DOCUMENT_START_SCRIPT_UNAVAILABLE")) }
-                        }
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 // A new main-frame navigation gets one engine injection. Repeated
