@@ -70,7 +70,7 @@
     // Visible page text is a price only when it carries an explicit currency marker.
     // Do not treat a naked number such as the 80 in "%80 İndirim" as 80 TL.
     var numberPattern = '(?:\\d{1,3}(?:[.,\\s]\\d{3})+|\\d+)(?:[.,]\\d{1,2})?';
-    var pattern = new RegExp('(?:₺\\s*(' + numberPattern + ')|(' + numberPattern + ')\\s*(?:TL|₺|TRY|Türk\\\\s*Lirası)(?![A-Za-z]))','gi');
+    var pattern = new RegExp('(?:₺\\s*(' + numberPattern + ')|(' + numberPattern + ')\\s*(?:TL|₺|TRY)(?![A-Za-z]))','gi');
     var matches = [];
     var match;
     while ((match = pattern.exec(source)) !== null) matches.push({start:match.index,end:pattern.lastIndex,text:match[1] || match[2]});
