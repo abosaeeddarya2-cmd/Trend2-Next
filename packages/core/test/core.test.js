@@ -126,7 +126,7 @@ test('evidence validation rejects invalid price context and image URL schemes', 
   };
   assert.equal(validatePriceEvidence(cartPrice).ok, true);
   assert.equal(validatePriceEvidence({ ...cartPrice, currentPriceMinor: 8000 }).ok, false);
-  assert.equal(validatePriceEvidence({ ...cartPrice, priceContextText: 'Sepette %80 İndirim' }).ok, false);
+  assert.equal(validatePriceEvidence({ ...cartPrice, priceLabelContextText: 'Sepette %80 İndirim' }).ok, false);
   assert.equal(validatePriceEvidence({ ...base, imageUrl: 'http://127.0.0.1/secret' }).ok, false);
 });
 
