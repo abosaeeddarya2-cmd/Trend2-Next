@@ -388,6 +388,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         mutableFloatStateOf(offersUiPrefs.getFloat("list_zoom", 1f).coerceIn(0.75f, 1.50f))
     }
     val currentOffersListZoom by rememberUpdatedState(offersListZoom)
+    var selectedDiscountBand by remember(context) {
+        mutableStateOf(offersUiPrefs.getString("discount_band", "ALL")
+            ?.takeIf { saved -> PERSONAL_PRODUCT_DISCOUNT_BANDS.any { it.id == saved } } ?: "ALL")
+    }
     var productLibraryNewSinceMillis by remember {
         mutableStateOf(context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
             .getLong("new_since_millis", 0L))
@@ -1357,6 +1361,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Navy)) {
             val viewportWidth = maxWidth
             val viewportHeight = maxHeight
+            val browserChromeHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
             val minPanelWidthDp = 190f
             val minPanelHeightDp = 220f
             val maxPanelWidthDp = 420f
@@ -1424,7 +1429,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
 
             key(webViewGeneration) {
             AndroidView(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().padding(top = browserChromeHeight),
                 factory = { ctx ->
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
@@ -1619,48 +1624,18 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                 Box(Modifier.fillMaxSize()) {
                     val panelUiScale = (panelUiScalePercent / 100f).coerceIn(0.65f, 1f)
                     CompositionLocalProvider(LocalDensity provides Density(density.density * panelUiScale, fontScale = density.fontScale * 0.90f)) {
+                    Box(Modifier.fillMaxSize()) {
                     Column(
                         Modifier.fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(
                                 start = 9.dp,
-                                top = if (expanded) 30.dp else 8.dp,
+                                top = if (expanded) 78.dp else 8.dp,
                                 end = 9.dp,
                                 bottom = if (expanded) 28.dp else 8.dp
                             ),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.weight(1f)) {
-                            Text("TREND2 NEXT", color = Orange, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            Text(selectedStore.name, color = Color.White, fontWeight = FontWeight.Bold)
-                        }
-                        if (!expanded) {
-                            IconButton(
-                                onClick = { startSavedLinkCycle() },
-                                enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight && selectedStore.id == "trendyol",
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = "بدء دورة الروابط المحفوظة", tint = if (linkCursorBusy) Muted else Orange)
-                            }
-                        }
-                        Box(
-                            Modifier.size(30.dp).pointerInput(viewportWidth,viewportHeight) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    val dx=with(density) { dragAmount.x.toDp().value }
-                                    val dy=with(density) { dragAmount.y.toDp().value }
-                                    val maxLeft=(viewportWidth.value-panelWidth-12f).coerceAtLeast(12f)
-                                    val maxTop=(viewportHeight.value-(if(expanded) panelHeightDp else 68f)-12f).coerceAtLeast(72f)
-                                    panelLeftDp=(panelLeftDp+dx).coerceIn(12f,maxLeft)
-                                    panelTopDp=(panelTopDp+dy).coerceIn(72f,maxTop)
-                                    panelPrefs.edit().putFloat("leftDp",panelLeftDp).putFloat("topDp",panelTopDp).apply()
-                                }
-                            },
-                            contentAlignment=Alignment.Center
-                        ) { Text("⠿",color=Orange,fontSize=17.sp,fontWeight=FontWeight.Bold) }
-                        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "طي" else "فتح") }
-                    }
                     if (expanded) {
                         val tabs = listOf("control" to "التحكم", "links" to "الروابط", "offers" to "العروض", "monitor" to "المراقبة", "more" to "المزيد", "backup" to "النسخ", "stores" to "المتاجر")
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -2179,11 +2154,41 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 val displayedPersonalListings = if (personalProductsMode == "new") {
                                     filterNewPersonalProducts(remoteListings, newCutoffMillis)
                                 } else remoteListings
-                                if (displayedPersonalListings.isEmpty()) Text(
-                                    when (personalProductsMode) {
-                                        "archived" -> "لا توجد منتجات مؤرشفة."
-                                        "new" -> "لا توجد منتجات جديدة في هذا الفحص. المنتجات النشطة تظهر في قائمة «النشطة» ولا تُعرض هنا."
-                                        else -> "لا توجد منتجات في هذه القائمة بعد. ستضاف المنتجات التي يكتشفها الماسح تلقائيًا."
+                                val filteredPersonalListings = filterPersonalProductsByDiscountBand(
+                                    displayedPersonalListings, selectedDiscountBand
+                                )
+                                Text("تصنيف المنتجات حسب نسبة الخصم", color = Color.White, fontWeight = FontWeight.Bold)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    PERSONAL_PRODUCT_DISCOUNT_BANDS.forEach { band ->
+                                        FilterChip(
+                                            selected = selectedDiscountBand == band.id,
+                                            onClick = {
+                                                selectedDiscountBand = band.id
+                                                offersUiPrefs.edit().putString("discount_band", band.id).apply()
+                                            },
+                                            label = { Text(band.label, maxLines = 1, softWrap = false) }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "المنتجات المعروضة: " + filteredPersonalListings.size,
+                                    color = Muted, style = MaterialTheme.typography.labelSmall
+                                )
+                                if (filteredPersonalListings.isEmpty()) Text(
+                                    if (displayedPersonalListings.isEmpty()) {
+                                        when (personalProductsMode) {
+                                            "archived" -> "لا توجد منتجات مؤرشفة."
+                                            "new" -> "لا توجد منتجات جديدة في هذا الفحص. المنتجات النشطة تظهر في قائمة «النشطة» ولا تُعرض هنا."
+                                            else -> "لا توجد منتجات في هذه القائمة بعد. ستضاف المنتجات التي يكتشفها الماسح تلقائيًا."
+                                        }
+                                    } else {
+                                        val selectedLabel = PERSONAL_PRODUCT_DISCOUNT_BANDS
+                                            .firstOrNull { it.id == selectedDiscountBand }?.label ?: "الكل"
+                                        "لا توجد منتجات ضمن نطاق الخصم $selectedLabel."
                                     },
                                     color = Muted, style = MaterialTheme.typography.bodySmall
                                 )
@@ -2250,7 +2255,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         },
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                displayedPersonalListings.forEach { item ->
+                                filteredPersonalListings.forEach { item ->
                                     val listingKey = item.optString("listingKey")
                                     val currentMinor = item.optLong("latestPriceMinor", -1L)
                                     val referenceMinor = item.optLong("referencePriceMinor", -1L)
@@ -2298,7 +2303,18 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             }, color = if (item.optBoolean("latestConfirmed", false)) Muted else Orange, style = MaterialTheme.typography.labelSmall)
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                                                 TextButton(
-                                                    onClick = { loadAddress(webView, item.optString("url")) },
+                                                    onClick = {
+                                                        productLibraryMessage = when (openTrendyolProduct(context, item)) {
+                                                            TrendyolProductOpenResult.OPENED_IN_TRENDYOL ->
+                                                                "تم فتح المنتج مباشرة في تطبيق Trendyol."
+                                                            TrendyolProductOpenResult.OPENED_IN_BROWSER ->
+                                                                "تطبيق Trendyol غير متاح على الجهاز؛ فُتح رابط المنتج في المتصفح."
+                                                            TrendyolProductOpenResult.INVALID_PRODUCT_URL ->
+                                                                "تعذر فتح المنتج: لا يوجد رابط صفحة منتج Trendyol صالح محفوظ لهذا العنصر."
+                                                            TrendyolProductOpenResult.NO_HANDLER_AVAILABLE ->
+                                                                "لم يعثر Android على تطبيق Trendyol أو متصفح لفتح رابط المنتج."
+                                                        }
+                                                    },
                                                     modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 42.dp),
                                                     contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
                                                 ) { Text("فتح المنتج", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
@@ -2823,6 +2839,45 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             }
                         }
                         Text("اسحب ⠿ لتحريك اللوحة، أو اسحب أي زاوية لتغيير حجمها. تم تصغير النصوص لتناسب الهاتف.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    }
+                    }
+                    Row(
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(start = 9.dp, top = if (expanded) 30.dp else 8.dp, end = 9.dp)
+                            .background(Panel.copy(alpha = 0.99f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("TREND2 NEXT", color = Orange, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            Text(selectedStore.name, color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                        if (!expanded) {
+                            IconButton(
+                                onClick = { startSavedLinkCycle() },
+                                enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight && selectedStore.id == "trendyol",
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "بدء دورة الروابط المحفوظة", tint = if (linkCursorBusy) Muted else Orange)
+                            }
+                        }
+                        Box(
+                            Modifier.size(30.dp).pointerInput(viewportWidth, viewportHeight) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val dx = with(density) { dragAmount.x.toDp().value }
+                                    val dy = with(density) { dragAmount.y.toDp().value }
+                                    val maxLeft = (viewportWidth.value - panelWidth - 12f).coerceAtLeast(12f)
+                                    val maxTop = (viewportHeight.value - (if (expanded) panelHeightDp else 68f) - 12f).coerceAtLeast(72f)
+                                    panelLeftDp = (panelLeftDp + dx).coerceIn(12f, maxLeft)
+                                    panelTopDp = (panelTopDp + dy).coerceIn(72f, maxTop)
+                                    panelPrefs.edit().putFloat("leftDp", panelLeftDp).putFloat("topDp", panelTopDp).apply()
+                                }
+                            },
+                            contentAlignment = Alignment.Center
+                        ) { Text("⠿", color = Orange, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "طي" else "فتح") }
                     }
                     }
                     }
