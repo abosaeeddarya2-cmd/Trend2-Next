@@ -210,7 +210,7 @@ class PersonalProductFiltersTest {
             assertEquals("Unexpected boundary handling for $bandId", percentages, actual)
         }
         assertEquals(rows.size, filterPersonalProductsByDiscountBand(rows, "ALL").size)
-        assertEquals(0, filterPersonalProductsByDiscountBand(rows, "unknown-band").size - rows.size)
+        assertEquals(rows.size, filterPersonalProductsByDiscountBand(rows, "unknown-band").size)
     }
 
     @Test
