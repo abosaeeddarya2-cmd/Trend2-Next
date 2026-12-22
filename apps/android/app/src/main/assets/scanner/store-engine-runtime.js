@@ -143,20 +143,20 @@
       } catch (_) {}
     }
 
-    function readJsonLdProduct(node) {
+    function readJsonLdProduct(node, products) {
       if (!node) return null;
-      const candidate = jsonLdProducts().find(function (product) {
+      const structuredProducts = products || [];
+      const candidate = structuredProducts.find(function (product) {
         const rawUrl = typeof product.url === 'string' ? product.url : product.url && product.url['@id'];
         const normalized = rawUrl ? sameSiteProductUrl(rawUrl, config) : null;
         return normalized && (normalized === window.location.href.split('#')[0] ||
           normalized === window.location.origin + window.location.pathname);
       });
       if (candidate) return candidate;
-      const products = jsonLdProducts();
-      return products.length === 1 ? products[0] : null;
+      return structuredProducts.length === 1 ? structuredProducts[0] : null;
     }
 
-    function extractCard(card, isDetail) {
+    function extractCard(card, isDetail, structuredProducts) {
       if (!card || !visible(card)) return null;
       const anchors = [];
       if (card.matches && card.matches(config.productLinkSelector)) anchors.push(card);
@@ -170,7 +170,7 @@
       if (!productUrl && isDetail) productUrl = sameSiteProductUrl(window.location.href, config);
       if (!productUrl) return null;
 
-      const structured = readJsonLdProduct(card);
+      const structured = readJsonLdProduct(card, structuredProducts);
       const structuredOffer = structured && (Array.isArray(structured.offers) ? structured.offers[0] : structured.offers);
       const title = firstText(card, config.titleSelectors) ||
         String(structured && structured.name || '').trim() ||
@@ -236,6 +236,8 @@
 
     function collectProducts() {
       const rows = [];
+      // Parse JSON-LD once per visible page pass, not once for every product card.
+      const structuredProducts = jsonLdProducts();
       const scopes = [];
       config.cardSelectors.forEach(function (selector) {
         try {
@@ -245,16 +247,16 @@
       const unique = Array.from(new Set(scopes));
       unique.forEach(function (card) {
         if (!visible(card)) return;
-        const item = extractCard(card, false);
+        const item = extractCard(card, false, structuredProducts);
         if (item) rows.push(item);
       });
 
       if (!rows.length) {
-        const hasProductJsonLd = jsonLdProducts().length > 0;
+        const hasProductJsonLd = structuredProducts.length > 0;
         const detailPath = config.productDetailPattern.test(window.location.pathname);
         if (hasProductJsonLd || detailPath) {
           const detailRoot = document.querySelector(config.detailContainerSelector) || document.body;
-          const item = extractCard(detailRoot, true);
+          const item = extractCard(detailRoot, true, structuredProducts);
           if (item) rows.push(item);
         }
       }
