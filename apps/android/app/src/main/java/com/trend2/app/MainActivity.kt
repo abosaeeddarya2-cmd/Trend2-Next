@@ -839,6 +839,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             scannerMessage = "ملف محرك هذا المتجر غير موجود في النسخة الحالية."
             return
         }
+        // Start the shared New Offers epoch for every retailer, not only Trendyol.
+        beginNewProductScanEpoch()
         val options = JSONObject().put("maxScrollSteps", 40).put("maxDurationMs", 360000)
         val safeOptions = JSONObject.quote(options.toString())
         scannerBusy = true
