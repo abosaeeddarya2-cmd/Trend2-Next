@@ -2575,23 +2575,25 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             Text("تاريخ الاكتشاف: " + if (discovered.isBlank()) "غير متاح" else discovered, color = Muted, style = MaterialTheme.typography.labelSmall)
                                             Text("آخر تحديث للسعر: " + if (lastObserved.isBlank()) item.optString("observedAt", "غير متاح") else lastObserved, color = Muted, style = MaterialTheme.typography.labelSmall)
                                             Text(when {
+                                                item.optBoolean("localOnly", false) -> "محفوظ على الهاتف فقط · ينتظر اعتماد مصدر " + item.optString("sourceApprovalState", "المتجر")
                                                 item.optBoolean("localRejected", false) -> "محفوظ محليًا · رفض الخادم: " + item.optString("rejectionReason", "غير معروف")
                                                 item.optBoolean("localPending", false) -> "نتيجة محلية بانتظار التحقق والمزامنة"
                                                 item.optBoolean("latestConfirmed", false) -> "سعر مؤكد · دورة تنبيه " + item.optInt("alertCycleNumber", 0) + " · " + item.optString("alertCyclePhase", "غير مسلحة")
                                                 else -> "السعر غير مؤكد؛ لا يُستخدم لإرسال تنبيه"
-                                            }, color = if (item.optBoolean("latestConfirmed", false)) Muted else Orange, style = MaterialTheme.typography.labelSmall)
+                                            }, color = if (item.optBoolean("localOnly", false)) Orange else if (item.optBoolean("latestConfirmed", false)) Muted else Orange, style = MaterialTheme.typography.labelSmall)
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                                                 TextButton(
                                                     onClick = {
-                                                        productLibraryMessage = when (openTrendyolProduct(context, item)) {
-                                                            TrendyolProductOpenResult.OPENED_IN_TRENDYOL ->
+                                                        val storeId = item.optString("storeId", selectedStoreId)
+                                                        productLibraryMessage = when (openStoreProduct(context, item, storeId)) {
+                                                            StoreProductOpenResult.OPENED_IN_TRENDYOL ->
                                                                 "تم فتح المنتج مباشرة في تطبيق Trendyol."
-                                                            TrendyolProductOpenResult.OPENED_IN_BROWSER ->
-                                                                "تطبيق Trendyol غير متاح على الجهاز؛ فُتح رابط المنتج في المتصفح."
-                                                            TrendyolProductOpenResult.INVALID_PRODUCT_URL ->
-                                                                "تعذر فتح المنتج: لا يوجد رابط صفحة منتج Trendyol صالح محفوظ لهذا العنصر."
-                                                            TrendyolProductOpenResult.NO_HANDLER_AVAILABLE ->
-                                                                "لم يعثر Android على تطبيق Trendyol أو متصفح لفتح رابط المنتج."
+                                                            StoreProductOpenResult.OPENED_BY_ANDROID ->
+                                                                "أُرسل رابط المنتج إلى تطبيق المتجر أو المتصفح الذي يدعمه Android."
+                                                            StoreProductOpenResult.INVALID_PRODUCT_URL ->
+                                                                "تعذر فتح المنتج: رابط صفحة المنتج غير صالح أو لا يطابق متجره."
+                                                            StoreProductOpenResult.NO_HANDLER_AVAILABLE ->
+                                                                "لم يعثر Android على تطبيق أو متصفح لفتح رابط المنتج."
                                                         }
                                                     },
                                                     modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 42.dp),
