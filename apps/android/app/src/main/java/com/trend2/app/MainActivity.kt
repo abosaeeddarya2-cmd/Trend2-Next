@@ -461,6 +461,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             ?.takeIf { saved -> PERSONAL_PRODUCT_SORT_OPTIONS.any { it.id == saved } } ?: "TIME_DESC")
     }
     var productSortMenuExpanded by remember { mutableStateOf(false) }
+    var displayedPersonalListingsCount by remember { mutableStateOf(0) }
+    var filteredPersonalListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var productLibraryNewSinceMillis by remember {
         mutableStateOf(context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
             .getLong("new_since_millis", 0L))
@@ -1968,7 +1970,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             .verticalScroll(rememberScrollState())
                             .padding(
                                 start = 9.dp,
-                                top = if (expanded) 133.dp else 8.dp,
+                                top = if (expanded) { if (selectedPanelTab == "offers") 235.dp else 133.dp } else 8.dp,
                                 end = 9.dp,
                                 bottom = if (expanded) 28.dp else 8.dp
                             ),
@@ -2491,8 +2493,6 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 Text(productLibraryMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 if (deviceToken.isNullOrBlank()) Text("اربط الجهاز بالخادم لمزامنة الأرشيف وسجل الأسعار بين الهاتف وتيليجرام. تبقى نتائج الفحص المحلي ظاهرة هنا.", color = Orange, style = MaterialTheme.typography.labelSmall)
                                 val newCutoffMillis = productLibraryNewSinceMillis.takeIf { it > 0L } ?: 0L
-                                var displayedPersonalListingsCount by remember { mutableStateOf(0) }
-                                var filteredPersonalListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
                                 LaunchedEffect(remoteListings, personalProductsMode, newCutoffMillis, selectedDiscountBand, selectedProductSort) {
                                     // Filtering and sorting thousands of cached offers must not block Compose's UI thread.
                                     val rowsSnapshot = remoteListings
@@ -2510,82 +2510,6 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     }
                                     displayedPersonalListingsCount = prepared.first
                                     filteredPersonalListings = prepared.second
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("نطاق الخصم", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                                    Text("المعروض " + filteredPersonalListings.size, color = Muted, style = MaterialTheme.typography.labelSmall)
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    PERSONAL_PRODUCT_DISCOUNT_BANDS.forEach { band ->
-                                        FilterChip(
-                                            selected = selectedDiscountBand == band.id,
-                                            onClick = {
-                                                selectedDiscountBand = band.id
-                                                offersUiPrefs.edit().putString("discount_band", band.id).apply()
-                                            },
-                                            label = { Text(band.label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = when (band.id) {
-                                                    "ALL" -> Color(0xFF334155)
-                                                    "70_75" -> Color(0xFF854D0E)
-                                                    "75_80" -> Color(0xFF9A3412)
-                                                    "80_85" -> Color(0xFF9D174D)
-                                                    "85_90" -> Color(0xFF6B21A8)
-                                                    "90_95" -> Color(0xFF1D4ED8)
-                                                    else -> Color(0xFF047857)
-                                                },
-                                                selectedLabelColor = Color.White,
-                                                containerColor = Color(0xFF132235),
-                                                labelColor = Muted
-                                            ),
-                                            modifier = Modifier.height(34.dp)
-                                        )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text("فرز العروض", color = Color.White, fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.labelMedium)
-                                    Spacer(Modifier.weight(1f))
-                                    Box {
-                                        OutlinedButton(
-                                            onClick = { productSortMenuExpanded = true },
-                                            modifier = Modifier.heightIn(min = 34.dp),
-                                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                PERSONAL_PRODUCT_SORT_OPTIONS.firstOrNull { it.id == selectedProductSort }?.label ?: "الأحدث أولاً",
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        }
-                                        DropdownMenu(
-                                            expanded = productSortMenuExpanded,
-                                            onDismissRequest = { productSortMenuExpanded = false }
-                                        ) {
-                                            PERSONAL_PRODUCT_SORT_OPTIONS.forEach { option ->
-                                                DropdownMenuItem(
-                                                    text = { Text(option.label, style = MaterialTheme.typography.bodySmall) },
-                                                    onClick = {
-                                                        selectedProductSort = option.id
-                                                        offersUiPrefs.edit().putString("sort_order", option.id).apply()
-                                                        productSortMenuExpanded = false
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
                                 }
                                 Text(
                                     "المنتجات المعروضة: " + filteredPersonalListings.size,
@@ -3315,6 +3239,96 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     ),
                                     modifier = Modifier.height(50.dp)
                                 )
+                            }
+                        }
+                    }
+                    if (expanded && selectedPanelTab == "offers") {
+                        Column(
+                            Modifier.align(Alignment.TopStart)
+                                .fillMaxWidth()
+                                .padding(start = 9.dp, top = 133.dp, end = 9.dp)
+                                .background(Panel.copy(alpha = 0.99f))
+                                .padding(horizontal = 3.dp, vertical = 3.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("نطاق الخصم", color = Color.White, fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelMedium)
+                                Text("المعروض " + filteredPersonalListings.size, color = Muted,
+                                    style = MaterialTheme.typography.labelSmall)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                PERSONAL_PRODUCT_DISCOUNT_BANDS.forEach { band ->
+                                    FilterChip(
+                                        selected = selectedDiscountBand == band.id,
+                                        onClick = {
+                                            selectedDiscountBand = band.id
+                                            offersUiPrefs.edit().putString("discount_band", band.id).apply()
+                                        },
+                                        label = { Text(band.label, maxLines = 1, softWrap = false,
+                                            style = MaterialTheme.typography.labelSmall) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = when (band.id) {
+                                                "ALL" -> Color(0xFF334155)
+                                                "70_75" -> Color(0xFF854D0E)
+                                                "75_80" -> Color(0xFF9A3412)
+                                                "80_85" -> Color(0xFF9D174D)
+                                                "85_90" -> Color(0xFF6B21A8)
+                                                "90_95" -> Color(0xFF1D4ED8)
+                                                else -> Color(0xFF047857)
+                                            },
+                                            selectedLabelColor = Color.White,
+                                            containerColor = Color(0xFF132235),
+                                            labelColor = Muted
+                                        ),
+                                        modifier = Modifier.height(34.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("فرز العروض", color = Color.White, fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelMedium)
+                                Spacer(Modifier.weight(1f))
+                                Box {
+                                    OutlinedButton(
+                                        onClick = { productSortMenuExpanded = true },
+                                        modifier = Modifier.heightIn(min = 34.dp),
+                                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            PERSONAL_PRODUCT_SORT_OPTIONS.firstOrNull { it.id == selectedProductSort }?.label ?: "الأحدث أولاً",
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = productSortMenuExpanded,
+                                        onDismissRequest = { productSortMenuExpanded = false }
+                                    ) {
+                                        PERSONAL_PRODUCT_SORT_OPTIONS.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = { Text(option.label, style = MaterialTheme.typography.bodySmall) },
+                                                onClick = {
+                                                    selectedProductSort = option.id
+                                                    offersUiPrefs.edit().putString("sort_order", option.id).apply()
+                                                    productSortMenuExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
