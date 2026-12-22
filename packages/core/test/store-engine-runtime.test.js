@@ -87,6 +87,7 @@ function buildAmazonFixture() {
 function createEnvironment({ host = 'www.amazon.com.tr', nativeAck = true } = {}) {
   const url = new URL('https://' + host + '/s?k=telefon');
   const root = new FakeNode('body');
+  root.scrollHeight = 900;
   const card = buildAmazonFixture();
   root.append(card);
   const events = [];
@@ -113,7 +114,7 @@ function createEnvironment({ host = 'www.amazon.com.tr', nativeAck = true } = {}
     pageYOffset: 0,
     getComputedStyle() { return { display: 'block', visibility: 'visible', opacity: '1' }; },
     scrollTo() { this.scrollY = 0; this.pageYOffset = 0; },
-    setTimeout,
+    setTimeout(callback, delayMs) { return setTimeout(callback, Math.min(delayMs, 30)); },
     clearTimeout,
     Trend2NativeStoreScanner: {
       onEvent(raw) { events.push(JSON.parse(raw)); },
