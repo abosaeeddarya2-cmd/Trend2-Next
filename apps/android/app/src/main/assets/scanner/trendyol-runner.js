@@ -127,12 +127,28 @@
       if (parsed != null) return {minor:parsed,text:text,node:node};
     }
     if (percentageOnlyText) return null;
-    var attrs = ['content','data-sale-price','data-current-price','data-discounted-price','data-original-price','data-list-price','data-old-price','data-previous-price'];
+    // Prefer explicitly named price attributes. Generic itemprop=price/content values
+    // are less trustworthy because some retailer templates expose a discount percentage
+    // as the numeric content value while rendering the percent sign in a sibling/pseudo node.
+    var attrs = ['data-sale-price','data-current-price','data-discounted-price',
+      'data-original-price','data-list-price','data-old-price','data-previous-price','content'];
     for (var i = 0; i < attrs.length; i++) {
       var value = String(node.getAttribute(attrs[i]) || '').trim();
       if (!value || NON_PRODUCT_CONTEXT.test(value)) continue;
       var amount = amountMinor(value, attrs[i] !== 'content' || semantic);
-      if (amount != null) return {minor:amount,text:value,node:node};
+      if (amount == null) continue;
+      if (attrs[i] === 'content' && !currencyToken(value)) {
+        var contextNode = node.parentElement;
+        var contextText = '';
+        try { contextText = String(contextNode && (contextNode.innerText || contextNode.textContent) || '')
+          .replace(/\\s+/g, ' ').trim().slice(0,180); } catch (_) {}
+        var discountContext = /[%٪％]/.test(contextText) &&
+          /discount|indirim|sepette|sepet/i.test(contextText);
+        // If the same compact price block also contains an actual currency-bearing
+        // amount, do not accept an unlabelled content number as another price.
+        if (discountContext && currencyToken(contextText)) continue;
+      }
+      return {minor:amount,text:value,node:node};
     }
     return null;
   }
