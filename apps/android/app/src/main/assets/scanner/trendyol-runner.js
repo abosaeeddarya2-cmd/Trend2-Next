@@ -547,10 +547,11 @@
       image = imageUrls[0] || null;
     } catch (_) {}
     var currentPriceContext = String(current.text || '');
+    var currentPriceLabelContext = currentPriceContext;
     try {
       var priceParent = current.node && current.node.parentElement;
       var parentPriceContext = priceParent && String(priceParent.innerText || priceParent.textContent || '').replace(/\\s+/g,' ').trim();
-      if (parentPriceContext && parentPriceContext.length <= 180) currentPriceContext = parentPriceContext;
+      if (parentPriceContext && parentPriceContext.length <= 180) currentPriceLabelContext = parentPriceContext;
     } catch (_) {}
     var priceContext = currentPriceContext + ' ' + (original ? original.text : '');
     if (NON_PRODUCT_CONTEXT.test(priceContext)) return {item:null,reason:'NON_PRODUCT_PRICE_CONTEXT'};
@@ -589,8 +590,8 @@
       currentPriceMinor: current.minor, referencePriceMinor: original ? original.minor : null,
       advertisedDiscountPercent: discount, currency: 'TRY', sellerKey: productUrl.searchParams.get('merchantId') || 'unknown',
       variantKey: 'default', condition: 'NEW',
-      priceBasis: /sepette|sepet/i.test(currentPriceContext) ? 'CART_CONDITIONAL' : 'STANDARD_BUY_NOW',
-      priceContextText: currentPriceContext.slice(0,180),
+      priceBasis: /sepette|sepet/i.test(currentPriceLabelContext) ? 'CART_CONDITIONAL' : 'STANDARD_BUY_NOW',
+      priceContextText: currentPriceLabelContext.slice(0,180),
       priceContextText: priceContext.slice(0,240), imageUrl: image, imageUrls: imageUrls, observedAt: new Date().toISOString()
     },diagnostic:diagnostic,reason:null};
     return extracted;
@@ -1007,7 +1008,7 @@
       initialContentWaitLogged:false,initialProductAnchorCount:0,firstProductAnchorAt:0,productDetailMode:/-p-\d+/i.test(location.pathname),
       startedAt:Date.now(),lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,
       minimumDiscountPercent:normalizeDiscountPercent(config.minimumDiscountPercent),
-      applyDiscountThreshold:config.applyDiscountThreshold !== false,imageAfterMatch:config.imageAfterMatch !== false,thresholdMatched:0,belowThreshold:0,discountUnknownFiltered:0,
+      applyDiscountThreshold:config.applyDiscountThreshold !== false,thresholdMatched:0,belowThreshold:0,discountUnknownFiltered:0,
       discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),anchorById:new Map(),knownAnchors:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
     document.addEventListener('visibilitychange',onVisibilityChange);
