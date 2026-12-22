@@ -233,6 +233,14 @@
       };
     }
 
+    function countCandidateCards() {
+      let count = 0;
+      config.cardSelectors.forEach(function (selector) {
+        try { count += document.querySelectorAll(selector).length; } catch (_) {}
+      });
+      return count;
+    }
+
     function collectProducts() {
       const rows = [];
       // Parse JSON-LD once per visible page pass, not once for every product card.
@@ -295,9 +303,11 @@
     }
 
     async function run(options) {
-      const maxSteps = Math.max(1, Math.min(50, Number(options.maxScrollSteps) || 40));
-      const durationMs = Math.max(15000, Math.min(600000, Number(options.maxDurationMs) || 360000));
-      const deadline = Date.now() + durationMs;
+      const maxSteps = Math.max(1, Math.min(200, Number(options.maxScrollSteps) || 120));
+      const durationMs = Math.max(15000, Math.min(600000, Number(options.maxDurationMs) || 600000));
+      const initialContentGraceMs = Math.max(5000, Math.min(45000, Number(options.initialContentGraceMs) || 15000));
+      const startedAt = Date.now();
+      const deadline = startedAt + durationMs;
       let emptyBottomPasses = 0;
       let reason = 'TIME_BUDGET_REACHED';
       seen = new Set();
@@ -314,6 +324,21 @@
         if (/(captcha|robot check|verify you are human|access denied|unusual traffic|security check)/i.test(
           (document.title || '') + ' ' + (document.body && document.body.innerText || '').slice(0, 2000)
         )) { reason = 'CHALLENGE_DETECTED'; break; }
+
+        const candidateCards = countCandidateCards();
+        if (candidateCards === 0 && Date.now() - startedAt < initialContentGraceMs) {
+          if (step === 0) emit('scan-waiting', { reason: 'WAITING_FOR_PRODUCT_CARDS', graceMs: initialContentGraceMs,
+            documentReadyState: String(document.readyState || ''), pageUrl: String(window.location.href).slice(0, 240) });
+          await new Promise(function (resolve) { window.setTimeout(resolve, 400); });
+          continue;
+        }
+        if (candidateCards === 0) {
+          reason = 'PRODUCT_CARDS_NOT_FOUND';
+          emit('scan-diagnostic', { reason: reason, candidateCards: 0,
+            productLinks: (function () { try { return document.querySelectorAll(config.productLinkSelector).length; } catch (_) { return 0; } })(),
+            pageUrl: String(window.location.href).slice(0, 240) });
+          break;
+        }
 
         const found = collectProducts();
         const fresh = found.filter(function (item) {
@@ -341,7 +366,9 @@
         if (emptyBottomPasses >= 2) { reason = 'PAGE_END_CONFIRMED'; break; }
         if (step === maxSteps - 1) reason = 'SCROLL_BUDGET_REACHED';
       }
-      emit('scan-complete', { reason: reason, extracted: lastCount, discovered: seen.size });
+      emit('scan-complete', { reason: reason, extracted: lastCount, discovered: seen.size, candidateCards: countCandidateCards(),
+        productLinks: (function () { try { return document.querySelectorAll(config.productLinkSelector).length; } catch (_) { return 0; } })(),
+        waitedForContentMs: Math.min(Date.now() - startedAt, initialContentGraceMs) });
     }
 
     function start(options) {
