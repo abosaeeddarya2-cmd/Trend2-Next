@@ -82,3 +82,39 @@ internal fun openTrendyolProduct(context: Context, item: JSONObject): TrendyolPr
         TrendyolProductOpenResult.NO_HANDLER_AVAILABLE
     }
 }
+
+internal enum class StoreProductOpenResult {
+    OPENED_IN_TRENDYOL,
+    OPENED_BY_ANDROID,
+    INVALID_PRODUCT_URL,
+    NO_HANDLER_AVAILABLE
+}
+
+/**
+ * Opens a product from any enabled store. Trendyol preserves its verified explicit
+ * package route; other approved-host links are handed to Android App Links/default
+ * browser resolution without guessing application package names.
+ */
+internal fun openStoreProduct(context: Context, item: JSONObject, storeId: String): StoreProductOpenResult {
+    if (storeId == "trendyol") {
+        return when (openTrendyolProduct(context, item)) {
+            TrendyolProductOpenResult.OPENED_IN_TRENDYOL -> StoreProductOpenResult.OPENED_IN_TRENDYOL
+            TrendyolProductOpenResult.OPENED_IN_BROWSER -> StoreProductOpenResult.OPENED_BY_ANDROID
+            TrendyolProductOpenResult.INVALID_PRODUCT_URL -> StoreProductOpenResult.INVALID_PRODUCT_URL
+            TrendyolProductOpenResult.NO_HANDLER_AVAILABLE -> StoreProductOpenResult.NO_HANDLER_AVAILABLE
+        }
+    }
+    val rawUrl = listOf(item.optString("productUrl"), item.optString("url"))
+        .firstOrNull { it.isNotBlank() }
+    val normalized = StoreEngineRegistry.normalizeProductUrl(storeId, rawUrl)
+        ?: return StoreProductOpenResult.INVALID_PRODUCT_URL
+    val flags = if (context !is Activity) Intent.FLAG_ACTIVITY_NEW_TASK else 0
+    return try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).addFlags(flags))
+        StoreProductOpenResult.OPENED_BY_ANDROID
+    } catch (_: ActivityNotFoundException) {
+        StoreProductOpenResult.NO_HANDLER_AVAILABLE
+    } catch (_: SecurityException) {
+        StoreProductOpenResult.NO_HANDLER_AVAILABLE
+    }
+}
