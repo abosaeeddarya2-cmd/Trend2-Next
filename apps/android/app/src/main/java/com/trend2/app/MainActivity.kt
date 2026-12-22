@@ -119,6 +119,23 @@ private class Trend2NativeScannerBridge(
     }
 }
 
+private class Trend2NativeStoreScannerBridge(
+    private val onBatch: (String) -> Boolean,
+    private val onEvent: (String) -> Unit
+) {
+    @JavascriptInterface
+    fun onBatch(payload: String): Boolean {
+        if (payload.length > 32 * 1024) return false
+        return try { onBatch.invoke(payload) } catch (_: Exception) { false }
+    }
+
+    @JavascriptInterface
+    fun onEvent(payload: String) {
+        if (payload.length > 8192) return
+        try { onEvent.invoke(payload) } catch (_: Exception) { }
+    }
+}
+
 private val Navy = Color(0xFF0B1220)
 private val Panel = Color(0xFF142237)
 private val Orange = Color(0xFFFF8A36)
@@ -474,6 +491,18 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     val scannerScript = remember(context) {
         runCatching { context.assets.open("scanner/trendyol-runner.js").bufferedReader().use { it.readText() } }.getOrDefault("")
     }
+    val storeEngineRuntimeScript = remember(context) {
+        runCatching { context.assets.open("scanner/store-engine-runtime.js").bufferedReader().use { it.readText() } }.getOrDefault("")
+    }
+    val storeEngineScripts = remember(context, storeEngineRuntimeScript) {
+        StoreEngineRegistry.localCaptureStoreIds().mapNotNull { storeId ->
+            val definition = StoreEngineRegistry.definition(storeId) ?: return@mapNotNull null
+            val adapter = runCatching { context.assets.open(definition.assetPath).bufferedReader().use { it.readText() } }.getOrDefault("")
+            if (storeEngineRuntimeScript.isBlank() || adapter.isBlank()) null
+            else storeId to (storeEngineRuntimeScript + "\\n" + adapter)
+        }.toMap()
+    }
+    val pendingStoreScannerUploads = remember { AtomicInteger(0) }
     val imageGateScript = remember(context) {
         runCatching { context.assets.open("scanner/image-gate.js").bufferedReader().use { it.readText() } }.getOrDefault("")
     }
