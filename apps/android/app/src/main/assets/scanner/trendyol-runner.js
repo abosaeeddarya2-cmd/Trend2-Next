@@ -627,7 +627,8 @@
       advertisedDiscountPercent: discount, currency: 'TRY', sellerKey: productUrl.searchParams.get('merchantId') || 'unknown',
       variantKey: 'default', condition: 'NEW',
       priceBasis: /sepette|sepet/i.test(currentPriceLabelContext) ? 'CART_CONDITIONAL' : 'STANDARD_BUY_NOW',
-      priceContextText: currentPriceLabelContext.slice(0,180),
+      priceContextText: priceContext.slice(0,240),
+      priceLabelContextText: currentPriceLabelContext.slice(0,180),
       priceEvidenceText: priceContext.slice(0,240),
       imageUrl: image, imageUrls: imageUrls, observedAt: new Date().toISOString()
     },diagnostic:diagnostic,reason:null};
