@@ -2017,7 +2017,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight && selectedStore.id == "trendyol",
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text(if (linkCursorBusy) "جارٍ فتح الرابط المحفوظ…" else "بدء دورة الروابط المحفوظة") }
-                                Text("يفتح رابط البحث المحفوظ ثم يبدأ فحصه تلقائيًا، وينتقل إلى الرابط التالي عند اكتمال الصفحة. هذا الإصدار يفحص Trendyol فقط؛ المتاجر الأخرى للتصفح وحفظ الروابط حاليًا.",
+                                Text("يتعرف التطبيق على نطاق الرابط ويحفظه للمتجر الصحيح. Trendyol يستخدم محركه المعتاد؛ المحركات الأخرى مستقلة وتحفظ محليًا فقط حتى اعتماد مصادرها.",
                                     color = Muted, style = MaterialTheme.typography.labelSmall)
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(enabled = !linkCursorBusy, onClick = {
@@ -2066,30 +2066,36 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     scope.launch {
                                         val labelLines = bulkLinkLabels.lines()
                                         val entries = SavedLinkInputParser.parse(bulkLinkUrls, bulkLinkLabels)
-                                        val targetStore = selectedStore
-                                        val targetStoreId = targetStore.id
+                                        val fallbackStoreId = selectedStore.id
+                                        val profilesById = stores.associateBy { it.id }
+                                        val profileOrigins = stores.associate { it.id to it.origins }
                                         if (entries.isEmpty()) { linksMessage = "أدخل رابطًا واحدًا على الأقل."; return@launch }
                                         if (entries.size > 50) { linksMessage = "الحد الأقصى 50 رابطًا في العملية الواحدة."; return@launch }
-                                        val allowedHosts = targetStore.origins.mapNotNull { origin ->
-                                            try { URI(origin).host?.lowercase() } catch (_: Exception) { null }
-                                        }.toSet()
                                         linksBusy = true
-                                        linksMessage = "جارٍ تحليل الروابط وحفظها على الجهاز…"
+                                        linksMessage = "جارٍ التعرف على المتاجر وتحليل الروابط وحفظها…"
                                         var saved = 0
                                         var duplicates = 0
                                         var synced = 0
                                         val errors = mutableListOf<String>()
                                         val failedEntries = mutableListOf<Pair<Int, String>>()
+                                        val detectedStoreCounts = linkedMapOf<String, Int>()
                                         try {
                                             for (entry in entries) {
                                                 val originalLine = entry.lineIndex
                                                 val rawUrl = entry.url
                                                 try {
+                                                    val targetStoreId = StoreEngineRegistry.detectStoreId(rawUrl, profileOrigins)
+                                                        ?: fallbackStoreId
+                                                    val targetStore = profilesById[targetStoreId] ?: selectedStore
+                                                    val allowedHosts = targetStore.origins.mapNotNull { origin ->
+                                                        try { URI(origin).host?.lowercase() } catch (_: Exception) { null }
+                                                    }.toSet()
                                                     val normalized = SearchUrlPolicy.validate(targetStoreId, rawUrl, allowedHosts)
                                                     val label = entry.label
                                                     val local = withContext(Dispatchers.IO) {
                                                         localFirstStore.addLink(targetStoreId, normalized, label, allowedHosts)
                                                     }
+                                                    detectedStoreCounts[targetStoreId] = (detectedStoreCounts[targetStoreId] ?: 0) + 1
                                                     if (local.optBoolean("duplicate", false)) duplicates++ else saved++
                                                     val localId = local.optString("localId")
                                                     val remoteId = local.optString("remoteId")
@@ -2104,9 +2110,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             if (id.isNotBlank() && withContext(Dispatchers.IO) {
                                                                 localFirstStore.markLinkSynced(targetStoreId, localId, id)
                                                             }) synced++
-                                                        } catch (syncError: Exception) {
-                                                            // The local record is durable and remains pending; retry after reconnect.
-                                                            errors += "السطر " + (originalLine + 1) + " محفوظ محليًا وينتظر المزامنة."
+                                                        } catch (_: Exception) {
+                                                            errors += "السطر " + (originalLine + 1) + " محفوظ محليًا في " + targetStore.name + " وينتظر المزامنة."
                                                         }
                                                     }
                                                 } catch (error: Exception) {
@@ -2114,14 +2119,21 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     errors += "السطر " + (originalLine + 1) + ": " + (error.message ?: "فشل التحقق")
                                                 }
                                             }
-                                            remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(targetStoreId) }
+                                            val singleDetectedStore = detectedStoreCounts.keys.singleOrNull()
+                                            val listStoreId = singleDetectedStore ?: fallbackStoreId
+                                            if (singleDetectedStore != null) selectedStoreId = singleDetectedStore
+                                            remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(listStoreId) }
                                             bulkLinkUrls = failedEntries.joinToString("\n") { it.second }
                                             bulkLinkLabels = failedEntries.joinToString("\n") { (line, _) -> labelLines.getOrNull(line).orEmpty() }
+                                            val storeSummary = detectedStoreCounts.entries.joinToString("، ") { (id, count) ->
+                                                (profilesById[id]?.name ?: id) + ": " + count
+                                            }
                                             linksMessage = "حُفظ محليًا: $saved · مكرر: $duplicates" +
+                                                (if (storeSummary.isNotBlank()) " · المتاجر المتعرّف عليها: $storeSummary" else "") +
                                                 (if (synced > 0) " · تزامن مع الخادم: $synced" else "") +
-                                                (if (serverBase.isBlank() || deviceToken.isNullOrBlank()) " · سيُزامن بعد الإقران" else "") +
+                                                (if (serverBase.isBlank() || deviceToken.isNullOrBlank()) " · ستتم المزامنة بعد الإقران" else "") +
                                                 (if (errors.isNotEmpty()) " · ملاحظات: " + errors.take(4).joinToString("؛ ") else "")
-                                            recordBrowserEvent("حُفظت روابط بحث محليًا للمتجر " + targetStoreId)
+                                            recordBrowserEvent("حُفظت روابط البحث بعد التعرف التلقائي على المتاجر: " + storeSummary)
                                         } finally { linksBusy = false }
                                     }
                                 }, enabled = !linksBusy, modifier = Modifier.fillMaxWidth()) {
