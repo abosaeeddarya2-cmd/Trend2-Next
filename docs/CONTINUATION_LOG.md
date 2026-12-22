@@ -425,3 +425,18 @@
 - الإصدار المستهدف: `0.2.15`, versionCode `17`.
 - الوثيقة التفصيلية: `docs/PRICE_AND_WEBVIEW_PERFORMANCE_FIX_2026-12-22.md`.
 - حالة CI للإصدار الحالي: لا تعتمد APK قبل نجاح workflow على أحدث commit. اختبار الجهاز الفعلي (الحرارة، السلاسة، ظهور الصور في العروض) لم يحدث بعد. PR #15 ما زال مفتوحًا وغير مدمج.
+
+
+## CI итог — workflow #546 (2026-12-22)
+
+- Run: https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/51132197452
+- Head commit: `32852a0a41f3c1797a2f5cb793c0f2a3a1ba0dfa`.
+- Source and contract verification: SUCCESS.
+- Source and Cloudflare server packages: SUCCESS.
+- Android debug APK build: SUCCESS.
+- CI verified package `com.trend2.app`, versionCode `17`, versionName `0.2.15`.
+- APK signature: APK Signature Scheme v2 verified, one signer.
+- APK SHA-256: `0b95393dfae784ea3a2af59f9c6b8059902ac8ea65a3788deded3aa3bcea02b2`.
+- APK, complete source archive, and Worker/Server archive artifacts were downloaded and checked for existence.
+- Important package boundary: the included Worker delivery manifest explicitly calls the Worker a control-plane foundation and states live store scanning is not implemented. The ZIP contains no API/bot tokens, D1 IDs, or signing keystores. Do not describe this as a full deployed live scanning backend.
+- Device-level thermal/smoothness and live Trendyol DOM acceptance remain untested. PR #15 remains open and unmerged.
