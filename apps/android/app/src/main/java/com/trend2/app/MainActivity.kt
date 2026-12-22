@@ -444,8 +444,25 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var linksBusy by remember { mutableStateOf(false) }
     var remoteLinks by remember(context) { mutableStateOf(localFirstStore.listLinks("trendyol")) }
     var remoteListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var personalProductsMode by remember { mutableStateOf("active") }
     val offersUiPrefs = remember(context) { context.getSharedPreferences("trend2_offers_ui", Context.MODE_PRIVATE) }
+    val personalProductModeOptions = listOf(
+        "active" to "النشطة",
+        "new" to "الجديدة",
+        "favorites" to "المفضلة",
+        "all" to "الكل",
+        "archived" to "المؤرشفة"
+    )
+    var personalProductsMode by remember(context) {
+        mutableStateOf(
+            offersUiPrefs.getString("list_mode", "active")
+                ?.takeIf { saved -> personalProductModeOptions.any { it.first == saved } } ?: "active"
+        )
+    }
+    val personalProductModeCache = remember(context) {
+        mutableStateMapOf<String, List<JSONObject>>()
+    }
+    var productModeMenuExpanded by remember { mutableStateOf(false) }
+    var discountBandMenuExpanded by remember { mutableStateOf(false) }
     var offersListZoom by remember(context) {
         mutableFloatStateOf(offersUiPrefs.getFloat("list_zoom", 1f).coerceIn(0.75f, 1.50f))
     }
@@ -482,6 +499,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
             .edit().putLong("new_since_millis", startedAt).apply()
         productLibraryNextCursor = null
+        // A new scan epoch invalidates cached list snapshots, especially the strict New list.
+        personalProductModeCache.clear()
         if (personalProductsMode == "new") {
             remoteListings = emptyList()
             productLibraryNextCursor = null
@@ -541,6 +560,50 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var updateBusy by remember { mutableStateOf(false) }
     var updateMessage by remember { mutableStateOf("تحقق من وجود تحديث جديد") }
     val scope = rememberCoroutineScope()
+    fun selectPersonalProductsMode(mode: String) {
+        val label = personalProductModeOptions.firstOrNull { it.first == mode }?.second ?: "المنتجات"
+        val cutoffMillis = if (mode == "new") ensureNewProductEpoch() else 0L
+        personalProductsMode = mode
+        offersUiPrefs.edit().putString("list_mode", mode).apply()
+        productLibraryNextCursor = null
+        productLibraryLocalOffset = 0
+        productLibraryHasMoreLocal = false
+
+        // Show a previously loaded list immediately. Switching tabs should not trigger
+        // another network round-trip or flash the "updating results" state.
+        val cached = personalProductModeCache[mode]
+        if (cached != null) {
+            remoteListings = cached
+            productLibraryMessage = "عرض النتائج المحفوظة لقائمة $label. استخدم زر التحديث عند الحاجة لجلب أحدث البيانات."
+            return
+        }
+
+        remoteListings = emptyList()
+        productLibraryMessage = "تحميل قائمة $label لأول مرة…"
+        scope.launch {
+            productLibraryBusy = true
+            try {
+                val loaded = loadAllStorePersonalListings(
+                    context, stores, mode, cutoffMillis, serverBase, deviceToken
+                )
+                remoteListings = loaded
+                personalProductModeCache[mode] = loaded
+                productLibraryNextCursor = null
+                productLibraryLocalOffset = 0
+                productLibraryHasMoreLocal = false
+                if (mode == "active") {
+                    savePersonalWidgetSnapshot(context, loaded)
+                    refreshTrend2ProductsWidget(context)
+                }
+                productLibraryMessage = "تم تحميل قائمة $label لجميع المتاجر."
+            } catch (error: Exception) {
+                productLibraryMessage = "تعذر تحميل القائمة؛ تحقق من الاتصال أو استخدم النتائج المحلية. " +
+                    (error.message ?: "خطأ")
+            } finally {
+                productLibraryBusy = false
+            }
+        }
+    }
     val scannerScript = remember(context) {
         runCatching { context.assets.open("scanner/trendyol-runner.js").bufferedReader().use { it.readText() } }.getOrDefault("")
     }
@@ -1585,6 +1648,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             // Offline-first: aggregate the local cache and Room rows for every configured store.
             val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
             remoteListings = loadAllStorePersonalListings(context, stores, personalProductsMode, cutoff)
+            personalProductModeCache[personalProductsMode] = remoteListings
             val activeRows = if (personalProductsMode == "active") remoteListings else
                 loadAllStorePersonalListings(context, stores, "active", 0L)
             savePersonalWidgetSnapshot(context, activeRows)
@@ -1616,6 +1680,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                     remoteListings = loadAllStorePersonalListings(
                         context, stores, personalProductsMode, cutoff, serverBase, deviceToken
                     )
+                    personalProductModeCache[personalProductsMode] = remoteListings
                     productLibraryNextCursor = null
                     productLibraryLocalOffset = 0
                     productLibraryHasMoreLocal = false
@@ -2360,71 +2425,6 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             "offers" -> {
                                 Text("منتجاتي · سجل الأسعار الشخصي", color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("كل منتج محفوظ له سجل مستقل. إزالة المنتج تنقله إلى الأرشيف ولا تمسح الأسعار أو تاريخ التنبيهات.", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                val offerModes = listOf(
-                                    "active" to "النشطة",
-                                    "new" to "الجديدة",
-                                    "favorites" to "المفضلة",
-                                    "all" to "الكل",
-                                    "archived" to "المؤرشفة"
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    offerModes.forEach { (mode, label) ->
-                                        val selected = personalProductsMode == mode
-                                        val optionColor = when (mode) {
-                                            "active" -> Color(0xFF0F766E)
-                                            "new" -> Color(0xFFC2410C)
-                                            "favorites" -> Color(0xFF9D174D)
-                                            "all" -> Color(0xFF1D4ED8)
-                                            else -> Color(0xFF475569)
-                                        }
-                                        OutlinedButton(
-                                            onClick = {
-                                                val newCutoff = if (mode == "new") ensureNewProductEpoch() else productLibraryNewSinceMillis
-                                                personalProductsMode = mode
-                                                if (mode == "new") productLibraryNewSinceMillis = newCutoff
-                                                if (mode == "new") {
-                                                    remoteListings = emptyList()
-                                                    productLibraryMessage = "جارٍ تحميل المنتجات الجديدة لهذا الفحص فقط…"
-                                                }
-                                                productLibraryNextCursor = null
-                                                productLibraryLocalOffset = 0
-                                                productLibraryHasMoreLocal = false
-                                                scope.launch {
-                                                    productLibraryBusy = true
-                                                    try {
-                                                        remoteListings = loadAllStorePersonalListings(
-                                                            context, stores, mode, newCutoff, serverBase, deviceToken
-                                                        )
-                                                        productLibraryNextCursor = null
-                                                        productLibraryLocalOffset = 0
-                                                        productLibraryHasMoreLocal = false
-                                                        if (mode == "active") {
-                                                            savePersonalWidgetSnapshot(context, remoteListings)
-                                                            refreshTrend2ProductsWidget(context)
-                                                        }
-                                                        productLibraryMessage = "تم تحديث قائمة " + label + " لجميع المتاجر."
-                                                    } catch (error: Exception) {
-                                                        productLibraryMessage = "تعذر تحديث المكتبة؛ تظهر النتائج المحلية المطابقة: " + (error.message ?: "خطأ")
-                                                    } finally { productLibraryBusy = false }
-                                                }
-                                            },
-                                            enabled = !productLibraryBusy,
-                                            modifier = Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 36.dp),
-                                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = if (selected) optionColor else Color(0xFF132235),
-                                                contentColor = if (selected) Color.White else Muted
-                                            )
-                                        ) {
-                                            Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
                                 OutlinedButton(onClick = {
                                     scope.launch {
                                         productLibraryBusy = true
@@ -2434,6 +2434,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             remoteListings = loadAllStorePersonalListings(
                                                 context, stores, cacheMode, cutoffMillis, serverBase, deviceToken
                                             )
+                                            personalProductModeCache[cacheMode] = remoteListings
                                             productLibraryNextCursor = null
                                             productLibraryLocalOffset = 0
                                             productLibraryHasMoreLocal = false
@@ -2470,6 +2471,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 productLibraryLocalOffset = 0
                                                 productLibraryHasMoreLocal = false
                                                 remoteListings = refreshed
+                                                personalProductModeCache["new"] = refreshed
                                                 productLibraryMessage = when {
                                                     refreshed.isEmpty() && deviceToken.isNullOrBlank() ->
                                                         "لا توجد اكتشافات جديدة محلية منذ آخر بحث. اربط الخادم لمزامنة النتائج المؤكدة."
@@ -2822,6 +2824,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 val mergedPage = mergeLocalPendingListings(remoteListings + page.rows, local)
                                                 remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedPage, productLibraryNewSinceMillis)
                                                     else mergedPage
+                                                personalProductModeCache[personalProductsMode] = remoteListings
                                                 if (page.rows.isEmpty() && local.isEmpty()) productLibraryMessage = "لا توجد صفحات إضافية."
                                             } catch (error: Exception) {
                                                 productLibraryMessage = "تعذر تحميل الصفحة التالية: " + (error.message ?: "خطأ")
@@ -3244,90 +3247,151 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                     }
                     // Fixed offers filters stay visible while only the product list scrolls.
                     if (expanded && selectedPanelTab == "offers") {
-                        Column(
+                        Row(
                             Modifier.align(Alignment.TopStart)
                                 .fillMaxWidth()
                                 .padding(start = 9.dp, top = 133.dp, end = 9.dp)
                                 .background(Panel.copy(alpha = 0.99f))
-                                .padding(horizontal = 3.dp, vertical = 3.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                .padding(horizontal = 2.dp, vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("نطاق الخصم", color = Color.White, fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.labelMedium)
-                                Text("المعروض " + filteredPersonalListings.size, color = Muted,
-                                    style = MaterialTheme.typography.labelSmall)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                PERSONAL_PRODUCT_DISCOUNT_BANDS.forEach { band ->
-                                    FilterChip(
-                                        selected = selectedDiscountBand == band.id,
-                                        onClick = {
-                                            selectedDiscountBand = band.id
-                                            offersUiPrefs.edit().putString("discount_band", band.id).apply()
-                                        },
-                                        label = { Text(band.label, maxLines = 1, softWrap = false,
-                                            style = MaterialTheme.typography.labelSmall) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = when (band.id) {
-                                                "ALL" -> Color(0xFF334155)
-                                                "70_75" -> Color(0xFF854D0E)
-                                                "75_80" -> Color(0xFF9A3412)
-                                                "80_85" -> Color(0xFF9D174D)
-                                                "85_90" -> Color(0xFF6B21A8)
-                                                "90_95" -> Color(0xFF1D4ED8)
-                                                else -> Color(0xFF047857)
-                                            },
-                                            selectedLabelColor = Color.White,
-                                            containerColor = Color(0xFF132235),
-                                            labelColor = Muted
-                                        ),
-                                        modifier = Modifier.height(34.dp)
-                                    )
+                            Box(Modifier.weight(1f)) {
+                                OutlinedButton(
+                                    onClick = { productModeMenuExpanded = true },
+                                    enabled = !productLibraryBusy,
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                    contentPadding = PaddingValues(horizontal = 5.dp, vertical = 2.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color(0xFF0F766E).copy(alpha = 0.22f),
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(9.dp)
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("قائمة المنتجات", color = Color(0xFF5EEAD4),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp), maxLines = 1)
+                                        Text(personalProductModeOptions.firstOrNull { it.first == personalProductsMode }?.second ?: "النشطة",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("فرز العروض", color = Color.White, fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.labelMedium)
-                                Spacer(Modifier.weight(1f))
-                                Box {
-                                    OutlinedButton(
-                                        onClick = { productSortMenuExpanded = true },
-                                        modifier = Modifier.heightIn(min = 34.dp),
-                                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            PERSONAL_PRODUCT_SORT_OPTIONS.firstOrNull { it.id == selectedProductSort }?.label ?: "الأحدث أولاً",
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.labelSmall
+                                DropdownMenu(
+                                    expanded = productModeMenuExpanded,
+                                    onDismissRequest = { productModeMenuExpanded = false }
+                                ) {
+                                    personalProductModeOptions.forEach { (mode, label) ->
+                                        val modeColor = when (mode) {
+                                            "active" -> Color(0xFF14B8A6)
+                                            "new" -> Color(0xFFFB923C)
+                                            "favorites" -> Color(0xFFF472B6)
+                                            "all" -> Color(0xFF60A5FA)
+                                            else -> Color(0xFF94A3B8)
+                                        }
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    (if (personalProductsMode == mode) "✓  " else "") + label,
+                                                    color = if (personalProductsMode == mode) modeColor else Color.White,
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            },
+                                            onClick = {
+                                                productModeMenuExpanded = false
+                                                if (mode != personalProductsMode) selectPersonalProductsMode(mode)
+                                            }
                                         )
                                     }
-                                    DropdownMenu(
-                                        expanded = productSortMenuExpanded,
-                                        onDismissRequest = { productSortMenuExpanded = false }
-                                    ) {
-                                        PERSONAL_PRODUCT_SORT_OPTIONS.forEach { option ->
-                                            DropdownMenuItem(
-                                                text = { Text(option.label, style = MaterialTheme.typography.bodySmall) },
-                                                onClick = {
-                                                    selectedProductSort = option.id
-                                                    offersUiPrefs.edit().putString("sort_order", option.id).apply()
-                                                    productSortMenuExpanded = false
-                                                }
-                                            )
+                                }
+                            }
+                            Box(Modifier.weight(1f)) {
+                                OutlinedButton(
+                                    onClick = { discountBandMenuExpanded = true },
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                    contentPadding = PaddingValues(horizontal = 5.dp, vertical = 2.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color(0xFF7C3AED).copy(alpha = 0.19f),
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(9.dp)
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("نطاق الخصم", color = Color(0xFFC4B5FD),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp), maxLines = 1)
+                                        Text(PERSONAL_PRODUCT_DISCOUNT_BANDS.firstOrNull { it.id == selectedDiscountBand }?.label ?: "الكل",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = discountBandMenuExpanded,
+                                    onDismissRequest = { discountBandMenuExpanded = false }
+                                ) {
+                                    PERSONAL_PRODUCT_DISCOUNT_BANDS.forEach { band ->
+                                        val bandColor = when (band.id) {
+                                            "ALL" -> Color(0xFF94A3B8)
+                                            "70_75" -> Color(0xFFFBBF24)
+                                            "75_80" -> Color(0xFFFB923C)
+                                            "80_85" -> Color(0xFFF472B6)
+                                            "85_90" -> Color(0xFFA78BFA)
+                                            "90_95" -> Color(0xFF60A5FA)
+                                            else -> Color(0xFF34D399)
                                         }
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    (if (selectedDiscountBand == band.id) "✓  " else "") + band.label,
+                                                    color = if (selectedDiscountBand == band.id) bandColor else Color.White,
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            },
+                                            onClick = {
+                                                selectedDiscountBand = band.id
+                                                offersUiPrefs.edit().putString("discount_band", band.id).apply()
+                                                discountBandMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Box(Modifier.weight(1f)) {
+                                OutlinedButton(
+                                    onClick = { productSortMenuExpanded = true },
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                    contentPadding = PaddingValues(horizontal = 5.dp, vertical = 2.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color(0xFF1D4ED8).copy(alpha = 0.19f),
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(9.dp)
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("فرز العروض", color = Color(0xFF93C5FD),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp), maxLines = 1)
+                                        Text(PERSONAL_PRODUCT_SORT_OPTIONS.firstOrNull { it.id == selectedProductSort }?.label ?: "الأحدث",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = productSortMenuExpanded,
+                                    onDismissRequest = { productSortMenuExpanded = false }
+                                ) {
+                                    PERSONAL_PRODUCT_SORT_OPTIONS.forEach { option ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    (if (selectedProductSort == option.id) "✓  " else "") + option.label,
+                                                    color = if (selectedProductSort == option.id) Color(0xFF93C5FD) else Color.White,
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            },
+                                            onClick = {
+                                                selectedProductSort = option.id
+                                                offersUiPrefs.edit().putString("sort_order", option.id).apply()
+                                                productSortMenuExpanded = false
+                                            }
+                                        )
                                     }
                                 }
                             }
