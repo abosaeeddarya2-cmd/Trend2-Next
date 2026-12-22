@@ -2228,12 +2228,12 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                         val previousSpan = pressedChanges.map { change ->
                                                             val dx = change.previousPosition.x - previousCenterX
                                                             val dy = change.previousPosition.y - previousCenterY
-                                                            kotlin.math.sqrt(dx * dx + dy * dy)
+                                                            kotlin.math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
                                                         }.average().toFloat()
                                                         val currentSpan = pressedChanges.map { change ->
                                                             val dx = change.position.x - currentCenterX
                                                             val dy = change.position.y - currentCenterY
-                                                            kotlin.math.sqrt(dx * dx + dy * dy)
+                                                            kotlin.math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
                                                         }.average().toFloat()
                                                         val gestureZoom = if (previousSpan > 0.1f) currentSpan / previousSpan else 1f
                                                         if (gestureZoom.isFinite() && kotlin.math.abs(gestureZoom - 1f) > 0.001f) {
