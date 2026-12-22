@@ -24,6 +24,7 @@ image_policy = Path("apps/android/app/src/main/java/com/trend2/app/ProductImageS
 home_actions = Path("apps/android/app/src/main/java/com/trend2/app/Trend2HomeActions.kt").read_text(encoding="utf-8")
 product_cache = Path("apps/android/app/src/main/java/com/trend2/app/PersonalProductsCache.kt").read_text(encoding="utf-8")
 personal_product_filters = Path("apps/android/app/src/main/java/com/trend2/app/PersonalProductFilters.kt").read_text(encoding="utf-8")
+trendyol_navigation = Path("apps/android/app/src/main/java/com/trend2/app/TrendyolProductNavigation.kt").read_text(encoding="utf-8")
 worker_repository = Path("apps/worker/src/repository.js").read_text(encoding="utf-8")
 room_store = Path("apps/android/app/src/main/java/com/trend2/app/RoomLocalDataStore.kt").read_text(encoding="utf-8")
 outbox_worker = Path("apps/android/app/src/main/java/com/trend2/app/ScanOutboxWorker.kt").read_text(encoding="utf-8")
@@ -133,7 +134,7 @@ checks = {
     "app_update_preserves_application_id": 'applicationId = "com.trend2.app"' in build,
     "android_manifest_uses_adaptive_trend2_launcher_icon": 'android:icon="@mipmap/ic_launcher"' in manifest and 'android:roundIcon="@mipmap/ic_launcher_round"' in manifest and "<adaptive-icon" in launcher_icon,
     "android_launcher_icon_has_trend2_cart_and_discount_art": 'android:strokeColor="#FFFFFF"' in launcher_foreground and 'android:fillColor="#FF8A36"' in launcher_foreground and "trend2_next_icon_background" in launcher_icon and "gradient" in launcher_background,
-    "android_default_version_is_newer_than_previous_delivery": "?: 11" in build and '?: "0.2.9"' in build,
+    "android_default_version_is_newer_than_previous_delivery": "?: 12" in build and '?: "0.2.10"' in build,
     "app_update_increments_version_code_by_release_input": 'APP_VERSION_CODE' in build and 'APP_VERSION_NAME' in build,
     "app_update_route_runs_before_static_asset_fallback": '"/app-updates/*"' in wrangler and 'run_worker_first' in wrangler,
     "panel_width_can_shrink_below_legacy_minimum": 'getFloat("widthDp", 320f).coerceIn(190f, 420f)' in source and "minPanelWidthDp = 190f" in source,
@@ -161,12 +162,17 @@ checks = {
     "android_scan_cycles_next_saved_links_automatically": "PAGE_END_CONFIRMED" in source and "autoScanAfterNavigation" in source and "advanceSavedSearchLink" in source and "cycleMode" in source and "scanIntervalMinutes" in source,
     "android_manual_next_link_advances_from_current_search_url": "val currentPageUrl = withContext(Dispatchers.Main.immediate) { webView?.url ?: currentUrl }" in source and "withContext(Dispatchers.IO) { localFirstStore.advanceLink(selectedStore.id, currentPageUrl) }" in source and "withContext(Dispatchers.Main.immediate) { webView?.loadUrl(target) }" in source,
     "android_local_rejections_are_backed_up": '"rejectedScanBatches"' in room_store and '"rejected_scan_batches"' in room_store and "markBatchRejected" in room_store and "db.rejectedBatches().page" in room_store,
-    "panel_resize_handles_do_not_overlap_scroll_content": "top = if (expanded) 30.dp" in source and "bottom = if (expanded) 28.dp" in source,
+    "panel_resize_handles_do_not_overlap_scroll_content": "top = if (expanded) 78.dp" in source and "bottom = if (expanded) 28.dp" in source,
     "panel_geometry_is_saved_on_every_resize": 'putBoolean("dimensionsCustomized", true)' in source and 'putFloat("leftDp", panelLeftDp)' in source and 'putFloat("topDp", panelTopDp)' in source,
     "panel_dimension_remote_sync_includes_height_and_small_width": 'put("panelWidthDp", panelWidth.toInt().coerceIn(190, 420))' in source and 'put("panelHeightDp", panelHeightDp.toInt().coerceIn(220, 900))' in source,
     "keep_screen_awake_is_persisted_and_applied": 'putBoolean("keep_screen_on", keepScreenOn)' in source and "FLAG_KEEP_SCREEN_ON" in source,
     "desktop_mode_uses_desktop_user_agent_and_wide_viewport": "desktopUserAgent(context)" in source and "settings.useWideViewPort = true" in source and "width=1280, initial-scale=" in source and "settings.loadWithOverviewMode = false" in source,
     "desktop_mode_preference_is_persisted": 'putBoolean("desktop_mode", desktopMode)' in source,
+    "android_webview_content_starts_below_fixed_address_toolbar": "browserChromeHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp" in source and "Modifier.fillMaxSize().padding(top = browserChromeHeight)" in source,
+    "android_panel_drag_and_collapse_header_stays_outside_vertical_scroll": "top = if (expanded) 78.dp else 8.dp" in source and source.count("Modifier.align(Alignment.TopCenter)") >= 2 and "verticalScroll(rememberScrollState())" in source,
+    "android_offer_open_routes_to_official_trendyol_app_first": "openTrendyolProduct(context, item)" in source and "setPackage(TRENDYOL_ANDROID_PACKAGE)" in trendyol_navigation and 'TRENDYOL_ANDROID_PACKAGE = "trendyol.com"' in trendyol_navigation and "productUrl" in trendyol_navigation and "OPENED_IN_TRENDYOL" in source,
+    "android_offer_product_navigation_rejects_search_and_untrusted_urls": "normalizeTrendyolProductUrl" in trendyol_navigation and 'uri.scheme != "https"' in trendyol_navigation and "trustedHost" in trendyol_navigation and "isProductPath" in trendyol_navigation,
+    "android_offers_discount_buckets_are_shared_persisted_and_non_overlapping": all(value in personal_product_filters for value in ("70_75", "75_80", "80_85", "85_90", "90_95", "95_100", "includeMaximum = true", "filterPersonalProductsByDiscountBand")) and "filterPersonalProductsByDiscountBand" in source and "selectedDiscountBand" in source and 'getString("discount_band", "ALL")' in source and 'putString("discount_band", band.id)' in source,
     "top_browser_toolbar_has_address_and_history_controls": "Modifier.align(Alignment.TopCenter)" in source and 'contentDescription = "رجوع"' in source and 'contentDescription = "تقدم"' in source and "عنوان HTTPS" in source,
     "store_list_and_product_image_sections_are_visible": '"stores" ->' in source and '"offers" ->' in source and "fetchRemoteListings" in source,
     "browser_logs_are_persisted_and_bounded": 'putString("browser_events"' in source and "takeLast(100)" in source and "BrowserLogsSheet" in source,
