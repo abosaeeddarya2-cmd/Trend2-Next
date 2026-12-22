@@ -33,8 +33,9 @@ class ProductImageSourcePolicyTest {
         val sample = calculateSafeProductImageSampleSize(
             Int.MAX_VALUE, Int.MAX_VALUE, targetMaxDimension = 960, maxPixels = 900_000L
         )
-        assertTrue(sample != null && sample > 0)
-        assertEquals(0, sample!! and (sample - 1))
+        val sampleSize = sample ?: throw AssertionError("Sample size must be available for valid dimensions")
+        assertTrue(sampleSize > 0)
+        assertEquals(0, sampleSize and (sampleSize - 1))
         assertNull(calculateSafeProductImageSampleSize(0, 300))
         assertNull(calculateSafeProductImageSampleSize(300, -1))
     }
