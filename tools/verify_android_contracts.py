@@ -178,7 +178,7 @@ checks = {
     "android_progress_ui_exposes_pending_extraction_retries": "محاولات استخراج " in source and "قيد إعادة المحاولة " in source and "lastFailureReason" in source,
     "android_scanner_persists_structured_event_history": "scannerDiagnosticLogs" in source and "saveScannerDiagnosticLog" in source and "scanner_diagnostic_events" in source,
     "android_scanner_diagnostics_support_copy_and_download": "ClipboardManager" in source and "CreateDocument(\"application/json\")" in source and "buildDiagnosticExport" in source,
-    "android_scanner_diagnostics_export_valid_json_payload": '.put("scannerEvents", structuredEvents)' in source and '.put("browserApplicationEvents", org.json.JSONArray(browserLogs))' in source,
+    "android_scanner_diagnostics_export_valid_json_payload": '.put("scannerEvents", structuredEvents)' in source and '.put("browserApplicationEvents", org.json.JSONArray(browserLogs.filterNot(::shouldIgnoreExpectedWebViewNoise)))' in source,
     "android_webview_javascript_warnings_and_errors_are_logged": "onConsoleMessage" in source and "ConsoleMessage.MessageLevel.ERROR" in source and "ConsoleMessage.MessageLevel.WARNING" in source,
     "android_scanner_keeps_detailed_dom_rejection_samples": "card-rejected" in scanner and "describeCardAncestors" in scanner and "visibleProductIds" in scanner,
     "android_scanner_partial_batches_flush_before_scroll": "Flush a small partial batch before the next scroll" in scanner and "flushBuffer(buffer,state)" in scanner,
