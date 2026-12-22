@@ -162,7 +162,7 @@ checks = {
     "overlay_panel_content_remains_scrollable_inside_resized_bounds": "verticalScroll(rememberScrollState())" in source and 'putFloat("widthDp", panelWidth)' in source,
     "android_control_panel_tabs_are_fixed_above_scrollable_content": "Fixed navigation stays outside the vertical scroll container." in source and "top = if (expanded) 133.dp else 8.dp" in source and ".padding(start = 9.dp, top = 78.dp, end = 9.dp)" in source,
     "android_webview_expected_image_preload_warnings_are_filtered": "shouldIgnoreExpectedWebViewNoise(message)" in source and "not used because image loading is disabled" in source,
-    "android_webview_noisy_console_warnings_are_rate_limited": "prior.suppressed += 1\\n            return null" in source and "reportEvery" not in source,
+    "android_webview_noisy_console_warnings_are_rate_limited": "prior.suppressed += 1\n            return null" in source and "reportEvery" not in source,
     "android_retailer_optional_console_events_are_separated_from_app_errors": "isNonCriticalRetailerConsoleLine" in source and "ملاحظات Trendyol غير الحرجة" in source,
     "panel_has_bounded_drag_handle": '"⠿"' in source and "detectDragGestures" in source and 'putFloat("leftDp", panelLeftDp)' in source and 'putFloat("topDp", panelTopDp)' in source and "modifier = Modifier.align(Alignment.TopCenter)" in source,
     "panel_font_scale_remains_readable_when_width_is_reduced": "LocalDensity provides Density(density.density * panelUiScale, fontScale = density.fontScale * 0.90f)" in source and "fontScale = density.fontScale * 0.74f" not in source,
