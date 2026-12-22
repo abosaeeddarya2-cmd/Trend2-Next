@@ -158,7 +158,7 @@ test('reads wrapper-level discount attributes after card wrapper class changes',
  const result=await done(e);
  assert.equal(result.extracted,1);
  assert.equal(result.thresholdMatched,1);
- assert.equal(e.batches[0].items[0].advertisedDiscountPercent,78);
+ assert.equal(e.batches[0].items[0].advertisedDiscountPercent,78,JSON.stringify({events:e.events,batches:e.batches}));
 });
 test('does not mistake shipping badge text for the product title',async()=>{
  const root=new N('body');
@@ -282,7 +282,7 @@ test('finds renamed Trendyol product cards without counting hidden nested produc
  const result=await done(e);
  assert.equal(result.extracted,1);
  assert.equal(result.cardNotFound,0);
- assert.equal(e.batches.flatMap(x=>x.items)[0].advertisedDiscountPercent,82);
+ assert.equal(e.batches.flatMap(x=>x.items)[0].advertisedDiscountPercent,82,JSON.stringify({events:e.events,batches:e.batches}));
 });
 
 test('recognizes a product anchor that is itself the card wrapper',async()=>{
