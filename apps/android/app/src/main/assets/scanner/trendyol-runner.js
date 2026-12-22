@@ -138,16 +138,27 @@
       var amount = amountMinor(value, attrs[i] !== 'content' || semantic);
       if (amount == null) continue;
       if (attrs[i] === 'content' && !currencyToken(value)) {
-        var contextNode = node.parentElement;
-        var contextText = '';
-        try { contextText = String(contextNode && (contextNode.innerText || contextNode.textContent) || '')
-          .replace(/\s+/g, ' ').trim().slice(0,180); } catch (_) {}
-        var discountContext = /[%٪％]/.test(contextText) &&
-          /discount|indirim|sepette|sepet/i.test(contextText);
-        // If the same compact price block also contains an actual currency-bearing
-        // amount, do not accept an unlabelled content number as another price.
-        var hasCurrencyMarker = /(?:₺|\bTL\b|\bTRY\b)/i.test(contextText);
-        if (discountContext && hasCurrencyMarker) continue;
+        var contextNode = node;
+        var ambiguousDiscountContext = false;
+        // The percentage label and numeric itemprop can be separated by an inner
+        // wrapper; inspect only a bounded ancestor chain, never the whole document.
+        for (var contextDepth = 0; contextDepth < 4 && contextNode; contextDepth++) {
+          contextNode = contextNode.parentElement;
+          if (!contextNode) break;
+          var contextText = '';
+          try { contextText = String(contextNode.innerText || contextNode.textContent || '')
+            .replace(/\s+/g, ' ').trim().slice(0,180); } catch (_) {}
+          var discountContext = /[%٪％]/.test(contextText) &&
+            /discount|indirim|sepette|sepet/i.test(contextText);
+          var hasCurrencyMarker = /(?:₺|\bTL\b|\bTRY\b)/i.test(contextText);
+          if (discountContext && hasCurrencyMarker) {
+            ambiguousDiscountContext = true;
+            break;
+          }
+        }
+        // A numeric content value inside a discount block is not proof of a
+        // currency price; the currency-bearing visible amount is authoritative.
+        if (ambiguousDiscountContext) continue;
       }
       return {minor:amount,text:value,node:node};
     }
