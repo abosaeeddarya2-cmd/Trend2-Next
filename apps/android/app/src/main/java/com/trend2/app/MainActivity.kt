@@ -800,6 +800,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         val safeOptions = JSONObject.quote(options.toString())
         scannerBusy = true
         scannerPaused = false
+        autoAdvanceLocalEngineCycle = false
         scannerMessage = "جارٍ بدء محرك ${selectedStore.name}؛ يحفظ النتائج على الهاتف فقط."
         view.evaluateJavascript(script) {
             view.post {
@@ -829,7 +830,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             scannerMessage = "لا يوجد محرك فحص معتمد لهذا المتجر حتى الآن."
             return
         }
-        beginNewProductScanEpoch()
+        if (isTrendyol) beginNewProductScanEpoch()
         scope.launch {
             linkCursorBusy = true
             try {
@@ -1355,6 +1356,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 recordBrowserEvent("انتهى محرك $storeName: " + scannerMessage)
                                 if (event.optString("reason") == "PAGE_END_CONFIRMED" && autoAdvanceLocalEngineCycle) {
                                     scope.launch {
+                                        linkCursorBusy = true
                                         try {
                                             val profile = stores.firstOrNull { it.id == storeId } ?: error("STORE_NOT_FOUND")
                                             val settings = runCatching { JSONObject(profile.settingsJson) }.getOrDefault(JSONObject())
@@ -1388,6 +1390,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             autoStartLocalEngineAfterNavigation = false
                                             scannerMessage = "انتهى فحص $storeName؛ تعذر الانتقال للرابط التالي: " + (nextError.message ?: "خطأ")
                                             recordBrowserEvent(scannerMessage)
+                                        } finally {
+                                            linkCursorBusy = false
                                         }
                                     }
                                 } else if (autoAdvanceLocalEngineCycle && event.optString("reason") != "PAGE_END_CONFIRMED") {
