@@ -585,9 +585,23 @@
     var currentPriceContext = String(current.text || '');
     var currentPriceLabelContext = currentPriceContext;
     try {
-      var priceParent = current.node && current.node.parentElement;
-      var parentPriceContext = priceParent && String(priceParent.innerText || priceParent.textContent || '').replace(/\\s+/g,' ').trim();
-      if (parentPriceContext && parentPriceContext.length <= 180) currentPriceLabelContext = parentPriceContext;
+      // Basket-discount text is not always a direct sibling of the price node.
+      // Walk a small, bounded number of ancestors and prefer the nearest compact
+      // block that explicitly marks the amount as a basket-conditional price.
+      var priceParent = current.node;
+      for (var priceDepth = 0; priceDepth < 4 && priceParent; priceDepth++) {
+        priceParent = priceParent.parentElement;
+        if (!priceParent) break;
+        var parentPriceContext = String(priceParent.innerText || priceParent.textContent || '')
+          .replace(/\\s+/g,' ').trim();
+        if (parentPriceContext && parentPriceContext.length <= 180) {
+          if (/sepette|sepet/i.test(parentPriceContext)) {
+            currentPriceLabelContext = parentPriceContext;
+            break;
+          }
+          if (priceDepth === 0) currentPriceLabelContext = parentPriceContext;
+        }
+      }
     } catch (_) {}
     var priceContext = currentPriceContext + ' ' + (original ? original.text : '');
     if (NON_PRODUCT_CONTEXT.test(priceContext)) return {item:null,reason:'NON_PRODUCT_PRICE_CONTEXT'};
