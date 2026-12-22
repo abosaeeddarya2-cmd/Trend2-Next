@@ -77,8 +77,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
@@ -466,9 +464,6 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var offersListZoom by remember(context) {
         mutableFloatStateOf(offersUiPrefs.getFloat("list_zoom", 1f).coerceIn(0.75f, 1.50f))
     }
-    // Live pinch scale updates only the graphics layer; committed density/measurement changes once at gesture end.
-    val liveOffersListZoom = remember { mutableFloatStateOf(offersListZoom) }
-    SideEffect { liveOffersListZoom.floatValue = offersListZoom }
     var selectedDiscountBand by remember(context) {
         mutableStateOf(offersUiPrefs.getString("discount_band", "ALL")
             ?.takeIf { saved -> PERSONAL_PRODUCT_DISCOUNT_BANDS.any { it.id == saved } } ?: "ALL")
@@ -2537,17 +2532,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 ) {
                                     LazyColumn(
                                         modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)
-                                            .graphicsLayer {
-                                                // During a pinch, redraw through a layer instead of remeasuring every product card.
-                                                val transientScale = (liveOffersListZoom.floatValue / offersListZoom).coerceIn(0.5f, 2f)
-                                                scaleX = transientScale
-                                                scaleY = transientScale
-                                                transformOrigin = TransformOrigin(0f, 0f)
-                                            }
-                                            .pointerInput(Unit) {
+                                            // Keep the LazyColumn viewport and its measured bounds in sync.
+                                            // Pinch changes are accumulated locally and committed once on gesture end;
+                                            // scaling the whole LazyColumn layer clips rows at the viewport edge.
+                                            .pointerInput(offersListZoom) {
                                                 awaitEachGesture {
                                                     awaitFirstDown(requireUnconsumed = false)
-                                                    var zoomChanged = false
+                                                    var committedGestureScale = offersListZoom
                                                     do {
                                                         val event = awaitPointerEvent()
                                                         val pressedChanges = event.changes.filter { it.pressed }
@@ -2568,21 +2559,19 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             }.average().toFloat()
                                                             val gestureZoom = if (previousSpan > 0.1f) currentSpan / previousSpan else 1f
                                                             if (gestureZoom.isFinite() && kotlin.math.abs(gestureZoom - 1f) > 0.001f) {
-                                                                val currentScale = liveOffersListZoom.floatValue
+                                                                val currentScale = committedGestureScale
                                                                 val nextScale = (currentScale * gestureZoom).coerceIn(0.75f, 1.50f)
                                                                 if (kotlin.math.abs(nextScale - currentScale) > 0.001f) {
-                                                                    liveOffersListZoom.floatValue = nextScale
-                                                                    zoomChanged = true
+                                                                    committedGestureScale = nextScale
                                                                     pressedChanges.forEach { it.consume() }
                                                                 }
                                                             }
                                                         }
                                                     } while (event.changes.any { it.pressed })
                                                     // Commit once when the gesture finishes. Compose remeasures the list only once.
-                                                    if (zoomChanged) {
-                                                        val committedScale = liveOffersListZoom.floatValue
-                                                        offersListZoom = committedScale
-                                                        offersUiPrefs.edit().putFloat("list_zoom", committedScale).apply()
+                                                    if (kotlin.math.abs(committedGestureScale - offersListZoom) > 0.001f) {
+                                                        offersListZoom = committedGestureScale
+                                                        offersUiPrefs.edit().putFloat("list_zoom", committedGestureScale).apply()
                                                     }
                                                 }
                                             },
