@@ -4,7 +4,7 @@
   if (window.Trend2StoreEngineFactory) return;
 
   function textOf(node) {
-    return String(node && (node.innerText || node.textContent || '') || '').replace(/\\s+/g, ' ').trim();
+    return String(node && (node.innerText || node.textContent || '') || '').replace(/\s+/g, ' ').trim();
   }
 
   function parsePriceMinor(value) {
@@ -30,8 +30,8 @@
     } else if (dot >= 0) {
       const fraction = raw.length - dot - 1;
       raw = fraction > 0 && fraction <= 2
-        ? raw.slice(0, dot).replace(/\\./g, '') + '.' + raw.slice(dot + 1)
-        : raw.replace(/\\./g, '');
+        ? raw.slice(0, dot).replace(/\./g, '') + '.' + raw.slice(dot + 1)
+        : raw.replace(/\./g, '');
     }
     const amount = Number(raw);
     if (!Number.isFinite(amount) || amount <= 0) return null;
@@ -97,10 +97,10 @@
   function productIdFromUrl(url) {
     const path = String(url || '').split('?')[0];
     const patterns = [
-      /\\/dp\\/([A-Z0-9]{8,14})(?:\\/|$)/i,
-      /\\/gp\\/product\\/([A-Z0-9]{8,14})(?:\\/|$)/i,
+      /\/dp\/([A-Z0-9]{8,14})(?:\/|$)/i,
+      /\/gp\/product\/([A-Z0-9]{8,14})(?:\/|$)/i,
       /(?:product|p|prd|sku)[-_/]([A-Z0-9]{5,24})(?:[-_/]|$)/i,
-      /[-_]([A-Z0-9]{7,24})(?:\\.html)?$/i
+      /[-_]([A-Z0-9]{7,24})(?:\.html)?$/i
     ];
     for (let i = 0; i < patterns.length; i += 1) {
       const match = path.match(patterns[i]);
@@ -130,7 +130,7 @@
     let stopRequested = false;
     let sessionId = '';
     let batchSequence = 0;
-    let pendingAcks = new Map();
+    const pendingAcks = new Map();
     let seen = new Set();
     let lastCount = 0;
 
@@ -143,8 +143,7 @@
       } catch (_) {}
     }
 
-    function readJsonLdProduct(node, products) {
-      if (!node) return null;
+    function readJsonLdProduct(products) {
       const structuredProducts = products || [];
       const candidate = structuredProducts.find(function (product) {
         const rawUrl = typeof product.url === 'string' ? product.url : product.url && product.url['@id'];
@@ -170,7 +169,7 @@
       if (!productUrl && isDetail) productUrl = sameSiteProductUrl(window.location.href, config);
       if (!productUrl) return null;
 
-      const structured = readJsonLdProduct(card, structuredProducts);
+      const structured = readJsonLdProduct(structuredProducts);
       const structuredOffer = structured && (Array.isArray(structured.offers) ? structured.offers[0] : structured.offers);
       const title = firstText(card, config.titleSelectors) ||
         String(structured && structured.name || '').trim() ||
@@ -244,17 +243,15 @@
           Array.prototype.push.apply(scopes, document.querySelectorAll(selector));
         } catch (_) {}
       });
-      const unique = Array.from(new Set(scopes));
-      unique.forEach(function (card) {
+      Array.from(new Set(scopes)).forEach(function (card) {
         if (!visible(card)) return;
         const item = extractCard(card, false, structuredProducts);
         if (item) rows.push(item);
       });
 
       if (!rows.length) {
-        const hasProductJsonLd = structuredProducts.length > 0;
         const detailPath = config.productDetailPattern.test(window.location.pathname);
-        if (hasProductJsonLd || detailPath) {
+        if (structuredProducts.length > 0 || detailPath) {
           const detailRoot = document.querySelector(config.detailContainerSelector) || document.body;
           const item = extractCard(detailRoot, true, structuredProducts);
           if (item) rows.push(item);
@@ -326,20 +323,19 @@
           return true;
         });
         for (let offset = 0; offset < fresh.length; offset += 10) {
-          const batch = fresh.slice(offset, offset + 10);
-          const accepted = await sendBatch(batch);
+          const accepted = await sendBatch(fresh.slice(offset, offset + 10));
           if (!accepted) { reason = 'LOCAL_SAVE_FAILED'; stopRequested = true; break; }
-          lastCount += batch.length;
+          lastCount += Math.min(10, fresh.length - offset);
         }
         emit('scan-progress', { step: step + 1, extracted: lastCount, newOnPage: fresh.length });
         if (stopRequested) break;
 
         const beforeY = window.scrollY || 0;
-        const beforeHeight = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+        const beforeHeight = Math.max(document.body.scrollHeight || 0, document.documentElement.scrollHeight || 0);
         window.scrollTo(0, beforeY + Math.max(600, Math.floor(window.innerHeight * 0.82)));
         await new Promise(function (resolve) { window.setTimeout(resolve, 800); });
         const afterY = window.scrollY || 0;
-        const afterHeight = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+        const afterHeight = Math.max(document.body.scrollHeight || 0, document.documentElement.scrollHeight || 0);
         if (afterY <= beforeY && afterHeight <= beforeHeight) emptyBottomPasses += 1;
         else emptyBottomPasses = 0;
         if (emptyBottomPasses >= 2) { reason = 'PAGE_END_CONFIRMED'; break; }
