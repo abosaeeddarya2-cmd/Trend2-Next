@@ -100,10 +100,9 @@ internal object BackgroundSearchStatusNotification {
         val scanned = counts.optInt("scanned", 0).coerceAtLeast(0)
         val matched = counts.optInt("qualified", counts.optInt("thresholdMatched", 0)).coerceAtLeast(0)
         val stored = counts.optInt("stored", 0).coerceAtLeast(0)
-        val lastRunAt = prefs.getLong(
-            BackgroundSearchScheduler.KEY_LAST_RUN_AT,
-            prefs.getLong(BackgroundSearchScheduler.KEY_LAST_STARTED_AT, 0L)
-        )
+        val lastCompletedAt = prefs.getLong(BackgroundSearchScheduler.KEY_LAST_RUN_AT, 0L)
+        val lastStartedAt = prefs.getLong(BackgroundSearchScheduler.KEY_LAST_STARTED_AT, 0L)
+        val lastRunAt = if (running) maxOf(lastStartedAt, lastCompletedAt) else maxOf(lastCompletedAt, lastStartedAt)
         val blockedUntil = prefs.getLong(BackgroundSearchScheduler.KEY_CHALLENGE_BLOCKED_UNTIL, 0L)
         val nextRunAt = prefs.getLong(BackgroundSearchScheduler.KEY_NEXT_RUN_AT, 0L)
             .takeIf { it > 0L }
