@@ -30,7 +30,7 @@ internal object ProductImageSourcePolicy {
         // contain words such as logo, star, discount or campaign; those are not evidence
         // that the image is decorative.
         val assetName = (parsed.path + "?" + (parsed.query ?: "")).lowercase()
-        if (Regex("(?:product[-_]?badge|campaign[-_]?badge|promo(?:tion)?[-_]?badge|advantage[-_]?badge|avantajli[-_]?urun(?:[-_]?badge)?|campaign[-_]?banner|promo[-_]?banner)")
+        if (Regex("(?:product[-_]?badge|campaign[-_]?badge|promo(?:tion)?[-_]?badge|advantage[-_]?badge|avantajl[ıi][-_]?[uü]r[uü]n(?:[-_]?badge)?|campaign[-_]?banner|promo[-_]?banner)")
                 .containsMatchIn(assetName)) return null
         val productPath = path.contains("/mnresize/") || path.contains("/pim/") ||
             path.contains("/product/") || path.contains("/prod/") ||
