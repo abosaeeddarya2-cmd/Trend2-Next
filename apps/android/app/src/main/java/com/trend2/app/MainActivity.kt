@@ -615,7 +615,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         // Show a previously loaded list immediately. Switching tabs should not trigger
         // another network round-trip or flash the "updating results" state.
         val cached = personalProductModeCache[mode]
-        if (cached != null) {
+        // "New" is a live window spanning every search since the user's last refresh.
+        // Always rebuild it from all Room/server pages when entering the tab; a stale
+        // per-mode cache may predate scans performed while another tab was selected.
+        if (cached != null && mode != "new") {
             remoteListings = cached
             productLibraryMessage = "عرض النتائج المحفوظة لقائمة $label. استخدم زر التحديث عند الحاجة لجلب أحدث البيانات."
             return
@@ -1236,13 +1239,15 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             // Commit to the local outbox first. A scan batch is only acknowledged
                             // after this durable local write succeeds, even when the server is offline.
                             val local = withContext(Dispatchers.IO) { localFirstStore.enqueueScanBatch(rawPayload) }
+                            val newDiscoveryRows = local.optJSONArray("newProducts")?.let { products ->
+                                (0 until products.length()).mapNotNull { products.optJSONObject(it) }
+                            }.orEmpty()
                             // Notify once, immediately after the first durable local insertion of each product.
                             Trend2NewProductNotifications.notifyDiscovered(context, local.optJSONArray("newProducts"))
                             if (selectedPanelTab == "offers" && personalProductsMode == "new" && productLibraryNewSinceMillis > 0L) {
                                 val cutoff = productLibraryNewSinceMillis
-                                val localRows = withContext(Dispatchers.IO) {
-                                    loadLocalPendingListings(context, "trendyol", 0)
-                                }
+                                // Merge the full just-persisted batch, not only the first 100 Room rows.
+                                val localRows = newDiscoveryRows
                                 val cachedNewRows = withContext(Dispatchers.IO) {
                                     loadPersonalProductsCache(context, "trendyol", "new")
                                 }
@@ -1298,9 +1303,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 fetchPersonalListingsPage(serverBase, deviceToken!!, "trendyol", "active", false,
                                                     discoveredAfter = discoveredAfter)
                                             }
-                                            val localNewRows = withContext(Dispatchers.IO) {
-                                                loadLocalPendingListings(context, "trendyol", 0)
-                                            }
+                                            val localNewRows = newDiscoveryRows
                                             val cachedNewRows = withContext(Dispatchers.IO) {
                                                 loadPersonalProductsCache(context, "trendyol", "new")
                                             }
