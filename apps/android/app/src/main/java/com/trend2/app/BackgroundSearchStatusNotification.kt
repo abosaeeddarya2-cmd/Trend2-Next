@@ -77,12 +77,13 @@ internal object BackgroundSearchStatusNotification {
         )
         val counts = runCatching { JSONObject(progressJson ?: "{}") }.getOrDefault(JSONObject())
         val scanned = counts.optInt("scanned", 0).coerceAtLeast(0)
-        val matched = counts.optInt("qualified", counts.optInt("thresholdMatched", 0)).coerceAtLeast(0)
+        val matched = counts.optInt("thresholdMatched", counts.optInt("qualified", 0)).coerceAtLeast(0)
         val stored = counts.optInt("stored", 0).coerceAtLeast(0)
 
         val lastCompletedAt = prefs.getLong(BackgroundSearchScheduler.KEY_LAST_RUN_AT, 0L)
         val lastStartedAt = prefs.getLong(BackgroundSearchScheduler.KEY_LAST_STARTED_AT, 0L)
-        val lastRunAt = if (running) maxOf(lastStartedAt, lastCompletedAt) else maxOf(lastCompletedAt, lastStartedAt)
+        val lastRunAt = if (running) lastStartedAt.takeIf { it > 0L } ?: lastCompletedAt
+            else lastCompletedAt.takeIf { it > 0L } ?: lastStartedAt
         val blockedUntil = prefs.getLong(BackgroundSearchScheduler.KEY_CHALLENGE_BLOCKED_UNTIL, 0L)
         val nextRunAt = prefs.getLong(BackgroundSearchScheduler.KEY_NEXT_RUN_AT, 0L)
             .takeIf { it > 0L }
