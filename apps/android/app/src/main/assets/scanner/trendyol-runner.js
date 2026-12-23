@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.2.1') return;
+  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.2.3') return;
 
   var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
   var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,.p-card-chldrn-cntnr,.prdct-cntnr-wrppr,.p-card-wrppr,[data-testid="product-card"],[data-testid*="product-card"],article';
@@ -706,6 +706,47 @@
       }
     } catch (_) {}
   }
+  // Durable checkpoint keyed by the saved-link ID, not by a volatile WebView instance.
+  function checkpointStorageKey(raw) {
+    var key = String(raw || (location.pathname + location.search)).slice(0,320);
+    return 'trend2.scan.session.v3:' + encodeURIComponent(key);
+  }
+  function loadScanCheckpoint(raw) {
+    try {
+      var data = JSON.parse(localStorage.getItem(checkpointStorageKey(raw)) || 'null');
+      return data && data.version === 3 ? data : null;
+    } catch (_) { return null; }
+  }
+  function persistScanCheckpoint(state, force) {
+    if (!state || !state.backgroundMode || !state.checkpointStorageKey) return;
+    var now = Date.now();
+    if (!force && state.checkpointDirty < 10 && now - state.checkpointSavedAt < 5000 &&
+        state.sessionSteps % 4 !== 0) return;
+    try {
+      localStorage.setItem(state.checkpointStorageKey, JSON.stringify({
+        version:3, sessionId:state.sessionId, startedAt:state.sessionStartedAt,
+        scrollY:Math.max(0,Math.floor(window.scrollY || window.pageYOffset || 0)),
+        completed:Array.from(state.completed).slice(-5000),
+        ignored:Array.from(state.ignored).slice(-2000),
+        scanned:state.scanned, attempted:state.attempted, extracted:state.extracted,
+        thresholdMatched:state.thresholdMatched, belowThreshold:state.belowThreshold,
+        discountUnknownFiltered:state.discountUnknownFiltered, discountUnknown:state.discountUnknown,
+        cardNotFound:state.cardNotFound, priceNotFound:state.priceNotFound,
+        otherRejected:state.otherRejected, duplicateAnchors:state.duplicateAnchors,
+        stored:state.stored, serverStored:state.serverStored, qualified:state.qualified,
+        enqueued:state.enqueued, newlyDiscovered:state.newlyDiscovered, steps:state.steps,
+        savedAt:now
+      }));
+      state.checkpointDirty = 0;
+      state.checkpointSavedAt = now;
+    } catch (_) {
+      // Storage quota/private browsing must not crash an otherwise valid scan.
+    }
+  }
+  function clearScanCheckpoint(state) {
+    if (!state || !state.checkpointStorageKey) return;
+    try { localStorage.removeItem(state.checkpointStorageKey); } catch (_) {}
+  }
   function challengeDetected() {
     var path = String(location.pathname || '').toLowerCase();
     if (/captcha|challenge|robot|verify/.test(path)) return true;
@@ -760,7 +801,7 @@
   }
   async function flushBuffer(buffer, state) {
     if (!buffer.length) return true;
-    var batch = buffer.slice(0,10);
+    var batch = buffer.slice(0,20);
     try {
       var outcome = await sendBatch(batch,state);
       buffer.splice(0,batch.length);
@@ -768,6 +809,7 @@
       state.serverStored += Number(outcome.serverStored || 0);
       state.qualified += Number(outcome.qualified || 0);
       state.enqueued += Number(outcome.enqueued || 0);
+      state.newlyDiscovered += Number(outcome.newlyDiscovered || 0);
       event('batch-saved',Object.assign({
         batchSize:batch.length,localStored:Number(outcome.stored || 0),
         serverStored:Number(outcome.serverStored || 0),qualified:Number(outcome.qualified || 0),
@@ -854,13 +896,13 @@
       minimumDiscountPercent:state.minimumDiscountPercent,thresholdMatched:state.thresholdMatched,
       belowThreshold:state.belowThreshold,discountUnknownFiltered:state.discountUnknownFiltered,
       lastFailureReason:state.lastFailureReason || '',extracted:state.extracted,stored:state.stored,
-      serverStored:state.serverStored,qualified:state.qualified,enqueued:state.enqueued,steps:state.steps,
+      serverStored:state.serverStored,qualified:state.qualified,enqueued:state.enqueued,newlyDiscovered:state.newlyDiscovered,steps:state.steps,
       cardNotFound:state.cardNotFound,priceNotFound:state.priceNotFound,otherRejected:state.otherRejected,
       discountUnknown:state.discountUnknown,duplicateAnchors:state.duplicateAnchors,uploadFailed:state.uploadFailed
     };
   }
   async function runLoop(state) {
-    var delays = [1700,1500,1350,1200,1100,1000,925,875,825,800];
+    var delays = [1500,1250,1100,950,850,750,650,550,475,425];
     var stepHeight = Math.max(360,Math.min(900,Math.floor((window.innerHeight || 700) * 0.72)));
     var buffer = [];
     var bottomStable = 0;
@@ -905,6 +947,15 @@
         }
       }
 
+      if (state.resumePending) {
+        state.resumePending = false;
+        var resumeY = Math.max(0, Number(state.resumeScrollY || 0));
+        if (resumeY > 0) {
+          try { window.scrollTo(0, resumeY); } catch (_) {}
+          await delay(450);
+          event('checkpoint-resumed',{sessionId:state.sessionId,scrollY:resumeY,completed:state.completed.size,scanned:state.scanned});
+        }
+      }
       var uniqueAnchors = new Map();
       if (state.productDetailMode) {
         var detailUrl = allowedProductUrl(location.href);
@@ -968,6 +1019,8 @@
           : (state.productDetailMode ? extractCard(null,id,null,location.href) : extractCard(anchor,id));
         if (result && result.item) {
           state.completed.add(id);
+          state.checkpointDirty++;
+          persistScanCheckpoint(state,false);
           state.anchorById.delete(id);
           state.extracted++;
           if (result.item.advertisedDiscountPercent == null || result.item.referencePriceMinor == null) state.discountUnknown++;
@@ -1022,6 +1075,8 @@
             else if (reason === 'PRICE_NOT_FOUND') state.priceNotFound++;
             else state.otherRejected++;
             state.ignored.add(id);
+            state.checkpointDirty++;
+            persistScanCheckpoint(state,false);
             state.anchorById.delete(id);
             state.unresolved.set(id,reason);
             var sample = {listingId:id,reason:reason,attempts:attemptNo,
@@ -1058,7 +1113,7 @@
         await delay(250);
         continue;
       }
-      if (state.steps >= state.maxScrollSteps) {
+      if (state.sessionSteps >= state.maxScrollSteps) {
         var pendingRetry = pendingRetryCount(state);
         if (pendingRetry > 0 && Date.now() - state.startedAt < state.maxDurationMs) {
           // Do not end a page while discovered cards still have scheduled extraction retries.
@@ -1073,13 +1128,15 @@
       var beforeHeight = document.documentElement ? document.documentElement.scrollHeight : 0;
       window.scrollBy({top:stepHeight,left:0,behavior:'auto'});
       state.steps++;
+      state.sessionSteps++;
       await delay(delays[state.speedLevel - 1]);
+      persistScanCheckpoint(state,false);
       if (!state.running) break;
       var afterY = window.scrollY || window.pageYOffset || 0;
       var afterHeight = document.documentElement ? document.documentElement.scrollHeight : beforeHeight;
       var atBottom = (window.innerHeight + afterY) >= afterHeight - 140;
       if (atBottom && Math.abs(afterY - beforeY) < 2 && afterHeight === beforeHeight && processedThisStep === 0 &&
-          pendingRetryCount(state) === 0 && Date.now() - state.lastNewProductAt >= 2500) bottomStable++;
+          pendingRetryCount(state) === 0 && Date.now() - state.lastNewProductAt >= 4500) bottomStable++;
       else bottomStable = 0;
       if (bottomStable >= 4) { state.reason='PAGE_END_CONFIRMED'; break; }
       event('progress',progressPayload(state));
@@ -1087,6 +1144,8 @@
     if (buffer.length && state.reason !== 'BATCH_UPLOAD_FAILED') await flushBuffer(buffer,state);
     state.uploadFailed = buffer.length;
     state.running = false;
+    if (state.reason === 'PAGE_END_CONFIRMED' || state.reason === 'PRODUCT_DETAIL_COMPLETED' || state.reason === 'COMPLETED') clearScanCheckpoint(state);
+    else persistScanCheckpoint(state,true);
     event('finished',Object.assign({reason:state.reason || 'COMPLETED',uploadError:state.uploadError || '',unresolvedSamples:state.unresolvedSamples},progressPayload(state)));
     cleanup();
   }
@@ -1100,23 +1159,46 @@
     if (challengeDetected()) return {ok:false,error:'CHALLENGE_DETECTED'};
     var speed = Math.floor(Number(config.speedLevel) || 5);
     speed = Math.max(1,Math.min(10,speed));
-    var maxSteps = Math.floor(Number(config.maxScrollSteps) || 200);
-    maxSteps = Math.max(1,Math.min(250,maxSteps));
+    var maxSteps = Math.floor(Number(config.maxScrollSteps) || 1200);
+    maxSteps = Math.max(1,Math.min(3000,maxSteps));
     var initialContentGrace = Math.floor(Number(config.initialContentGraceMs) || 18000);
     initialContentGrace = Math.max(5000,Math.min(45000,initialContentGrace));
-    var duration = Math.floor(Number(config.maxDurationMs) || 600000);
-    duration = Math.max(10000,Math.min(600000,duration));
+    var duration = Math.floor(Number(config.maxDurationMs) || 720000);
+    duration = Math.max(10000,Math.min(1200000,duration));
+    var checkpointRaw = backgroundMode ? loadScanCheckpoint(config.checkpointKey || '') : null;
+    var sessionId = String(config.sessionId || (checkpointRaw && checkpointRaw.sessionId) ||
+      ((window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now()));
+    var checkpointNumber = function (key) { return Math.max(0, Number(checkpointRaw && checkpointRaw[key]) || 0); };
     run = {
-      running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
+      running:true,sessionId:sessionId,
       speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
       initialContentWaitLogged:false,initialProductAnchorCount:0,firstProductAnchorAt:0,productDetailMode:/-p-\d+/i.test(location.pathname),
-      startedAt:Date.now(),lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,backgroundMode:backgroundMode,backgroundIntervalMinutes:Number(config.backgroundIntervalMinutes || 30),
+      startedAt:Date.now(),sessionStartedAt:checkpointRaw ? checkpointNumber('startedAt') : Date.now(),
+      lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,
+      backgroundMode:backgroundMode,backgroundIntervalMinutes:Number(config.backgroundIntervalMinutes || 30),
+      checkpointStorageKey:backgroundMode ? checkpointStorageKey(config.checkpointKey || '') : '',
+      checkpointDirty:0,checkpointSavedAt:Date.now(),resumePending:!!checkpointRaw,
+      resumeScrollY:checkpointRaw ? checkpointNumber('scrollY') : 0,
+      sessionSteps:0,
       minimumDiscountPercent:normalizeDiscountPercent(config.minimumDiscountPercent),
-      applyDiscountThreshold:config.applyDiscountThreshold !== false,thresholdMatched:0,belowThreshold:0,discountUnknownFiltered:0,
-      discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),anchorById:new Map(),knownAnchors:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
+      applyDiscountThreshold:config.applyDiscountThreshold !== false,
+      thresholdMatched:checkpointNumber('thresholdMatched'),belowThreshold:checkpointNumber('belowThreshold'),
+      discountUnknownFiltered:checkpointNumber('discountUnknownFiltered'),
+      discovered:new Set(),discoveredAt:new Map(),
+      completed:new Set(checkpointRaw && Array.isArray(checkpointRaw.completed) ? checkpointRaw.completed : []),
+      ignored:new Set(checkpointRaw && Array.isArray(checkpointRaw.ignored) ? checkpointRaw.ignored : []),
+      anchorById:new Map(),knownAnchors:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),
+      unresolved:new Map(),unresolvedSamples:[],scanned:checkpointNumber('scanned'),attempted:checkpointNumber('attempted'),
+      lastFailureReason:'',extracted:checkpointNumber('extracted'),stored:checkpointNumber('stored'),
+      serverStored:checkpointNumber('serverStored'),qualified:checkpointNumber('qualified'),
+      enqueued:checkpointNumber('enqueued'),newlyDiscovered:checkpointNumber('newlyDiscovered'),
+      steps:checkpointNumber('steps'),cardNotFound:checkpointNumber('cardNotFound'),
+      priceNotFound:checkpointNumber('priceNotFound'),otherRejected:checkpointNumber('otherRejected'),
+      discountUnknown:checkpointNumber('discountUnknown'),duplicateAnchors:checkpointNumber('duplicateAnchors'),
+      uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
     if (!backgroundMode) document.addEventListener('visibilitychange',onVisibilityChange);
-    event('started',{sessionId:run.sessionId,speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
+    event('started',{sessionId:run.sessionId,backgroundMode:backgroundMode,speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
       minimumDiscountPercent:run.minimumDiscountPercent,applyDiscountThreshold:run.applyDiscountThreshold,
       scanMode:run.productDetailMode ? 'single_product_detail' : 'search_or_category',pageUrl:String(location.href || '').slice(0,240)});
     runLoop(run).catch(function (error) {
@@ -1134,7 +1216,7 @@
     readDiscountBadgeForTest:function (card) { return readBadge(card); },
     findProductCardForTest:function (anchor,id) { return findProductCard(anchor,id); },
     extractProductCardForTest:function (anchor,id) { return extractCard(anchor,id); },
-    version:'0.2.2',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    version:'0.2.3',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }
