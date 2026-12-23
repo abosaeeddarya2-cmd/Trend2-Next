@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
@@ -119,13 +120,14 @@ internal object Trend2NewProductNotifications {
                 val title = item.optString("title").ifBlank { "منتج جديد" }.take(64)
                 val content = formatProductContent(item)
                 val notificationId = notificationIdFor(listingKey)
+                val productPendingIntent = productPendingIntent(appContext, item, notificationId)
                 val child = NotificationCompat.Builder(appContext, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
                     .setContentTitle("Trend2 · $title")
                     .setContentText(content)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(formatProductSummary(item)))
                     .setGroup(NOTIFICATION_GROUP)
-                    .setContentIntent(pendingIntent)
+                    .setContentIntent(productPendingIntent)
                     .setAutoCancel(true)
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .setOnlyAlertOnce(true)
@@ -136,7 +138,7 @@ internal object Trend2NewProductNotifications {
                     CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                         val bitmap = Trend2ProductImages.loadFirst(imageUrls) ?: return@launch
                         val imageNotification = buildPictureNotification(
-                            appContext, pendingIntent, title, content, formatProductSummary(item), bitmap
+                            appContext, productPendingIntent, title, content, formatProductSummary(item), bitmap
                         )
                         runCatching { NotificationManagerCompat.from(appContext).notify(notificationId, imageNotification) }
                     }
@@ -183,6 +185,25 @@ internal object Trend2NewProductNotifications {
             }
         }
         return ProductImageSourcePolicy.prioritize(values.toList())
+    }
+
+    private fun productPendingIntent(context: Context, item: JSONObject, requestCode: Int): PendingIntent {
+        val productUrl = item.optString("productUrl").ifBlank {
+            item.optString("url")
+        }.trim()
+        val listingKey = item.optString("listingKey").ifBlank { requestCode.toString() }
+        val intent = Intent(context, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_OPEN_PRODUCT_FROM_NOTIFICATION
+            data = Uri.Builder().scheme("trend2").authority("product").appendPath(listingKey).build()
+            putExtra(MainActivity.EXTRA_OPEN_PRODUCT_URL, productUrl)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     private fun notificationIdFor(listingKey: String): Int {
