@@ -136,6 +136,8 @@ internal object BackgroundSearchScheduler {
             editor.putLong(KEY_LAST_STARTED_AT, startedAt)
                 .putLong(KEY_NEXT_RUN_AT, startedAt + intervalMinutes(context) * 60_000L)
         }
+        val eventUrl = event.optString("pageUrl")
+        if (eventUrl.isNotBlank()) editor.putString(KEY_LAST_URL, eventUrl.take(500))
         editor.apply()
         BackgroundSearchStatusNotification.refresh(context)
     }
