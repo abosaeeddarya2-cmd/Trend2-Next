@@ -43,6 +43,10 @@ for index in range(1, 12):
     )
 upgrade_counts = upgrade.execute("SELECT product_count,batch_count FROM scan_sessions WHERE session_id='upgrade-session'").fetchone()
 assert upgrade_counts["product_count"] == 120 and upgrade_counts["batch_count"] == 12
+upgrade.execute(
+    "INSERT INTO devices(device_id,owner_telegram_id,device_name,token_hash,status,expires_at,created_at) VALUES(?,?,?,?,?,?,?)",
+    ("device-upgrade", "100", "Android upgrade", "u" * 64, "active", "2027-12-20T00:00:00Z", "2026-12-20T00:00:00Z")
+)
 upgrade.executescript(migration_files[-1].read_text(encoding="utf-8"))
 assert not upgrade.execute("PRAGMA foreign_key_check").fetchall(), "database upgrade left broken foreign keys"
 assert {"personal_listing_state", "listing_alert_cycles", "listing_alert_history", "device_background_commands"}.issubset(
