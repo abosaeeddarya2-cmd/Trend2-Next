@@ -2267,11 +2267,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             Switch(checked = false, onCheckedChange = {}, enabled = false)
                                         }
                                         Text(
-                                            "غير متاح للتفعيل بعد: محرك Trendyol الحالي يحتاج صفحة WebView مرئية. يلزم ربط مصدر API/Feed مصرح به أو موافقة خطية قبل تشغيل البحث والهاتف مغلق.",
+                                            "الهاتف هو محرك البحث والخادم المحلي: ينفذ الفحص ويحفظ المنتجات والأسعار في Room. Cloudflare يبقى وسيط Telegram للأوامر والنتائج والتنبيهات، ولا ينفذ البحث.",
                                             color = Orange, style = MaterialTheme.typography.labelSmall
                                         )
                                         Text(
-                                            "بعد اعتماد المصدر سيُحفظ الاكتشاف في Room ثم يُزامن إلى الخادم، ويظهر في «الجديدة» مع إشعار واحد دون تكرار.",
+                                            "التفعيل متوقف حتى نختبر محرك هاتف مستقلًا ومصدر بيانات يسمح بالاستخدام الآلي. لن نعتمد WebView مخفية أو نتجاوز CAPTCHA أو قيود الموقع. بعد اعتماده تُضاف المنتجات إلى «الجديدة» ويصدر إشعار Android، ثم تُرسل إلى Cloudflare عند توفر الإنترنت.",
                                             color = Muted, style = MaterialTheme.typography.labelSmall
                                         )
                                     }
