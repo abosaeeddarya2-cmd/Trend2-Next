@@ -2272,8 +2272,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 Text("البحث التلقائي في الخلفية", color = Color.White, fontWeight = FontWeight.Bold,
                                                     style = MaterialTheme.typography.bodySmall)
-                                                Text("الهاتف يبحث ويحفظ محليًا · Cloudflare يربط Telegram فقط",
+                                                Text("الهاتف هو محرك البحث والخادم المحلي؛ Cloudflare يبقى وسيط Telegram ولا ينفذ البحث.",
                                                     color = Color(0xFF93C5FD), style = MaterialTheme.typography.labelSmall)
+                                                Text("تُحفظ النتائج على الهاتف أولًا ثم تُرسل إلى Cloudflare عند توفر الإنترنت.",
+                                                    color = Muted, style = MaterialTheme.typography.labelSmall)
                                             }
                                             Switch(
                                                 checked = backgroundSearchEnabled,
