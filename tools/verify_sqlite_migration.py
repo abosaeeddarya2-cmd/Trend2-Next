@@ -14,8 +14,13 @@ for migration_file in migration_files:
     connection.executescript(migration_file.read_text(encoding="utf-8"))
 
 # Prove migration 0008 upgrades a populated v7 session without losing rows or its batch ledger,
-# then apply all later migrations (including v9) to the upgraded database.
-assert len(migration_files) >= 9 and migration_files[-2].name.startswith("0008_") and migration_files[-1].name.startswith("0009_")
+# then apply personal-product migration 0009 and phone background-command migration 0010.
+assert (
+    len(migration_files) >= 10
+    and migration_files[-3].name.startswith("0008_")
+    and migration_files[-2].name.startswith("0009_")
+    and migration_files[-1].name.startswith("0010_phone_background_commands")
+)
 upgrade = sqlite3.connect(":memory:")
 upgrade.row_factory = sqlite3.Row
 upgrade.execute("PRAGMA foreign_keys = ON")
@@ -40,9 +45,12 @@ upgrade_counts = upgrade.execute("SELECT product_count,batch_count FROM scan_ses
 assert upgrade_counts["product_count"] == 120 and upgrade_counts["batch_count"] == 12
 upgrade.executescript(migration_files[-1].read_text(encoding="utf-8"))
 assert not upgrade.execute("PRAGMA foreign_key_check").fetchall(), "database upgrade left broken foreign keys"
-assert {"personal_listing_state", "listing_alert_cycles", "listing_alert_history"}.issubset(
+assert {"personal_listing_state", "listing_alert_cycles", "listing_alert_history", "device_background_commands"}.issubset(
     {row[0] for row in upgrade.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 )
+background_columns = {row[1] for row in upgrade.execute("PRAGMA table_info(devices)")}
+assert {"background_enabled", "background_interval_minutes", "background_state", "background_last_run_at", "background_last_error"}.issubset(background_columns)
+assert upgrade.execute("SELECT background_interval_minutes FROM devices WHERE device_id='device-upgrade'").fetchone()[0] == 30
 upgrade.close()
 
 tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -51,14 +59,15 @@ expected = {
     "delivery_outbox", "command_ledger", "event_log", "devices",
     "device_pair_codes", "telegram_updates", "scan_leases", "device_preferences", "backup_downloads", "backup_download_chunks",
     "scan_sessions", "scan_session_batches", "device_link_cursors", "device_scan_commands", "device_scan_status",
-    "personal_listing_state", "listing_alert_cycles", "listing_alert_history",
+    "personal_listing_state", "listing_alert_cycles", "listing_alert_history", "device_background_commands",
 }
 missing = expected - tables
 assert not missing, f"missing tables: {sorted(missing)}"
 scan_status_columns = {row[1] for row in connection.execute("PRAGMA table_info(device_scan_status)")}
 assert "diagnostics_json" in scan_status_columns, "device_scan_status is missing persisted scanner diagnostics"
 columns = {row[1] for row in connection.execute("PRAGMA table_info(devices)")}
-assert {"device_name", "token_hash", "owner_telegram_id"}.issubset(columns)
+assert {"device_name", "token_hash", "owner_telegram_id", "background_enabled", "background_interval_minutes", "background_state", "background_last_run_at", "background_last_error"}.issubset(columns)
+assert connection.execute("SELECT background_interval_minutes FROM devices WHERE device_id='12345678-1234-1234-1234-123456789012'").fetchone()[0] == 30
 
 # Temporary encrypted download files are split into bounded rows and cascade-delete with their owner record.
 connection.execute("INSERT INTO backup_downloads(download_id,owner_telegram_id,token_hash,file_name,chunk_count,size_chars,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
@@ -78,6 +87,32 @@ connection.execute(
     "INSERT INTO device_preferences(device_id,revision,preferences_json,updated_at) VALUES(?,?,?,?)",
     ("12345678-1234-1234-1234-123456789012", 1, preferences, "2026-12-20T00:00:00Z")
 )
+connection.execute(
+    "INSERT INTO device_background_commands(command_id,device_id,owner_telegram_id,action,interval_minutes,status,created_at,expires_at) VALUES(?,?,?,?,?,'pending',?,?)",
+    ("bg-command-15", "12345678-1234-1234-1234-123456789012", "100", "set_interval", 15, now, "2026-12-27T00:00:00Z")
+)
+assert connection.execute(
+    "SELECT action,interval_minutes,status FROM device_background_commands WHERE command_id='bg-command-15'"
+).fetchone()[:] == ("set_interval", 15, "pending")
+for invalid_interval in (10, 20, 45, 120):
+    try:
+        connection.execute(
+            "INSERT INTO device_background_commands(command_id,device_id,owner_telegram_id,action,interval_minutes,status,created_at,expires_at) VALUES(?,?,?,?,?,'pending',?,?)",
+            (f"bg-invalid-{invalid_interval}", "12345678-1234-1234-1234-123456789012", "100", "set_interval", invalid_interval, now, "2026-12-27T00:00:00Z")
+        )
+    except sqlite3.IntegrityError:
+        pass
+    else:
+        raise AssertionError(f"background interval {invalid_interval} was accepted")
+connection.execute(
+    "UPDATE devices SET background_enabled=1,background_interval_minutes=15,background_state='scheduled' WHERE device_id=?",
+    ("12345678-1234-1234-1234-123456789012",)
+)
+background_device = connection.execute(
+    "SELECT background_enabled,background_interval_minutes,background_state FROM devices WHERE device_id=?",
+    ("12345678-1234-1234-1234-123456789012",)
+).fetchone()
+assert background_device[:] == (1, 15, "scheduled")
 assert connection.execute("SELECT revision FROM device_preferences WHERE device_id=?", ("12345678-1234-1234-1234-123456789012",)).fetchone()[0] == 1
 try:
     connection.execute(
@@ -255,7 +290,7 @@ connection.execute("INSERT INTO device_scan_status(device_id,owner_telegram_id,s
                    ("12345678-1234-1234-1234-123456789012","100","trendyol","running","2026-12-20T00:00:00Z"))
 assert connection.execute("SELECT cycle_count FROM device_link_cursors WHERE device_id=?",("12345678-1234-1234-1234-123456789012",)).fetchone()[0] == 2
 connection.execute("DELETE FROM devices WHERE device_id=?",("12345678-1234-1234-1234-123456789012",))
-for table in ("device_link_cursors","device_scan_commands","device_scan_status"):
+for table in ("device_link_cursors","device_scan_commands","device_scan_status","device_background_commands"):
     assert connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
 connection.close()
-print("SQLITE_MIGRATION_PASS: schema, upgrade v7-to-v8-to-v9, personal archive/history, alert cycles, quotas, cursor, device commands/status, FK cascade, leases, outbox, Telegram dedupe")
+print("SQLITE_MIGRATION_PASS: schema, upgrade v7-to-v8-to-v9-to-v10, personal archive/history, alert cycles, quotas, cursor, visible/background device commands, 15/30/60 interval constraints, FK cascade, leases, outbox, Telegram dedupe")
