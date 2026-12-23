@@ -87,8 +87,8 @@ internal class BackgroundSearchWorker(
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             } else 0
             setForeground(ForegroundInfo(
-                BackgroundSearchStatusNotification.STATUS_NOTIFICATION_ID,
-                BackgroundSearchStatusNotification.build(app),
+                BackgroundSearchStatusNotification.FOREGROUND_NOTIFICATION_ID,
+                BackgroundSearchStatusNotification.buildForeground(app),
                 fgsType
             ))
             reportStatus()
