@@ -183,7 +183,7 @@ checks = {
     "android_launcher_icon_has_trend2_cart_and_discount_art": 'android:strokeColor="#FFFFFF"' in launcher_foreground and 'android:fillColor="#FF8A27"' in launcher_foreground and "trend2_next_icon_background" in launcher_icon and "gradient" in launcher_background,
     "android_room_persists_bounded_20_product_batches": "MAX_PRODUCTS_PER_BATCH = 20" in room_store and "MAX_BATCH_BYTES = 64 * 1024" in room_store,
     "android_notification_collapsed_layout_exposes_start_stop_without_expanding": "trend2_notification_start" in Path("apps/android/app/src/main/res/layout/trend2_notification_compact.xml").read_text(encoding="utf-8") and "trend2_notification_stop" in Path("apps/android/app/src/main/res/layout/trend2_notification_compact.xml").read_text(encoding="utf-8"),
-    "android_default_version_is_newer_than_previous_delivery": "?: 31" in build and '?: "0.2.29"' in build,
+    "android_default_version_is_newer_than_previous_delivery": "?: 32" in build and '?: "0.2.30"' in build,
     "app_update_increments_version_code_by_release_input": 'APP_VERSION_CODE' in build and 'APP_VERSION_NAME' in build,
     "app_update_route_runs_before_static_asset_fallback": '"/app-updates/*"' in wrangler and 'run_worker_first' in wrangler,
     "panel_width_can_shrink_below_legacy_minimum": 'getFloat("widthDp", 320f).coerceIn(190f, 420f)' in source and "minPanelWidthDp = 190f" in source,
