@@ -221,6 +221,12 @@ internal object BackgroundSearchScheduler {
     }
 
     @Synchronized
+    fun renewRunLease(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_STATE, STATE_DISABLED) != STATE_RUNNING) return
+        prefs.edit().putLong(KEY_RUN_LEASE_UNTIL, nowMs + 4 * 60_000L).apply()
+    }
+
     fun releaseRunLease(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_RUN_LEASE_UNTIL).commit()
         BackgroundSearchStatusNotification.refresh(context, force = true)
