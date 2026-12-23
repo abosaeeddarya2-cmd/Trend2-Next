@@ -3,60 +3,74 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:padding="10dp">
+    android:paddingStart="9dp"
+    android:paddingEnd="9dp"
+    android:paddingTop="7dp"
+    android:paddingBottom="7dp">
     <TextView
         android:id="@+id/trend2_notification_title"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="Trend2 · يبحث الآن"
         android:textColor="#FFFFFF"
-        android:textSize="14sp"
+        android:textSize="15sp"
         android:textStyle="bold"
-        android:maxLines="1" />
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:includeFontPadding="false" />
     <TextView
         android:id="@+id/trend2_notification_summary"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:text="فحص 0 • مطابقة 0 • جديدة 0"
+        android:text="فحص 0 • مطابقة 0 • جديد 0&#10;التالي 17:30"
         android:textColor="#E6EDF8"
-        android:textSize="11sp" />
+        android:textSize="12sp"
+        android:maxLines="2"
+        android:includeFontPadding="false" />
     <TextView
         android:id="@+id/trend2_notification_details"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:text="آخر بحث: —\nمحفوظة: 0 • بانتظار إشعار: 0\nالتالي: 17:30"
+        android:text="مستخرجة: 0 • محفوظة: 0&#10;آخر بحث: — • التالي: 17:30"
         android:textColor="#CBD5E1"
-        android:textSize="10sp" />
+        android:textSize="11sp"
+        android:maxLines="3"
+        android:ellipsize="end"
+        android:includeFontPadding="false" />
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="7dp"
+        android:layout_marginTop="6dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
         <TextView
             android:id="@+id/trend2_notification_start"
             android:layout_width="0dp"
-            android:layout_height="34dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
             android:gravity="center"
             android:background="@drawable/bg_trend2_notification_start"
-            android:text="بدء فحص كامل الآن"
+            android:text="ابدأ الآن"
             android:textColor="#FFFFFF"
             android:textStyle="bold"
-            android:textSize="11sp" />
+            android:textSize="12sp"
+            android:maxLines="1"
+            android:includeFontPadding="false" />
         <TextView
             android:id="@+id/trend2_notification_stop"
             android:layout_width="0dp"
-            android:layout_height="34dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="7dp"
             android:gravity="center"
             android:background="@drawable/bg_trend2_notification_stop"
-            android:text="إيقاف البحث"
+            android:text="إيقاف"
             android:textColor="#FFFFFF"
             android:textStyle="bold"
-            android:textSize="11sp" />
+            android:textSize="12sp"
+            android:maxLines="1"
+            android:includeFontPadding="false" />
     </LinearLayout>
 </LinearLayout>
