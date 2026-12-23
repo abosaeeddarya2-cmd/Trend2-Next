@@ -1074,6 +1074,44 @@ test('visible-page Trendyol batch is bounded, validated and persisted before del
   assert.match(repository.outbox.values().next().value.payload.text, /خصم مؤكد 90%/);
 });
 
+test('paired Android background Trendyol batches are accepted only with a supported interval', async () => {
+  const { repository, handler } = setup();
+  const originalGet = repository.get.bind(repository);
+  repository.get = (id) => {
+    const store = originalGet(id);
+    if (store && id === 'trendyol') store.settings.enabled = true;
+    return store;
+  };
+  const published = [];
+  const env = { DELIVERY_QUEUE: { async send(message) { published.push(message); } } };
+  const body = {
+    mode: 'background_periodic', pageVisible: false, backgroundIntervalMinutes: 30,
+    sessionId: 'background-session-123', batchId: 'background-batch-123',
+    pageUrl: 'https://www.trendyol.com/sr?tag=background',
+    items: [{
+      listingId: '7654321', productUrl: 'https://www.trendyol.com/background-item-p-7654321',
+      title: 'Background scan test item', currentPriceMinor: 10000, referencePriceMinor: 50000,
+      advertisedDiscountPercent: 80, currency: 'TRY', sellerKey: 'unknown', variantKey: 'default',
+      condition: 'NEW', priceBasis: 'STANDARD_BUY_NOW', priceContextText: '100 TL',
+      observedAt: new Date().toISOString()
+    }]
+  };
+  const valid = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' }, body: JSON.stringify(body)
+  }), env);
+  assert.equal(valid.status, 200);
+  assert.equal((await valid.json()).stored, 1);
+  assert.equal(repository.scannedRows.length, 1);
+  assert.equal(published.length, 1);
+
+  const invalid = await handler(new Request('https://worker.example/api/v1/scans/trendyol/batches', {
+    method: 'POST', headers: { 'x-test-auth': 'device', 'content-type': 'application/json' },
+    body: JSON.stringify({ ...body, batchId: 'background-batch-124', backgroundIntervalMinutes: 5 })
+  }), env);
+  assert.equal(invalid.status, 400);
+  assert.equal((await invalid.json()).error, 'SUPPORTED_DEVICE_SCAN_MODE_REQUIRED');
+});
+
 test('visible-page Trendyol ingestion accepts and alerts a verified 100 percent badge', async () => {
   const { repository, handler } = setup();
   const originalGet = repository.get.bind(repository);
