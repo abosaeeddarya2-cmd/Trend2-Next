@@ -369,6 +369,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ScanOutboxScheduler.ensurePeriodic(this)
         ScanOutboxScheduler.ensureNotificationChecks(this)
+        BackgroundSearchScheduler.ensureCommandPolling(this)
+        BackgroundSearchScheduler.updateSearchSchedule(this)
         Trend2NewProductNotifications.flushPending(this)
         val savedServerBase = getSharedPreferences("trend2_server", Context.MODE_PRIVATE).getString("base", "").orEmpty()
         if (savedServerBase.isNotBlank() && !DeviceTokenVault(this).load().isNullOrBlank()) {
@@ -398,6 +400,15 @@ class MainActivity : ComponentActivity() {
 private fun Trend2Browser(startSavedLinksRequest: Int) {
     val context = LocalContext.current
     val notificationPrefs = remember(context) { context.getSharedPreferences("trend2_notification_state", Context.MODE_PRIVATE) }
+    val backgroundSearchPrefs = remember(context) { context.getSharedPreferences(BackgroundSearchScheduler.PREFS, Context.MODE_PRIVATE) }
+    var backgroundIntervalMinutes by remember(context) { mutableIntStateOf(BackgroundSearchScheduler.intervalMinutes(context)) }
+    var backgroundIntervalMenuExpanded by remember { mutableStateOf(false) }
+    var backgroundSearchMessage by remember {
+        mutableStateOf(
+            if (BackgroundSearchScheduler.hasApprovedSource(context)) "جاهز للجدولة."
+            else "مصدر البحث الخلفي غير مهيأ."
+        )
+    }
     var notificationChecksEnabled by remember { mutableStateOf(notificationPrefs.getBoolean("enabled", true)) }
     var notificationPermissionMessage by remember { mutableStateOf("إشعارات الهاتف تعتمد على صلاحية Android وجدولة الخلفية.") }
     var localDiagnostics by remember { mutableStateOf<JSONObject?>(null) }
@@ -2256,22 +2267,86 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 Text("البحث التلقائي في الخلفية", color = Color.White, fontWeight = FontWeight.Bold,
                                                     style = MaterialTheme.typography.bodySmall)
-                                                Text("الفاصل المستهدف: كل 30 دقيقة", color = Color(0xFF93C5FD),
-                                                    style = MaterialTheme.typography.labelSmall)
+                                                Text("الهاتف يبحث ويحفظ محليًا · Cloudflare يربط Telegram فقط",
+                                                    color = Color(0xFF93C5FD), style = MaterialTheme.typography.labelSmall)
                                             }
-                                            Switch(checked = false, onCheckedChange = {}, enabled = false)
+                                            Switch(
+                                                checked = BackgroundSearchScheduler.isEnabled(context),
+                                                onCheckedChange = { requested ->
+                                                    val accepted = BackgroundSearchScheduler.setEnabled(context, requested)
+                                                    if (!accepted) {
+                                                        backgroundSearchMessage = "لا يمكن التفعيل بعد: مصدر البحث الخلفي غير مهيأ."
+                                                    } else {
+                                                        backgroundSearchMessage = if (requested) "تم تفعيل الجدولة." else "تم إيقاف البحث الخلفي."
+                                                    }
+                                                },
+                                                enabled = BackgroundSearchScheduler.hasApprovedSource(context)
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text("الفاصل بين عمليات البحث", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                                Text("يُحفظ على الهاتف ويُرسل إلى WorkManager عند توفر مصدر معتمد.",
+                                                    color = Muted, style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            Box {
+                                                OutlinedButton(
+                                                    onClick = { backgroundIntervalMenuExpanded = true },
+                                                    modifier = Modifier.height(34.dp),
+                                                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        containerColor = Color(0xFF1D4ED8).copy(alpha = 0.24f),
+                                                        contentColor = Color(0xFFDBEAFE)
+                                                    ),
+                                                    shape = RoundedCornerShape(8.dp)
+                                                ) {
+                                                    Text("⏱ $backgroundIntervalMinutes دقيقة",
+                                                        style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                                }
+                                                DropdownMenu(
+                                                    expanded = backgroundIntervalMenuExpanded,
+                                                    onDismissRequest = { backgroundIntervalMenuExpanded = false }
+                                                ) {
+                                                    listOf(15, 30, 60).forEach { minutes ->
+                                                        DropdownMenuItem(
+                                                            text = {
+                                                                Text(
+                                                                    (if (backgroundIntervalMinutes == minutes) "✓  " else "") + "$minutes دقيقة",
+                                                                    color = if (backgroundIntervalMinutes == minutes) Color(0xFF60A5FA) else Color.White,
+                                                                    style = MaterialTheme.typography.bodySmall
+                                                                )
+                                                            },
+                                                            onClick = {
+                                                                backgroundIntervalMinutes = minutes
+                                                                BackgroundSearchScheduler.saveInterval(context, minutes)
+                                                                backgroundIntervalMenuExpanded = false
+                                                                backgroundSearchMessage = "تم حفظ الفاصل: $minutes دقيقة."
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                         Text(
-                                            "الهاتف هو محرك البحث والخادم المحلي: ينفذ الفحص ويحفظ المنتجات والأسعار في Room. Cloudflare يبقى وسيط Telegram للأوامر والنتائج والتنبيهات، ولا ينفذ البحث.",
-                                            color = Orange, style = MaterialTheme.typography.labelSmall
+                                            backgroundSearchMessage,
+                                            color = if (BackgroundSearchScheduler.hasApprovedSource(context)) Color(0xFF4ADE80) else Orange,
+                                            style = MaterialTheme.typography.labelSmall
                                         )
                                         Text(
-                                            "التفعيل متوقف حتى نختبر محرك هاتف مستقلًا ومصدر بيانات يسمح بالاستخدام الآلي. لن نعتمد WebView مخفية أو نتجاوز CAPTCHA أو قيود الموقع. بعد اعتماده تُضاف المنتجات إلى «الجديدة» ويصدر إشعار Android، ثم تُرسل إلى Cloudflare عند توفر الإنترنت.",
+                                            "مصدر البحث الخلفي غير مهيأ في هذا الإصدار. الفحص المرئي اليدوي الحالي لم يتغير ويظل يعمل كما كان. لن تُستخدم WebView مخفية أو تجاوزات CAPTCHA أو قيود الموقع.",
+                                            color = Muted, style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Text(
+                                            "بعد ربط مصدر مسموح به: يحفظ الهاتف الاكتشاف في Room ويضيفه إلى «الجديدة» ويرسل إشعار Android؛ وتُرفع النتائج إلى Cloudflare ثم Telegram عند توفر الإنترنت.",
                                             color = Muted, style = MaterialTheme.typography.labelSmall
                                         )
                                     }
