@@ -13,8 +13,8 @@ android {
         applicationId = "com.trend2.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.gradleProperty("APP_VERSION_CODE").orNull?.toIntOrNull() ?: 30
-        versionName = providers.gradleProperty("APP_VERSION_NAME").orNull ?: "0.2.28"
+        versionCode = providers.gradleProperty("APP_VERSION_CODE").orNull?.toIntOrNull() ?: 31
+        versionName = providers.gradleProperty("APP_VERSION_NAME").orNull ?: "0.2.29"
     }
 
     signingConfigs {
