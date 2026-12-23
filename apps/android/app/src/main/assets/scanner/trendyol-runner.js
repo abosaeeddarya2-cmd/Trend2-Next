@@ -536,7 +536,7 @@
         var trustedImageHost = imageHost === 'cdn.dsmcdn.com' || imageHost.endsWith('.dsmcdn.com') ||
           imageHost === 'cdn.trendyol.com' || imageHost.endsWith('.trendyol.com');
         var imagePath = parsedImage.pathname.toLowerCase();
-        var promotionalUrl = /(?:^|[/_.-])(?:badge|campaign|promo|promotion|advantage|avantaj(?:li|lı)?|discount|indirim|logo|ribbon|sticker)(?:[/_.?&=-]|$)/i.test(imagePath);
+        var promotionalUrl = /(?:^|[\\/_.-])(?:product[-_]?badge|campaign[-_]?badge|promo[-_]?badge|promotion[-_]?badge|advantage[-_]?badge|avantajli[-_]?urun(?:[-_]?badge)?|campaign[-_]?banner|promo[-_]?banner)(?:[\\/_.?&=-]|$)/i.test(imagePath);
         var productImagePath = imagePath.indexOf('/mnresize/') >= 0 || imagePath.indexOf('/pim/') >= 0 ||
           imagePath.indexOf('/product/') >= 0 || imagePath.indexOf('/prod/') >= 0 ||
           /\.(?:jpe?g|png|webp|avif|gif)$/.test(imagePath);
@@ -551,30 +551,22 @@
           if (candidate) addImageCandidate(candidate);
         });
       }
-      var promotionalImageMetadata = /\b(?:badge|promo|promotion|advantage|avantaj(?:li|lı)?|discount|indirim|shipping|delivery|cargo|kargo|logo|ribbon|sticker|star)\b/i;
+      // Only reject an image when that image itself is explicitly marked as a
+      // campaign badge. Do not inspect ancestor card classes: legitimate product
+      // cards commonly contain "discount", "star", "shipping" or "logo" classes.
+      var promotionalImageMetadata = /(?:product[-_ ]?badge|campaign[-_ ]?badge|promo(?:tion)?[-_ ]?badge|advantage[-_ ]?badge|avantajli[\\s_-]*urun(?:[\\s_-]*badge)?)/i;
       function imageNodeMetadata(node) {
         var parts = [];
-        var currentNode = node;
-        for (var depth = 0; currentNode && depth < 4; depth++, currentNode = currentNode.parentElement) {
-          ['alt','title','aria-label','class','id','data-testid','data-role'].forEach(function (key) {
-            try {
-              var value = currentNode.getAttribute && currentNode.getAttribute(key);
-              if (value) parts.push(String(value));
-            } catch (_) {}
-          });
-        }
-        return parts.join(' ').slice(0,1200);
+        ['alt','title','aria-label','class','id','data-testid','data-role'].forEach(function (key) {
+          try {
+            var value = node && node.getAttribute && node.getAttribute(key);
+            if (value) parts.push(String(value));
+          } catch (_) {}
+        });
+        return parts.join(' ').slice(0,500);
       }
       function isPromotionalImageNode(node) {
-        if (!node || promotionalImageMetadata.test(imageNodeMetadata(node))) return true;
-        try {
-          if (isHidden(node)) return true;
-          var rect = node.getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0 && (rect.width < 48 || rect.height < 48)) return true;
-          if (node.naturalWidth > 0 && node.naturalHeight > 0 &&
-              (node.naturalWidth < 96 || node.naturalHeight < 96)) return true;
-        } catch (_) {}
-        return false;
+        return !node || promotionalImageMetadata.test(imageNodeMetadata(node));
       }
       function imageNodeScore(node) {
         try {
@@ -591,10 +583,11 @@
       }
       var imageNodes = [];
       try {
-        var anchoredImages = anchor && anchor.querySelectorAll ? Array.from(anchor.querySelectorAll('img')) : [];
-        imageNodes = anchoredImages.length ? anchoredImages : Array.from(card.querySelectorAll('img'));
-        imageNodes = imageNodes.filter(function (node) { return !isPromotionalImageNode(node); })
-          .sort(function (a,b) { return imageNodeScore(a) - imageNodeScore(b); }).slice(0,6);
+        // Restore the broad card-level collection used before 0.2.24.
+        // Some super-deal cards place the actual photo outside the product anchor.
+        imageNodes = Array.from(card.querySelectorAll('img')).slice(0,16)
+          .filter(function (node) { return !isPromotionalImageNode(node); })
+          .sort(function (a,b) { return imageNodeScore(a) - imageNodeScore(b); });
       } catch (_) { imageNodes = []; }
       var imageGate = window.__TREND2_IMAGE_GATE_V1__;
       imageNodes.forEach(function (img) {
@@ -612,9 +605,7 @@
       });
       // Some Trendyol card templates expose the photo as a CSS background instead of an IMG.
       var backgroundNodes = [];
-      if (!imageUrls.length) {
-        try { backgroundNodes = Array.from(card.querySelectorAll('[style*="background"]')).slice(0,8); } catch (_) {}
-      }
+      try { backgroundNodes = Array.from(card.querySelectorAll('[style*="background"]')).slice(0,8); } catch (_) {}
       backgroundNodes.forEach(function (node) {
         try {
           if (promotionalImageMetadata.test(imageNodeMetadata(node))) return;
@@ -711,7 +702,7 @@
   function event(type, extra) {
     try {
       if (window.Trend2NativeScanner && typeof window.Trend2NativeScanner.onEvent === 'function') {
-        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.2.1'},extra || {})));
+        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.2.2'},extra || {})));
       }
     } catch (_) {}
   }
