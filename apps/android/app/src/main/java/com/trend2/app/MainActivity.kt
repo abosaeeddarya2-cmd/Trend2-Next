@@ -378,6 +378,7 @@ class MainActivity : ComponentActivity() {
         ScanOutboxScheduler.ensureNotificationChecks(this)
         BackgroundSearchScheduler.ensureCommandPolling(this)
         BackgroundSearchScheduler.updateSearchSchedule(this)
+        BackgroundSearchStatusNotification.refresh(this, force = true)
         Trend2NewProductNotifications.flushPending(this)
         val savedServerBase = getSharedPreferences("trend2_server", Context.MODE_PRIVATE).getString("base", "").orEmpty()
         if (savedServerBase.isNotBlank() && !DeviceTokenVault(this).load().isNullOrBlank()) {
