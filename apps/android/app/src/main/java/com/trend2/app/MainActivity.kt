@@ -1207,6 +1207,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             batchId = batch.optString("batchId", "")
                             val currentHost = try { URI(webView?.url ?: "").host?.lowercase() } catch (_: Exception) { null }
                             if (!scannerBusy || selectedStoreId != "trendyol" ||
+                                !BackgroundSearchScheduler.isManualScanLeaseActive(context) ||
                                 currentHost !in setOf("www.trendyol.com", "trendyol.com")) {
                                 error("SCANNER_CONTEXT_CHANGED_OR_UNSUPPORTED_STORE")
                             }
@@ -1341,11 +1342,34 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         recordScannerDiagnostic(event)
                         when (event.optString("type")) {
                             "started" -> {
+                                if (BackgroundSearchScheduler.acquireManualScanLease(context)) {
+                                    BackgroundSearchScheduler.recordManualProgress(context, event)
+                                } else {
+                                    scannerBusy = false
+                                    scannerMessage = "هناك جلسة فحص أخرى تعمل؛ لن يبدأ فحص يدوي متداخل."
+                                    recordBrowserEvent(scannerMessage)
+                                    webView?.post {
+                                        webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('BACKGROUND_SCAN_ACTIVE')", null)
+                                    }
+                                }
+                            }
+                            "progress", "paused", "resumed", "batch-saved", "upload-error" ->
+                                BackgroundSearchScheduler.recordManualProgress(context, event)
+                            "finished" ->
+                                BackgroundSearchScheduler.finishManualScan(context, event.optString("pageUrl", currentUrl), event)
+                        }
+                        when (event.optString("type")) {
+                            "started" -> {
                                 autoScanStartInFlight = false
                                 autoScanGeneration += 1
-                                scannerBusy=true; scannerPaused=false; scannerSessionId=event.optString("sessionId")
-                                scannerMessage="بدأ فحص صفحة Trendyol الظاهرة؛ قراءة المنتجات ونسب الخصم جارية."
-                                postDeviceScanStatus("running",event)
+                                if (BackgroundSearchScheduler.isManualScanLeaseActive(context)) {
+                                    scannerBusy=true; scannerPaused=false; scannerSessionId=event.optString("sessionId")
+                                    scannerMessage="بدأ فحص صفحة Trendyol الظاهرة؛ قراءة المنتجات ونسب الخصم جارية."
+                                    postDeviceScanStatus("running",event)
+                                } else {
+                                    scannerBusy = false
+                                    scannerMessage = "توقف الفحص المرئي لأن جلسة أخرى تملك محرك البحث."
+                                }
                             }
                             "paused" -> {
                                 scannerPaused = true
@@ -2215,6 +2239,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         OutlinedButton(onClick = {
                                             webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('USER_STOP'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
                                             if (linkCursorBusy && autoAdvanceLocalEngineCycle) webView?.stopLoading()
+                                            BackgroundSearchScheduler.releaseManualScanLease(context)
                                             scannerBusy = false; scannerPaused=false
                                             autoStartLocalEngineAfterNavigation = false
                                             autoAdvanceLocalEngineCycle = false
