@@ -103,6 +103,15 @@ The APK can be retrieved from the workflow's Artifacts section. The debug APK is
 - Android WebView runner start/stop, page visibility/challenge checks, lazy-card retries, one in-flight 10-item batch and stop on navigation/throttling contracts.
 - Existing Control Center and server packaging contracts.
 
+## 2026-12-23 — Android background Trendyol scan CI (PR #15, 0.2.23)
+
+- Runtime test added: a background-mode parser session continues and saves a batch while the test document is hidden; batch mode is `background_periodic`, `pageVisible=false`, and the declared interval is preserved.
+- Worker test added: paired-device background batch ingestion succeeds for a supported interval and rejects an unsupported interval.
+- Android contracts verify the dedicated WebView worker, shared Trendyol runner, Room outbox persistence, immediate local discovery notifications, foreground notification, supported schedule intervals and the retained visible-scan path.
+- GitHub Actions run `51301656193`: source/contract verification PASS; source + server package PASS; Android debug build PASS; package metadata and APK v2 signature PASS; checksum and upload PASS.
+- APK `0.2.23` / versionCode `25`, package `com.trend2.app`; SHA-256 `ebb09fca2dcaa075a0841d0738d59f07738e5b768466b9c102891df8cecb7f20`.
+- Physical device, live Trendyol closed-app scan, Android Doze/battery behavior, Cloudflare deployment/D1 and live Telegram delivery remain NOT RUN.
+
 ## Not run / not implemented
 
 - Physical Android installation, screen taps, overlay interaction, orientation, renderer-death, pairing round-trip, WebView DOM compatibility on a live Trendyol page, battery/Doze and long-run tests: NOT RUN.
