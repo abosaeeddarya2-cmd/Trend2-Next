@@ -46,6 +46,18 @@ class BackgroundSearchStatusNotificationTest {
     }
 
     @Test
+    fun launcherIconOptionsHaveThreeDistinctChoicesAndBinocularsIsTheDefault() {
+        assertEquals(
+            listOf("classic", "binoculars", "safe"),
+            Trend2LauncherIcons.options.map { it.id }
+        )
+        assertEquals(
+            "binoculars",
+            Trend2LauncherIcons.options.single { it.enabledByDefault }.id
+        )
+    }
+
+    @Test
     fun backgroundWorkerUsesTemporaryForegroundNotificationButManualScanKeepsStatusNotification() {
         assertTrue(
             BackgroundSearchNotificationPolicy.useForegroundNotification(
