@@ -1,12 +1,6 @@
 package com.trend2.app
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
@@ -18,9 +12,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
-import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -83,7 +75,6 @@ internal class BackgroundSearchWorker(
             BackgroundSearchScheduler.recordProgress(app, JSONObject()
                 .put("type", "started").put("background", true).put("pageUrl", target)
                 .put("startedAt", System.currentTimeMillis()))
-            setForeground(createForegroundInfo(target))
             reportStatus()
 
             val result = scanInWebView(target, buildOptions())
@@ -112,13 +103,12 @@ internal class BackgroundSearchWorker(
                 else -> Result.retry()
             }
         } catch (cancelled: CancellationException) {
-            if (isStopped || !BackgroundSearchScheduler.isEnabled(app)) {
+            if (!BackgroundSearchScheduler.isEnabled(app)) {
                 BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_DISABLED, null)
-                throw cancelled
+            } else {
+                BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_FAILED, "BACKGROUND_SCAN_CANCELLED_BY_ANDROID")
             }
-            BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_FAILED, "BACKGROUND_SCAN_TIMEOUT")
-            reportStatus()
-            Result.retry()
+            throw cancelled
         } catch (error: Exception) {
             val message = (error.message ?: error.javaClass.simpleName).take(400)
             val protected = message.contains("403") || message.contains("429") || message.contains("CAPTCHA", true) || message.contains("CHALLENGE", true)
@@ -220,12 +210,6 @@ internal class BackgroundSearchWorker(
                 runCatching {
                     val event = JSONObject(raw)
                     BackgroundSearchScheduler.recordProgress(app, event)
-                    if (event.optString("type") in setOf("progress", "batch-saved", "upload-error", "finished") &&
-                        BackgroundSearchStatusNotification.shouldRefreshForeground(app)) {
-                        bridgeScope.launch {
-                            if (!isStopped) runCatching { setForeground(createForegroundInfo(url)) }
-                        }
-                    }
                     if (event.optString("type") == "finished") done.complete(event)
                     if (event.optString("type") == "fatal-error" && !done.isCompleted) {
                         done.complete(JSONObject().put("reason", event.optString("message", "SCANNER_FATAL_ERROR"))
@@ -324,12 +308,6 @@ internal class BackgroundSearchWorker(
         }
     }
 
-    private fun createForegroundInfo(url: String): ForegroundInfo {
-        val notification = BackgroundSearchStatusNotification.buildForeground(app, url)
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        return ForegroundInfo(FOREGROUND_NOTIFICATION_ID, notification, type)
-    }
-
     private suspend fun reportStatus() {
         val base = app.getSharedPreferences("trend2_server", Context.MODE_PRIVATE).getString("base", "").orEmpty()
         val token = DeviceTokenVault(app).load()
@@ -346,9 +324,6 @@ internal class BackgroundSearchWorker(
         }
     }
 
-    companion object {
-        const val FOREGROUND_NOTIFICATION_ID = 23021
-    }
 }
 
 private class BackgroundSearchJavascriptBridge(
