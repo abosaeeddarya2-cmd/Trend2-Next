@@ -66,8 +66,14 @@ class ProductImageSourcePolicyTest {
             "https://cdn.dsmcdn.com/mnresize/600/-/ty123/product/media/images/avantajli-urun-badge.png"
         ))
         assertNull(ProductImageSourcePolicy.normalize(
-            "https://cdn.dsmcdn.com/ty123/product/media/images/campaign-logo.webp"
+            "https://cdn.dsmcdn.com/ty123/product/media/images/campaign-badge.webp"
         ))
+        assertEquals(
+            "https://cdn.dsmcdn.com/ty123/product/media/images/campaign-logo-print-shirt.webp",
+            ProductImageSourcePolicy.normalize(
+                "https://cdn.dsmcdn.com/ty123/product/media/images/campaign-logo-print-shirt.webp"
+            )
+        )
         assertEquals(
             "https://cdn.dsmcdn.com/mnresize/600/-/ty123/product/media/images/bliss-knit-blouse.jpg",
             ProductImageSourcePolicy.normalize(
