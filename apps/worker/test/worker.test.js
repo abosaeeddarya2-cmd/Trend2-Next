@@ -7,7 +7,7 @@ import { advanceAlertCycle, createSentAlertCycle } from '../../../packages/core/
 import { D1StoreRepository } from '../src/repository.js';
 
 class FakeRepository extends StoreProfileRepository {
-  constructor() { super(BUILTIN_STORES); this.links = new Map(); this.pairCodes = new Map(); this.devices = new Map(); this.telegramUpdates = new Map(); this.outbox = new Map(); this.linkCursors = new Map(); this.deviceCommands = new Map(); this.deviceScanStatuses = new Map(); }
+  constructor() { super(BUILTIN_STORES); this.links = new Map(); this.pairCodes = new Map(); this.devices = new Map(); this.telegramUpdates = new Map(); this.outbox = new Map(); this.linkCursors = new Map(); this.deviceCommands = new Map(); this.deviceScanStatuses = new Map(); this.backgroundCommands = new Map(); this.backgroundStatuses = new Map(); this.backgroundCommandSequence = 0; }
   async createTemporaryBackupDownload(owner, fileName, content) {
     const downloadId = '12345678-1234-4234-8234-123456789012'; const token = 'a'.repeat(64);
     this.backupDownloads ??= new Map(); this.backupDownloads.set(downloadId, { owner, fileName, content, token });
@@ -85,6 +85,45 @@ class FakeRepository extends StoreProfileRepository {
     this.deviceScanStatuses.set(deviceId,row);return {ok:true};
   }
   async listDeviceScanStatuses(owner) { return [...this.deviceScanStatuses.values()].filter(x=>x.owner_telegram_id===String(owner)); }
+  async enqueueDeviceBackgroundCommand(owner, action, intervalMinutes = null) {
+    if (!['enable','disable','run_now','set_interval'].includes(action)) return { ok:false,error:'BACKGROUND_COMMAND_INVALID' };
+    if (action === 'set_interval' && ![15,30,60].includes(Number(intervalMinutes))) return { ok:false,error:'BACKGROUND_INTERVAL_INVALID' };
+    const device = [...this.devices.values()].find(x => x.ownerTelegramId === String(owner) && x.status !== 'revoked');
+    if (!device) return { ok:false,error:'DEVICE_NOT_PAIRED' };
+    const pending = [...this.backgroundCommands.values()].filter(x => x.deviceId === device.deviceId && ['pending','claimed'].includes(x.status) && Date.parse(x.expiresAt) > Date.now()).length;
+    if (pending >= 20) return { ok:false,error:'BACKGROUND_COMMAND_BACKLOG_FULL' };
+    const commandId = 'cccccccc-cccc-4ccc-8ccc-' + String(++this.backgroundCommandSequence).padStart(12,'0');
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const command = { commandId,deviceId:device.deviceId,ownerTelegramId:String(owner),deviceName:device.deviceName,
+      action,intervalMinutes:action === 'set_interval' ? Number(intervalMinutes) : null,status:'pending',expiresAt };
+    this.backgroundCommands.set(commandId,command);
+    return { ok:true,commandId,deviceId:device.deviceId,deviceName:device.deviceName,expiresAt };
+  }
+  async claimDeviceBackgroundCommand(deviceId) {
+    const command = [...this.backgroundCommands.values()].find(x => x.deviceId === deviceId && x.status === 'pending' && Date.parse(x.expiresAt) > Date.now());
+    if (!command) return null;
+    command.status = 'claimed'; command.claimedAt = new Date().toISOString();
+    return { command_id:command.commandId,action:command.action,interval_minutes:command.intervalMinutes,expires_at:command.expiresAt };
+  }
+  async acknowledgeDeviceBackgroundCommand(deviceId, commandId, status, details = {}) {
+    if (!['completed','rejected','failed'].includes(status)) return { ok:false,error:'BACKGROUND_COMMAND_STATUS_INVALID' };
+    const command = this.backgroundCommands.get(commandId);
+    if (!command || command.deviceId !== deviceId || command.status !== 'claimed') return { ok:false,error:'BACKGROUND_COMMAND_NOT_CLAIMED_OR_EXPIRED' };
+    command.status=status; command.finishedAt=new Date().toISOString(); command.details=details;
+    return { ok:true,command };
+  }
+  async updateDeviceBackgroundStatus(deviceId, owner, input) {
+    if (!['disabled','scheduled','waiting_for_approved_source','running','completed','failed'].includes(input?.state)) return { ok:false,error:'BACKGROUND_STATE_INVALID' };
+    if (![15,30,60].includes(Number(input?.intervalMinutes ?? 30))) return { ok:false,error:'BACKGROUND_INTERVAL_INVALID' };
+    const device=this.devices.get(deviceId);
+    if (!device || device.ownerTelegramId !== String(owner)) return { ok:false,error:'DEVICE_NOT_FOUND' };
+    const row={device_id:deviceId,device_name:device.deviceName,owner_telegram_id:String(owner),background_enabled:input.enabled===true?1:0,
+      background_interval_minutes:Number(input.intervalMinutes??30),background_state:input.state,
+      background_last_error:input.lastError??null,last_seen_at:new Date().toISOString()};
+    this.backgroundStatuses.set(deviceId,row);
+    return { ok:true,status:row };
+  }
+  async listDeviceBackgroundStatuses(owner) { return [...this.backgroundStatuses.values()].filter(x=>x.owner_telegram_id===String(owner)); }
   async createBackupSnapshot(actorId) { return { format: 'trend2-next-backup', schemaVersion: 1, createdAt: new Date().toISOString(), owner: String(actorId), stores: [], links: [], listings: [], observations: [], events: [], excluded: ['device tokens','delivery outbox'] }; }
   async restoreBackupSnapshot(snapshot) {
     if (!snapshot || snapshot.format !== 'trend2-next-backup' || snapshot.schemaVersion !== 1) return { ok: false, error: 'BACKUP_FORMAT_OR_LIMIT_INVALID' };
@@ -276,6 +315,70 @@ test('paired device can claim and acknowledge Telegram-directed scan commands', 
   assert.equal((await claimed.json()).command.action,'scan_pause');
   const ack=await callDevice('/api/v1/device/scan/commands/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/ack',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({status:'accepted',details:{visible:true}})});
   assert.equal(ack.status,200);assert.equal(repository.deviceCommands.get('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa').status,'accepted');
+});
+
+test('phone background command inbox accepts 15, 30 and 60 minutes and preserves commands for seven days', async () => {
+  const { repository, callDevice, call } = setup();
+  const deviceId = '12345678-1234-1234-1234-123456789012';
+  repository.devices.set(deviceId, { deviceId, deviceName:'Android test', ownerTelegramId:'100', status:'active' });
+
+  for (const minutes of [15,30,60]) {
+    const queued = await repository.enqueueDeviceBackgroundCommand('100','set_interval',minutes);
+    assert.equal(queued.ok,true);
+    const commandResponse = await callDevice('/api/v1/device/background/commands');
+    assert.equal(commandResponse.status,200);
+    const command = (await commandResponse.json()).command;
+    assert.equal(command.action,'set_interval');
+    assert.equal(command.interval_minutes,minutes);
+    assert.ok(Date.parse(command.expires_at) - Date.now() > 6 * 24 * 60 * 60 * 1000);
+    const ack = await callDevice('/api/v1/device/background/commands/' + command.command_id + '/ack', {
+      method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({status:'completed',details:{message:'interval saved'}})
+    });
+    assert.equal(ack.status,200);
+  }
+  assert.equal((await repository.enqueueDeviceBackgroundCommand('100','set_interval',45)).error,'BACKGROUND_INTERVAL_INVALID');
+  assert.equal((await repository.enqueueDeviceBackgroundCommand('999','enable')).error,'DEVICE_NOT_PAIRED');
+
+  const enabled = await repository.enqueueDeviceBackgroundCommand('100','enable');
+  assert.equal(enabled.ok,true);
+  const status = await callDevice('/api/v1/device/background/status', {
+    method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({enabled:false,intervalMinutes:30,state:'waiting_for_approved_source',lastError:'BACKGROUND_SOURCE_NOT_CONFIGURED'})
+  });
+  assert.equal(status.status,200);
+  const ownerStatus = await call('/api/v1/background/status');
+  assert.equal(ownerStatus.status,200);
+  const row = (await ownerStatus.json()).statuses[0];
+  assert.equal(row.background_interval_minutes,30);
+  assert.equal(row.background_state,'waiting_for_approved_source');
+});
+
+test('Telegram background commands enqueue durable actions without changing visible scan commands', async () => {
+  const { handler, repository } = setup();
+  const deviceId = '12345678-1234-1234-1234-123456789012';
+  repository.devices.set(deviceId,{deviceId,deviceName:'Android test',ownerTelegramId:'100',status:'active'});
+  const originalFetch = globalThis.fetch;
+  const replies = [];
+  globalThis.fetch = async (_url,init) => {
+    replies.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ok:true,result:{message_id:300+replies.length}}),{status:200});
+  };
+  try {
+    const sendCommand = async (updateId,text) => handler(new Request('https://worker.example/telegram/webhook',{
+      method:'POST',
+      headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'right'},
+      body:JSON.stringify({update_id:updateId,message:{from:{id:100},chat:{id:200},text}})
+    }),{TELEGRAM_WEBHOOK_SECRET:'right',TELEGRAM_BOT_TOKEN:'123:token',OWNER_TELEGRAM_IDS:'100'});
+    assert.equal((await sendCommand(880,'/bg_interval 15')).status,200);
+    assert.equal((await sendCommand(881,'/bg_on')).status,200);
+    assert.equal(replies.length,2);
+    assert.match(replies[0].text,/تم حفظ أمر/);
+    assert.match(replies[1].text,/لن يبدأ جمع المنتجات حتى يتوفر مصدر خلفي مسموح به/);
+    const pending=[...repository.backgroundCommands.values()].filter(x=>x.status==='pending');
+    assert.equal(pending.length,2);
+    assert.deepEqual(pending.map(x=>x.action),['set_interval','enable']);
+    assert.ok(pending.every(x=>Date.parse(x.expiresAt)-Date.now()>6*24*60*60*1000));
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test('device scan status validation rejects negative counters and is owner-readable', async () => {
