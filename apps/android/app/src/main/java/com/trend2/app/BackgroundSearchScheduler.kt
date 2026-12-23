@@ -25,6 +25,8 @@ internal object BackgroundSearchScheduler {
     const val KEY_INTERVAL_MINUTES = "interval_minutes"
     const val KEY_STATE = "state"
     const val KEY_LAST_RUN_AT = "last_run_at"
+    const val KEY_LAST_STARTED_AT = "last_started_at"
+    const val KEY_NEXT_RUN_AT = "next_run_at"
     const val KEY_LAST_ERROR = "last_error"
     const val KEY_LAST_COMMAND_AT = "last_command_at"
     const val KEY_PROGRESS = "last_progress_json"
@@ -48,7 +50,7 @@ internal object BackgroundSearchScheduler {
 
     fun isSupportedInterval(minutes: Int): Boolean = minutes in supportedIntervals
 
-    /** No approved headless Trendyol source adapter is currently registered in this build. */
+    /** The bundled scanner is available; the worker separately restricts navigation to Trendyol HTTPS URLs. */
     fun hasApprovedSource(context: Context): Boolean = runCatching {
         context.applicationContext.assets.open("scanner/trendyol-runner.js").use { it.read() > 0 }
     }.getOrDefault(false)
@@ -65,7 +67,12 @@ internal object BackgroundSearchScheduler {
             .edit()
             .putInt(KEY_INTERVAL_MINUTES, minutes)
             .commit()
-        if (saved) updateSearchSchedule(context)
+        if (saved) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putLong(KEY_NEXT_RUN_AT, if (isEnabled(context)) System.currentTimeMillis() + minutes * 60_000L else 0L)
+                .apply()
+            updateSearchSchedule(context)
+        }
         return saved
     }
 
@@ -80,6 +87,7 @@ internal object BackgroundSearchScheduler {
         val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ENABLED, enabled)
+            .putLong(KEY_NEXT_RUN_AT, if (enabled) System.currentTimeMillis() + intervalMinutes(context) * 60_000L else 0L)
             .commit()
         if (!saved) return false
         if (enabled) {
@@ -98,6 +106,7 @@ internal object BackgroundSearchScheduler {
             .putString(KEY_STATE, state)
             .putString(KEY_LAST_ERROR, error)
             .apply()
+        BackgroundSearchStatusNotification.refresh(context, force = true)
     }
 
     fun lastState(context: Context): String =
@@ -109,23 +118,34 @@ internal object BackgroundSearchScheduler {
             .getLong(KEY_CHALLENGE_BLOCKED_UNTIL, 0L) > nowMs
 
     fun blockAfterChallenge(context: Context, reason: String, nowMs: Long = System.currentTimeMillis()) {
+        val until = nowMs + 6 * 60 * 60_000L
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putLong(KEY_CHALLENGE_BLOCKED_UNTIL, nowMs + 6 * 60 * 60_000L)
+            .putLong(KEY_CHALLENGE_BLOCKED_UNTIL, until)
+            .putLong(KEY_NEXT_RUN_AT, until)
             .putString(KEY_LAST_ERROR, reason.take(300))
             .putString(KEY_STATE, STATE_FAILED)
             .commit()
+        BackgroundSearchStatusNotification.refresh(context, force = true)
     }
 
     fun recordProgress(context: Context, event: org.json.JSONObject) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_PROGRESS, event.toString().take(12_000)).apply()
+        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PROGRESS, event.toString().take(12_000))
+        if (event.optString("type") == "started") {
+            editor.putLong(KEY_LAST_STARTED_AT, event.optLong("startedAt", System.currentTimeMillis()))
+        }
+        editor.apply()
+        BackgroundSearchStatusNotification.refresh(context)
     }
 
     fun updateResult(context: Context, url: String, event: org.json.JSONObject) {
+        val now = System.currentTimeMillis()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putLong(KEY_LAST_RUN_AT, System.currentTimeMillis())
+            .putLong(KEY_LAST_RUN_AT, now)
+            .putLong(KEY_NEXT_RUN_AT, now + intervalMinutes(context) * 60_000L)
             .putString(KEY_LAST_URL, url.take(500))
             .putString(KEY_LAST_RESULT, event.toString().take(12_000)).apply()
+        BackgroundSearchStatusNotification.refresh(context, force = true)
     }
 
     @Synchronized
@@ -138,6 +158,7 @@ internal object BackgroundSearchScheduler {
     @Synchronized
     fun releaseRunLease(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_RUN_LEASE_UNTIL).commit()
+        BackgroundSearchStatusNotification.refresh(context, force = true)
     }
 
     fun enqueueNow(context: Context) {
@@ -172,6 +193,7 @@ internal object BackgroundSearchScheduler {
             ExistingPeriodicWorkPolicy.UPDATE,
             request
         )
+        BackgroundSearchStatusNotification.refresh(context)
     }
 
     /**
