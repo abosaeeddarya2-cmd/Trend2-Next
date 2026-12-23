@@ -113,7 +113,7 @@ async function handleTelegramWebhook(request, env, repository) {
   let markup;
   try {
     if (command === '/start' || command === '/help') {
-      reply = 'مرحبًا بك في Trend2 Next. يمكنك إدارة المتاجر والإعدادات وربط جهاز Android من لوحة Mini App.\n\nالأوامر:\n/menu — فتح لوحة التحكم\n/pair — إنشاء رمز ربط للهاتف\n/status — حالة ملفات المتاجر والخدمات\n/scan_start — بدء الفحص اليدوي على الهاتف المفتوح\n/scan_pause — إيقاف مؤقت\n/scan_resume — استئناف\n/scan_stop — إيقاف\n/scan_status — حالة الفحص\n/link_next [store] — فتح رابط البحث التالي';
+      reply = 'مرحبًا بك في Trend2 Next. يمكنك إدارة المتاجر والإعدادات وربط جهاز Android من لوحة Mini App.\\n\\nالأوامر:\\n/menu — فتح لوحة التحكم\\n/pair — إنشاء رمز ربط للهاتف\\n/status — حالة ملفات المتاجر والخدمات\\n/scan_start — بدء الفحص المرئي على الهاتف المفتوح\\n/scan_pause — إيقاف مؤقت\\n/scan_resume — استئناف\\n/scan_stop — إيقاف\\n/scan_status — حالة الفحص المرئي\\n/bg_on — طلب تفعيل البحث الخلفي على الهاتف\\n/bg_off — إيقاف البحث الخلفي\\n/bg_now — طلب فحص خلفي فوري\\n/bg_interval 15|30|60 — تغيير الفاصل\\n/bg_status — حالة البحث الخلفي\\n/link_next [store] — فتح رابط البحث التالي';
       if (miniAppUrl) markup = { inline_keyboard: [[{ text: 'فتح لوحة Trend2', web_app: { url: miniAppUrl } }]] };
     } else if (command === '/menu') {
       if (miniAppUrl) {
@@ -146,6 +146,42 @@ async function handleTelegramWebhook(request, env, repository) {
         const labels = {scan_start:'بدء الفحص اليدوي',scan_pause:'إيقاف مؤقت',scan_resume:'استئناف الفحص',scan_stop:'إيقاف الفحص',link_next:'فتح رابط البحث التالي'};
         reply = 'تم إرسال أمر «' + labels[action] + '» إلى هاتف مقترن. يجب أن يبقى تطبيق Android مفتوحًا وفي الواجهة؛ الأمر صالح 90 ثانية فقط. لا يوجد فحص خلفي أو 24/7.';
       }
+    } else if (['/bg_on','/bg_off','/bg_now','/bg_interval'].includes(command)) {
+      const parts = text.split(/\\s+/);
+      const actions = { '/bg_on': 'enable', '/bg_off': 'disable', '/bg_now': 'run_now', '/bg_interval': 'set_interval' };
+      const action = actions[command];
+      const intervalMinutes = command === '/bg_interval' ? Number(parts[1]) : null;
+      if (command === '/bg_interval' && ![15,30,60].includes(intervalMinutes)) {
+        reply = 'الفاصل المسموح به هو 15 أو 30 أو 60 دقيقة. مثال: /bg_interval 30';
+      } else {
+        const queued = await repository.enqueueDeviceBackgroundCommand(userId, action, intervalMinutes);
+        if (!queued.ok) {
+          const errors = {
+            DEVICE_NOT_PAIRED: 'لا يوجد هاتف Android مقترن ونشط. اربط الهاتف أولًا باستخدام /pair.',
+            BACKGROUND_COMMAND_PENDING: 'يوجد أمر خلفي ينتظر استلام الهاتف؛ انتظر استلامه ثم أرسل الأمر التالي.',
+            BACKGROUND_INTERVAL_INVALID: 'الفاصل المسموح به هو 15 أو 30 أو 60 دقيقة.'
+          };
+          reply = errors[queued.error] ?? ('تعذر حفظ أمر الخلفية: ' + queued.error);
+        } else {
+          const labels = { enable: 'طلب تفعيل البحث الخلفي', disable: 'إيقاف البحث الخلفي', run_now: 'طلب فحص فوري', set_interval: 'تغيير فاصل البحث إلى ' + intervalMinutes + ' دقيقة' };
+          reply = 'تم حفظ أمر «' + labels[action] + '» للهاتف ' + queued.deviceName + '.\\n' +
+            'سيستلمه التطبيق في دورة WorkManager التالية أو أثناء فتحه.\\n' +
+            (action === 'enable' || action === 'run_now'
+              ? 'لن يبدأ جمع المنتجات حتى يتوفر مصدر خلفي مسموح به ومهيأ على الهاتف؛ الفحص المرئي اليدوي لم يتغير.'
+              : 'لن يتأثر الفحص المرئي اليدوي الحالي.');
+        }
+      }
+    } else if (command === '/bg_status') {
+      const statuses = await repository.listDeviceBackgroundStatuses(userId);
+      reply = statuses.length ? 'حالة البحث الخلفي على الهاتف:\\n' + statuses.map((item) =>
+        (item.device_name || 'Android') + ': ' +
+        (item.background_state || 'disabled') + ' · ' +
+        (Number(item.background_interval_minutes || 30)) + ' دقيقة · ' +
+        (Number(item.background_enabled) === 1 ? 'مفعّل' : 'متوقف') +
+        (item.background_last_run_at ? '\\nآخر تشغيل: ' + item.background_last_run_at : '') +
+        (item.background_last_error ? '\\nالملاحظة: ' + item.background_last_error : '') +
+        (item.last_seen_at ? '\\nآخر اتصال: ' + item.last_seen_at : '')
+      ).join('\\n') : 'لا توجد حالة خلفية محفوظة. اربط هاتف Android وافتح التطبيق مرة واحدة لتفعيل استقبال أوامر الخلفية.';
     } else if (command === '/scan_status') {
       const statuses = await repository.listDeviceScanStatuses(userId);
       reply = statuses.length ? 'حالة فحص Android:\n' + statuses.map((item) =>
@@ -544,6 +580,28 @@ export function createHandler({ repository, authorize }) {
             qualified: Number(body.qualified ?? 0), diagnostics: body.diagnostics ?? {} } });
         return result.ok ? response(result) : response(result, 400);
       }
+      if (url.pathname === '/api/v1/device/background/commands' && request.method === 'GET') {
+        if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
+        const command = await repository.claimDeviceBackgroundCommand(actor.deviceId);
+        return response({ ok: true, command: command ?? null });
+      }
+      const backgroundCommandAck = url.pathname.match(/^\\/api\\/v1\\/device\\/background\\/commands\\/([0-9a-f-]{36})\\/ack$/i);
+      if (backgroundCommandAck && request.method === 'POST') {
+        if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
+        const body = await readJson(request, 4096);
+        const result = await repository.acknowledgeDeviceBackgroundCommand(actor.deviceId, backgroundCommandAck[1], body.status, body.details ?? {});
+        if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'background_search', eventType: 'device.background.command.ack',
+          details: { commandId: backgroundCommandAck[1], status: body.status, action: result.command.action } });
+        return result.ok ? response(result) : response(result, 409);
+      }
+      if (url.pathname === '/api/v1/device/background/status' && request.method === 'POST') {
+        if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
+        const body = await readJson(request, 4096);
+        const result = await repository.updateDeviceBackgroundStatus(actor.deviceId, actor.userId, body);
+        if (result.ok) await repository.recordEvent({ actorId: actor.userId, component: 'background_search', eventType: 'device.background.status.updated',
+          details: { state: body.state, enabled: body.enabled === true, intervalMinutes: Number(body.intervalMinutes ?? 30), lastError: body.lastError ?? null } });
+        return result.ok ? response(result) : response(result, 400);
+      }
       if (url.pathname === '/api/v1/device-scan/commands' && request.method === 'POST') {
         if (actor.actorType !== 'owner') return response({ ok: false, error: 'OWNER_AUTH_REQUIRED' }, 403);
         const body = await readJson(request, 4_096);
@@ -569,6 +627,10 @@ export function createHandler({ repository, authorize }) {
       if (url.pathname === '/api/v1/scan/status' && request.method === 'GET') {
         if (actor.actorType !== 'owner') return response({ ok: false, error: 'OWNER_AUTH_REQUIRED' }, 403);
         return response({ ok: true, statuses: await repository.listDeviceScanStatuses(actor.userId) });
+      }
+      if (url.pathname === '/api/v1/background/status' && request.method === 'GET') {
+        if (actor.actorType !== 'owner') return response({ ok: false, error: 'OWNER_AUTH_REQUIRED' }, 403);
+        return response({ ok: true, statuses: await repository.listDeviceBackgroundStatuses(actor.userId) });
       }
       const revokeDeviceRoute = url.pathname.match(/^\/api\/v1\/devices\/([0-9a-f-]{36})$/i);
       if (revokeDeviceRoute && request.method === 'DELETE') {
