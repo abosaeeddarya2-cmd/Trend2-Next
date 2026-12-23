@@ -109,7 +109,7 @@ private class Trend2NativeScannerBridge(
 ) {
     @JavascriptInterface
     fun onBatch(payload: String): Boolean {
-        if (payload.length > 32 * 1024) return false
+        if (payload.length > 72 * 1024) return false
         return try { onBatch.invoke(payload) } catch (_: Exception) { false }
     }
     @JavascriptInterface
