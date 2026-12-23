@@ -234,7 +234,7 @@ internal object BackgroundSearchNotificationText {
     const val STOP_EXPANDED = "إيقاف"
 
     fun metrics(scanned: Int, matched: Int, newProducts: Int, stored: Int): String =
-        "مفحوصة ${scanned.coerceAtLeast(0)} • مطابقة ${matched.coerceAtLeast(0)}\\n" +
+        "مفحوصة ${scanned.coerceAtLeast(0)} • مطابقة ${matched.coerceAtLeast(0)}\n" +
             "جديدة ${newProducts.coerceAtLeast(0)} • محفوظة ${stored.coerceAtLeast(0)}"
 
     fun footer(nextRun: String, pendingAlerts: Int): String =
