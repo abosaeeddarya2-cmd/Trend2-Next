@@ -536,7 +536,7 @@
         var trustedImageHost = imageHost === 'cdn.dsmcdn.com' || imageHost.endsWith('.dsmcdn.com') ||
           imageHost === 'cdn.trendyol.com' || imageHost.endsWith('.trendyol.com');
         var imagePath = parsedImage.pathname.toLowerCase();
-        var promotionalUrl = /(?:^|[\\/_.-])(?:product[-_]?badge|campaign[-_]?badge|promo[-_]?badge|promotion[-_]?badge|advantage[-_]?badge|avantajli[-_]?urun(?:[-_]?badge)?|campaign[-_]?banner|promo[-_]?banner)(?:[\\/_.?&=-]|$)/i.test(imagePath);
+        var promotionalUrl = /(?:^|[\\/_.-])(?:product[-_]?badge|campaign[-_]?badge|promo[-_]?badge|promotion[-_]?badge|advantage[-_]?badge|avantajl[ıi][- _]?[uü]r[uü]n(?:[-_]?badge)?|campaign[-_]?banner|promo[-_]?banner)(?:[\\/_.?&=-]|$)/i.test(imagePath);
         var productImagePath = imagePath.indexOf('/mnresize/') >= 0 || imagePath.indexOf('/pim/') >= 0 ||
           imagePath.indexOf('/product/') >= 0 || imagePath.indexOf('/prod/') >= 0 ||
           /\.(?:jpe?g|png|webp|avif|gif)$/.test(imagePath);
