@@ -294,10 +294,10 @@ export class D1StoreRepository {
     await this.db.prepare(`UPDATE device_background_commands SET status='expired',finished_at=?
       WHERE device_id=? AND status IN ('pending','claimed') AND expires_at<=?`)
       .bind(now,device.device_id,now).run();
-    const pending = await this.db.prepare(`SELECT command_id FROM device_background_commands
-      WHERE device_id=? AND status IN ('pending','claimed') AND expires_at>? LIMIT 1`)
+    const backlog = await this.db.prepare(`SELECT COUNT(*) AS n FROM device_background_commands
+      WHERE device_id=? AND status IN ('pending','claimed') AND expires_at>?`)
       .bind(device.device_id,now).first();
-    if (pending) return { ok: false, error: 'BACKGROUND_COMMAND_PENDING' };
+    if (Number(backlog?.n ?? 0) >= 20) return { ok: false, error: 'BACKGROUND_COMMAND_BACKLOG_FULL' };
 
     const commandId = crypto.randomUUID();
     // Background commands survive app closure and intermittent connectivity for seven days.
