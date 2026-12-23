@@ -266,6 +266,20 @@ test('scans more than 100 products in one visible-page session',async()=>{
  assert.equal(submitted.length,125);
  assert.equal(e.batches.length,13);
 });
+test('background worker scans while its dedicated WebView is hidden',async()=>{
+  const root=new N('body');root.append(card('987654321',true,80,10000,50000));
+  const e=env(root);
+  e.visibility('hidden');
+  const started=e.window.Trend2TrendyolScanner.start({backgroundMode:true,backgroundIntervalMinutes:15,speedLevel:10,maxScrollSteps:1,maxDurationMs:10000});
+  assert.equal(started.ok,true,JSON.stringify(started));
+  const result=await done(e);
+  assert.equal(result.reason,'SCROLL_BUDGET_REACHED');
+  assert.equal(result.extracted,1);
+  assert.equal(e.batches.length,1);
+  assert.equal(e.batches[0].mode,'background_periodic');
+  assert.equal(e.batches[0].pageVisible,false);
+  assert.equal(e.batches[0].backgroundIntervalMinutes,15);
+ });
 test('pauses hidden WebView then resumes pending extraction',async()=>{let e,hidden=false;e=env(new N('body').append(card('987654321',false)),()=>{if(hidden)return;hidden=true;e.visibility('hidden');setTimeout(()=>e.visibility('visible'),850);});assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:120000}).ok,true);await new Promise(r=>setTimeout(r,600));const s=e.window.Trend2TrendyolScanner.snapshot();assert.equal(s.running,true);assert.equal(s.paused,true);assert.equal(s.pauseReason,'PAGE_HIDDEN');const r=await done(e);assert.equal(r.reason,'SCROLL_BUDGET_REACHED');assert.equal(r.attempted,5);assert.equal(r.pendingRetry,0);assert.equal(r.priceNotFound,1);assert.equal(r.extracted,0);assert.ok(e.events.some(x=>x.type==='paused'&&x.pauseReason==='PAGE_HIDDEN'));assert.ok(e.events.some(x=>x.type==='resumed'));});
 
 
