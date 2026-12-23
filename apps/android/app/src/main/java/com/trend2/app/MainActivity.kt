@@ -3378,6 +3378,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 }
+                                OutlinedButton(
+                                    onClick = { notificationPermissionMessage = BackgroundSearchStatusNotification.diagnostics(context) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("تشخيص حالة إشعارات الهاتف") }
                                 Text(notificationPermissionMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 Text("صحة التخزين والمزامنة", color = Color.White, fontWeight = FontWeight.Bold)
                                 OutlinedButton(
