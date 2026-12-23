@@ -1102,14 +1102,13 @@
         // Yield regularly so WebView can draw and respond while large cards batches are parsed.
         if (processedThisStep > 0 && processedThisStep % 8 === 0) await delay(24);
 
-        if (buffer.length >= 10 && !(await flushBuffer(buffer,state))) break;
+        if (buffer.length >= 20 && !(await flushBuffer(buffer,state))) break;
       }
       if (state.paused) continue;
             if (state.paused) continue;
       if (state.reason === 'BATCH_UPLOAD_FAILED') break;
-      // Flush a small partial batch before the next scroll. One to nine matching
-      // products become locally durable without waiting for page end.
-      if (buffer.length && !(await flushBuffer(buffer,state))) break;
+      // Keep collecting visible matches across scrolls; flush a bounded batch of 20.
+      // Any remaining items are durably written before a worker continuation or page end.
       if (state.productDetailMode) {
         var detailProductId = productIdFromUrl(location.pathname);
         if (state.completed.has(detailProductId) || state.ignored.has(detailProductId) || state.reason === 'BATCH_UPLOAD_FAILED') {
