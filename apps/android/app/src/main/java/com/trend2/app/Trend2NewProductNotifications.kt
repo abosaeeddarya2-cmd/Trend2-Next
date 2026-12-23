@@ -10,6 +10,7 @@ import android.net.Uri
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -31,6 +32,9 @@ internal object Trend2NewProductNotifications {
     private const val NOTIFICATION_GROUP = "trend2_discovered_products"
     private const val MAX_PENDING = 1_000
     private const val MAX_SUMMARIES = 5
+    private const val LAST_DELIVERY_ERROR_KEY = "last_delivery_error"
+    private const val LAST_DELIVERY_SUCCESS_KEY = "last_delivery_success_at"
+    private const val TAG = "Trend2ProductNotifications"
 
     fun notifyDiscovered(context: Context, products: JSONArray?) {
         if (products == null || products.length() == 0) return
@@ -68,7 +72,10 @@ internal object Trend2NewProductNotifications {
     fun flushPending(context: Context): Boolean {
         val appContext = context.applicationContext
         val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("enabled", true)) return false
+        if (!prefs.getBoolean("enabled", true)) {
+            recordDeliveryFailure(prefs, "PRODUCT_NOTIFICATIONS_DISABLED_BY_USER")
+            return false
+        }
         val pending = runCatching { JSONArray(prefs.getString(PENDING_KEY, "[]")) }.getOrNull() ?: JSONArray()
         if (pending.length() == 0) return true
 
@@ -77,12 +84,21 @@ internal object Trend2NewProductNotifications {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "تنبيهات المنتجات والأسعار", NotificationManager.IMPORTANCE_DEFAULT)
             )
-            if (manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) return false
+            if (manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) {
+                recordDeliveryFailure(prefs, "PRODUCT_NOTIFICATION_CHANNEL_BLOCKED")
+                return false
+            }
         }
-        if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) return false
+        if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) {
+            recordDeliveryFailure(prefs, "APP_NOTIFICATIONS_DISABLED")
+            return false
+        }
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(
                 appContext, Manifest.permission.POST_NOTIFICATIONS
-            ) != PackageManager.PERMISSION_GRANTED) return false
+            ) != PackageManager.PERMISSION_GRANTED) {
+            recordDeliveryFailure(prefs, "POST_NOTIFICATIONS_PERMISSION_DENIED")
+            return false
+        }
 
         val items = (0 until pending.length()).mapNotNull { pending.optJSONObject(it) }
         if (items.isEmpty()) {
@@ -144,11 +160,22 @@ internal object Trend2NewProductNotifications {
                     }
                 }
             }
-            prefs.edit().remove(PENDING_KEY).commit()
-        } catch (_: SecurityException) {
+            prefs.edit().remove(PENDING_KEY)
+                .putLong(LAST_DELIVERY_SUCCESS_KEY, System.currentTimeMillis())
+                .remove(LAST_DELIVERY_ERROR_KEY).commit()
+        } catch (error: SecurityException) {
+            recordDeliveryFailure(prefs, "SECURITY_EXCEPTION:" + (error.message ?: "permission denied"))
+            return false
+        } catch (error: RuntimeException) {
+            recordDeliveryFailure(prefs, error.javaClass.simpleName + ":" + (error.message ?: "notification delivery failed"))
             return false
         }
         return true
+    }
+
+    private fun recordDeliveryFailure(prefs: android.content.SharedPreferences, reason: String) {
+        prefs.edit().putString(LAST_DELIVERY_ERROR_KEY, reason.take(300)).apply()
+        Log.w(TAG, reason)
     }
 
     /** Persist only fields required to deliver a future per-product alert; avoid storing full scan payloads. */
