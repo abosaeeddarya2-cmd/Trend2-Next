@@ -61,6 +61,22 @@ class ProductImageSourcePolicyTest {
     }
 
     @Test
+    fun rejectsTrendyolCampaignBadgeArtworkEvenWhenServedFromProductCdnPaths() {
+        assertNull(ProductImageSourcePolicy.normalize(
+            "https://cdn.dsmcdn.com/mnresize/600/-/ty123/product/media/images/avantajli-urun-badge.png"
+        ))
+        assertNull(ProductImageSourcePolicy.normalize(
+            "https://cdn.dsmcdn.com/ty123/product/media/images/campaign-logo.webp"
+        ))
+        assertEquals(
+            "https://cdn.dsmcdn.com/mnresize/600/-/ty123/product/media/images/bliss-knit-blouse.jpg",
+            ProductImageSourcePolicy.normalize(
+                "https://cdn.dsmcdn.com/mnresize/600/-/ty123/product/media/images/bliss-knit-blouse.jpg"
+            )
+        )
+    }
+
+    @Test
     fun prefersCardSizedResizedImageBeforeTinyThumbnailAndOriginal() {
         val tiny = "https://cdn.dsmcdn.com/mnresize/128/192/ty1/product/media/1.jpg"
         val medium = "https://cdn.dsmcdn.com/mnresize/400/-/ty1/product/media/1.jpg"
