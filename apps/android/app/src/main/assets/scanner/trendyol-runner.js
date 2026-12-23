@@ -702,7 +702,7 @@
   function event(type, extra) {
     try {
       if (window.Trend2NativeScanner && typeof window.Trend2NativeScanner.onEvent === 'function') {
-        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.2.2'},extra || {})));
+        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.2.3'},extra || {})));
       }
     } catch (_) {}
   }
