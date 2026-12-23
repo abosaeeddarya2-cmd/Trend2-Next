@@ -2,29 +2,22 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M17,27 L28,27 L37,64 C38,68 41,70 45,70 L75,70 C79,70 82,67 83,63 L90,42 L34,42"
-        android:strokeColor="#FFFFFF" android:strokeWidth="5"
-        android:strokeLineCap="round" android:strokeLineJoin="round" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M41,51 L84,51 M43,60 L81,60"
-        android:strokeColor="#FFFFFF" android:strokeWidth="3.5"
-        android:strokeLineCap="round" />
-    <path android:fillColor="#FFFFFF" android:pathData="M47,82 m-5,0 a5,5 0,1 0,10 0 a5,5 0,1 0,-10 0" />
-    <path android:fillColor="#FFFFFF" android:pathData="M75,82 m-5,0 a5,5 0,1 0,10 0 a5,5 0,1 0,-10 0" />
-    <path android:fillColor="#FF8A36" android:pathData="M66,13 L86,13 L100,27 L82,47 L66,31 Z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M75,21 m-3,0 a3,3 0,1 0,6 0 a3,3 0,1 0,-6 0" />
-    <path android:fillColor="#FFFFFF" android:pathData="M89,37 m-3,0 a3,3 0,1 0,6 0 a3,3 0,1 0,-6 0" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M88,20 L76,38"
-        android:strokeColor="#FFFFFF" android:strokeWidth="3.5"
-        android:strokeLineCap="round" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M12,42 L22,42 M8,51 L24,51 M13,60 L26,60"
-        android:strokeColor="#FF8A36" android:strokeWidth="3"
-        android:strokeLineCap="round" />
+    <!-- Trend bars behind the cart: price history and deal tracking. -->
+    <path android:fillColor="#27BDF4" android:pathData="M31,38 L40,38 L40,55 L31,55 Z" />
+    <path android:fillColor="#27BDF4" android:pathData="M45,31 L54,31 L54,55 L45,55 Z" />
+    <path android:fillColor="#27BDF4" android:pathData="M59,25 L68,25 L68,55 L59,55 Z" />
+    <!-- Upward orange trend arrow. -->
+    <path android:fillColor="#00000000" android:pathData="M29,31 L63,18" android:strokeColor="#FF9A27" android:strokeWidth="4" android:strokeLineCap="round" />
+    <path android:fillColor="#FF9A27" android:pathData="M56,12 L70,16 L62,28 Z" />
+    <!-- Shopping cart. -->
+    <path android:fillColor="#00000000" android:pathData="M11,28 L20,28 L29,63 C30,67 33,69 37,69 L68,69 C72,69 75,66 76,62 L82,43 L27,43" android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:fillColor="#00000000" android:pathData="M38,52 L74,52 M41,61 L71,61" android:strokeColor="#FFFFFF" android:strokeWidth="3.5" android:strokeLineCap="round" />
+    <path android:fillColor="#FFFFFF" android:pathData="M39,81 m-5,0 a5,5 0,1 0,10 0 a5,5 0,1 0,-10 0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M67,81 m-5,0 a5,5 0,1 0,10 0 a5,5 0,1 0,-10 0" />
+    <!-- Magnifier and orange sale tag. -->
+    <path android:fillColor="#FF8A27" android:pathData="M59,48 L72,44 L83,54 L80,69 L66,77 L54,66 L54,54 Z" />
+    <path android:fillColor="#00000000" android:pathData="M66,50 L73,57 M73,50 L66,57" android:strokeColor="#FFFFFF" android:strokeWidth="3" android:strokeLineCap="round" />
+    <path android:fillColor="#00000000" android:pathData="M68,44 m-17,0 a17,17 0,1 0,34 0 a17,17 0,1 0,-34 0" android:strokeColor="#FFFFFF" android:strokeWidth="4.5" />
+    <path android:fillColor="#00000000" android:pathData="M80,57 L96,74" android:strokeColor="#FFFFFF" android:strokeWidth="6" android:strokeLineCap="round" />
+    <path android:fillColor="#FFFFFF" android:pathData="M61,51 m-1.7,0 a1.7,1.7 0,1 0,3.4 0 a1.7,1.7 0,1 0,-3.4 0" />
 </vector>
