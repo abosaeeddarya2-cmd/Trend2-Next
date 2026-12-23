@@ -554,7 +554,7 @@
       // Only reject an image when that image itself is explicitly marked as a
       // campaign badge. Do not inspect ancestor card classes: legitimate product
       // cards commonly contain "discount", "star", "shipping" or "logo" classes.
-      var promotionalImageMetadata = /(?:product[-_ ]?badge|campaign[-_ ]?badge|promo(?:tion)?[-_ ]?badge|advantage[-_ ]?badge|avantajli[\\s_-]*urun(?:[\\s_-]*badge)?)/i;
+      var promotionalImageMetadata = /(?:product[-_ ]?badge|campaign[-_ ]?badge|promo(?:tion)?[-_ ]?badge|advantage[-_ ]?badge|avantajl[ıi][ _-]*[uü]r[uü]n(?:[\\s_-]*badge)?)/i;
       function imageNodeMetadata(node) {
         var parts = [];
         ['alt','title','aria-label','class','id','data-testid','data-role'].forEach(function (key) {
