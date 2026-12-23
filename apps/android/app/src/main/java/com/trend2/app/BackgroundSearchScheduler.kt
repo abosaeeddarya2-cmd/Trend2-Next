@@ -208,7 +208,7 @@ internal object BackgroundSearchScheduler {
             .build()
         val periodic = PeriodicWorkRequestBuilder<BackgroundCommandWorker>(15, TimeUnit.MINUTES)
             .setConstraints(constraints)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
         manager.enqueueUniquePeriodicWork(
             COMMAND_WORK_NAME,
@@ -217,7 +217,7 @@ internal object BackgroundSearchScheduler {
         )
         val immediate = OneTimeWorkRequestBuilder<BackgroundCommandWorker>()
             .setConstraints(constraints)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
         manager.enqueueUniqueWork(
             "$COMMAND_WORK_NAME-now",
