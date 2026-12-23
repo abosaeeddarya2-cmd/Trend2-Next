@@ -2346,7 +2346,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                         Text(
-                                            "مصدر البحث الخلفي غير مهيأ في هذا الإصدار. الفحص المرئي اليدوي الحالي لم يتغير ويظل يعمل كما كان. لن تُستخدم WebView مخفية أو تجاوزات CAPTCHA أو قيود الموقع.",
+                                            "مصدر البحث الخلفي غير مهيأ في هذا الإصدار. الفحص المرئي اليدوي الحالي لم يتغير ويظل يعمل كما كان. لن تُستخدم WebView مخفية، ولن نتجاوز CAPTCHA أو قيود الموقع.",
                                             color = Muted, style = MaterialTheme.typography.labelSmall
                                         )
                                         Text(
