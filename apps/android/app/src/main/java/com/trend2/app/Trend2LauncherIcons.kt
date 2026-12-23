@@ -25,15 +25,15 @@ internal object Trend2LauncherIcons {
             label = "السلة والخصم",
             description = "الأيقونة الحالية",
             aliasSuffix = ".LauncherClassic",
-            previewResource = R.mipmap.ic_launcher,
-            enabledByDefault = true
+            previewResource = R.mipmap.ic_launcher
         ),
         Trend2LauncherIconOption(
             id = "binoculars",
             label = "المنظار",
             description = "أيقونة مراقبة العروض والبحث",
             aliasSuffix = ".LauncherBinoculars",
-            previewResource = R.drawable.ic_launcher_binoculars
+            previewResource = R.drawable.ic_launcher_binoculars,
+            enabledByDefault = true
         ),
         Trend2LauncherIconOption(
             id = "safe",
@@ -43,6 +43,11 @@ internal object Trend2LauncherIcons {
             previewResource = R.drawable.ic_launcher_safe
         )
     )
+
+    fun ensureDefault(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.contains(SELECTED_KEY)) apply(context, "binoculars")
+    }
 
     fun selectedId(context: Context): String {
         val manager = context.packageManager
@@ -77,9 +82,12 @@ internal object Trend2LauncherIcons {
                     PackageManager.DONT_KILL_APP
                 )
             }
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString(SELECTED_KEY, selected.id)
-                .commit()
+            check(
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putString(SELECTED_KEY, selected.id)
+                    .commit()
+            ) { "LAUNCHER_ICON_PREFERENCE_SAVE_FAILED" }
+            true
         } catch (_: RuntimeException) {
             // Restore the previous known icon if the launcher rejects a component change.
             options.firstOrNull { it.id == previous }?.let { old ->
