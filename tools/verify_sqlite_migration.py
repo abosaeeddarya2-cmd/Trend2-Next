@@ -93,7 +93,7 @@ connection.execute(
 )
 connection.execute(
     "INSERT INTO device_background_commands(command_id,device_id,owner_telegram_id,action,interval_minutes,status,created_at,expires_at) VALUES(?,?,?,?,?,'pending',?,?)",
-    ("bg-command-15", "12345678-1234-1234-1234-123456789012", "100", "set_interval", 15, now, "2026-12-27T00:00:00Z")
+    ("bg-command-15", "12345678-1234-1234-1234-123456789012", "100", "set_interval", 15, "2026-12-20T00:00:00Z", "2026-12-27T00:00:00Z")
 )
 assert connection.execute(
     "SELECT action,interval_minutes,status FROM device_background_commands WHERE command_id='bg-command-15'"
@@ -102,7 +102,7 @@ for invalid_interval in (10, 20, 45, 120):
     try:
         connection.execute(
             "INSERT INTO device_background_commands(command_id,device_id,owner_telegram_id,action,interval_minutes,status,created_at,expires_at) VALUES(?,?,?,?,?,'pending',?,?)",
-            (f"bg-invalid-{invalid_interval}", "12345678-1234-1234-1234-123456789012", "100", "set_interval", invalid_interval, now, "2026-12-27T00:00:00Z")
+            (f"bg-invalid-{invalid_interval}", "12345678-1234-1234-1234-123456789012", "100", "set_interval", invalid_interval, "2026-12-20T00:00:00Z", "2026-12-27T00:00:00Z")
         )
     except sqlite3.IntegrityError:
         pass
