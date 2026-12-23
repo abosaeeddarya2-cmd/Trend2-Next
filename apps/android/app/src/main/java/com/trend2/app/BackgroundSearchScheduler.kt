@@ -132,7 +132,9 @@ internal object BackgroundSearchScheduler {
         val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_PROGRESS, event.toString().take(12_000))
         if (event.optString("type") == "started") {
-            editor.putLong(KEY_LAST_STARTED_AT, event.optLong("startedAt", System.currentTimeMillis()))
+            val startedAt = event.optLong("startedAt", System.currentTimeMillis())
+            editor.putLong(KEY_LAST_STARTED_AT, startedAt)
+                .putLong(KEY_NEXT_RUN_AT, startedAt + intervalMinutes(context) * 60_000L)
         }
         editor.apply()
         BackgroundSearchStatusNotification.refresh(context)
