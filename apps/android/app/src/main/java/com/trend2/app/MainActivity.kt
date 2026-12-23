@@ -378,6 +378,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Trend2LauncherIcons.ensureDefault(this)
         ScanOutboxScheduler.ensurePeriodic(this)
         ScanOutboxScheduler.ensureNotificationChecks(this)
         BackgroundSearchScheduler.ensureCommandPolling(this)
