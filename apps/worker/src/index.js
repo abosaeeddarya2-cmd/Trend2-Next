@@ -268,9 +268,10 @@ async function handleVisibleTrendyolBatch(request, env, actor, repository) {
   }
   const store = await repository.get('trendyol');
   if (!store) return response({ ok: false, error: 'STORE_NOT_FOUND' }, 404);
-  // Both modes originate on the paired Android device. Foreground scans require
-  // a visible page; background scans declare a supported WorkManager interval.
-  // Cloudflare never opens a retailer page itself.
+  // Explicit authenticated visible-page requests are manual actions, not scheduled scans.
+  // Scheduled readiness and the store's scheduled-monitor toggle must not block manual ingestion.
+  // Background batches are still sourced only by the paired Android device; Cloudflare
+  // never opens a retailer page itself.
   const payloadHash = await sha256Hex(JSON.stringify(body.items));
   const budget = await repository.reserveVisibleScanBatch({
     sessionId: body.sessionId, batchId: body.batchId, deviceId: actor.deviceId, storeId: 'trendyol',
