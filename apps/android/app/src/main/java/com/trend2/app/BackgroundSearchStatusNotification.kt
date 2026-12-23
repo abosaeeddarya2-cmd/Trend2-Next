@@ -24,6 +24,7 @@ internal object BackgroundSearchStatusNotification {
     const val CHANNEL_ID = "trend2_background_status_v1"
     const val STATUS_NOTIFICATION_ID = 23020
     const val ACTION_REQUEST_CODE = 23022
+    private const val GROUP_KEY = "trend2_background_search_group"
     private const val FOREGROUND_LAST_UPDATE_KEY = "foreground_notification_updated_at"
     private const val STATUS_LAST_UPDATE_KEY = "status_notification_updated_at"
     private const val REFRESH_THROTTLE_MS = 1_800L
@@ -42,10 +43,8 @@ internal object BackgroundSearchStatusNotification {
             prefs.edit().putString(BackgroundSearchScheduler.KEY_STATE, state).apply()
         }
 
-        if (state == BackgroundSearchScheduler.STATE_RUNNING && leaseUntil > now) {
-            cancel(app)
-            return
-        }
+        // Keep the status summary in the notification shade while the foreground
+        // worker notification is grouped beneath it during an active scan.
         if (!NotificationManagerCompat.from(app).areNotificationsEnabled()) return
 
         val lastPosted = prefs.getLong(STATUS_LAST_UPDATE_KEY, 0L)
@@ -168,6 +167,9 @@ internal object BackgroundSearchStatusNotification {
             .setContentIntent(openIntent)
             .addAction(actionIcon, actionLabel, toggleIntent)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setGroup(GROUP_KEY)
+            .setGroupSummary(!foreground)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOngoing(true)
             .setAutoCancel(false)
