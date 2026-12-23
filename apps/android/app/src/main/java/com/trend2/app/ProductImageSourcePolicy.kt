@@ -26,6 +26,10 @@ internal object ProductImageSourcePolicy {
             parsed.userInfo != null || parsed.port != -1) return null
         val path = parsed.path.lowercase()
         if (path.startsWith("/sfweb") || path.startsWith("/sfx/") || path.startsWith("/checkout/")) return null
+        // Trendyol may expose campaign artwork on the same CDN as product photos.
+        val assetName = (parsed.path + "?" + (parsed.query ?: "")).lowercase()
+        if (Regex("(?:^|[/_.-])(?:badge|campaign|promo|promotion|advantage|avantaj(?:li|lı)?|discount|indirim|logo|ribbon|sticker)(?:[/_.?&=-]|$)")
+                .containsMatchIn(assetName)) return null
         val productPath = path.contains("/mnresize/") || path.contains("/pim/") ||
             path.contains("/product/") || path.contains("/prod/") ||
             path.matches(Regex(".*\\.(?:jpe?g|png|webp|avif|gif)$"))
