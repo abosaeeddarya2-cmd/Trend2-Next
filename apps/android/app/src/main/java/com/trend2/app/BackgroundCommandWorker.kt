@@ -123,7 +123,11 @@ internal class BackgroundCommandWorker(
                     }
                 } else {
                     val request = androidx.work.OneTimeWorkRequestBuilder<BackgroundSearchWorker>().build()
-                    androidx.work.WorkManager.getInstance(applicationContext).enqueue(request)
+                    androidx.work.WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                        BackgroundSearchScheduler.SEARCH_WORK_NAME + "-now",
+                        androidx.work.ExistingWorkPolicy.KEEP,
+                        request
+                    )
                     detail = "تمت جدولة فحص خلفي فوري."
                 }
             }
