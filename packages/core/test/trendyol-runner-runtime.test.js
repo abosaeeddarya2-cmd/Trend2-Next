@@ -115,7 +115,8 @@ test('keeps product photos when ancestor card metadata contains discount, star, 
  const root=new N('body');
  const wrapper=card('123456786',true,80,129990,649950);
  const anchor=wrapper.querySelector('a');
- anchor.setAttribute('class','product-link discount star shipping logo');
+ anchor.attributes.class='product-link discount star shipping logo';
+ anchor.className=anchor.attributes.class;
  const photoUrl='https://cdn.dsmcdn.com/mnresize/800/-/ty1/product/media/real-shirt-photo.webp';
  const actual=anchor.append(new N('img',{src:photoUrl,alt:'Product photo'}));
  root.append(wrapper);
