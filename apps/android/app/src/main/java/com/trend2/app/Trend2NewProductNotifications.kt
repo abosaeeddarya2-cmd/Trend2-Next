@@ -28,7 +28,7 @@ internal object Trend2NewProductNotifications {
     private const val CHANNEL_ID = "trend2_personal_product_updates"
     private const val SUMMARY_NOTIFICATION_ID = 22010
     private const val NOTIFICATION_GROUP = "trend2_discovered_products"
-    private const val MAX_PENDING = 40
+    private const val MAX_PENDING = 1_000
     private const val MAX_SUMMARIES = 5
 
     fun notifyDiscovered(context: Context, products: JSONArray?) {
@@ -41,12 +41,12 @@ internal object Trend2NewProductNotifications {
         for (index in 0 until existing.length()) {
             val item = existing.optJSONObject(index) ?: continue
             val key = item.optString("listingKey")
-            if (key.isNotBlank()) pending[key] = JSONObject(item.toString())
+            if (key.isNotBlank()) pending[key] = notificationRecord(item)
         }
         for (index in 0 until products.length()) {
             val item = products.optJSONObject(index) ?: continue
             val key = item.optString("listingKey")
-            if (key.isNotBlank()) pending[key] = JSONObject(item.toString())
+            if (key.isNotBlank()) pending[key] = notificationRecord(item)
         }
         val queued = JSONArray()
         pending.values.toList().takeLast(MAX_PENDING).forEach { queued.put(it) }
@@ -147,6 +147,24 @@ internal object Trend2NewProductNotifications {
             return false
         }
         return true
+    }
+
+    /** Persist only fields required to deliver a future per-product alert; avoid storing full scan payloads. */
+    private fun notificationRecord(item: JSONObject): JSONObject {
+        val keys = listOf(
+            "listingKey", "title", "currency", "currentPriceMinor", "previousPriceMinor",
+            "referencePriceMinor", "advertisedDiscountPercent", "calculatedDiscountPercent",
+            "discountPercent", "productUrl", "url", "imageUrl", "thumbnailUrl"
+        )
+        val result = JSONObject()
+        keys.forEach { key -> if (item.has(key) && !item.isNull(key)) result.put(key, item.opt(key)) }
+        listOf("imageUrls", "images").forEach { key ->
+            val source = item.optJSONArray(key) ?: return@forEach
+            val limited = JSONArray()
+            for (index in 0 until minOf(source.length(), 3)) limited.put(source.opt(index))
+            result.put(key, limited)
+        }
+        return result
     }
 
     private fun productImageCandidates(item: JSONObject): List<String> {
