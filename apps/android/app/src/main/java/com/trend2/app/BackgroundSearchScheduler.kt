@@ -14,9 +14,10 @@ import java.util.concurrent.TimeUnit
 /**
  * Scheduling and durable local preferences for phone-owned background search.
  *
- * The current Trendyol source is a visible WebView runner and is not a background data source.
- * Keep the search switch blocked until a permitted non-WebView source adapter is implemented.
- * Telegram command polling is independent and remains available while the Activity is closed.
+ * The background worker opens a separate app-owned WebView and reuses the same
+ * Trendyol extraction runner as the foreground scanner. WorkManager remains subject
+ * to Android battery/network policy and site challenges. Telegram command polling
+ * remains independent while the Activity is closed.
  */
 internal object BackgroundSearchScheduler {
     const val PREFS = "trend2_background_search"
@@ -26,6 +27,12 @@ internal object BackgroundSearchScheduler {
     const val KEY_LAST_RUN_AT = "last_run_at"
     const val KEY_LAST_ERROR = "last_error"
     const val KEY_LAST_COMMAND_AT = "last_command_at"
+    const val KEY_PROGRESS = "last_progress_json"
+    const val KEY_LAST_URL = "last_url"
+    const val KEY_LAST_RESULT = "last_result_json"
+    const val KEY_BACKGROUND_LAST_LINK_ID = "background_last_link_id"
+    const val KEY_RUN_LEASE_UNTIL = "run_lease_until"
+    const val KEY_CHALLENGE_BLOCKED_UNTIL = "challenge_blocked_until"
 
     const val STATE_DISABLED = "disabled"
     const val STATE_WAITING_FOR_SOURCE = "waiting_for_approved_source"
@@ -42,7 +49,9 @@ internal object BackgroundSearchScheduler {
     fun isSupportedInterval(minutes: Int): Boolean = minutes in supportedIntervals
 
     /** No approved headless Trendyol source adapter is currently registered in this build. */
-    fun hasApprovedSource(context: Context): Boolean = false
+    fun hasApprovedSource(context: Context): Boolean = runCatching {
+        context.applicationContext.assets.open("scanner/trendyol-runner.js").use { it.read() > 0 }
+    }.getOrDefault(false)
 
     fun intervalMinutes(context: Context): Int {
         val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -73,8 +82,13 @@ internal object BackgroundSearchScheduler {
             .putBoolean(KEY_ENABLED, enabled)
             .commit()
         if (!saved) return false
+        if (enabled) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_CHALLENGE_BLOCKED_UNTIL).commit()
+        }
         updateSearchSchedule(context)
         updateState(context, if (enabled) STATE_SCHEDULED else STATE_DISABLED, null)
+        if (enabled) enqueueNow(context)
         return true
     }
 
@@ -90,10 +104,58 @@ internal object BackgroundSearchScheduler {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_STATE, STATE_WAITING_FOR_SOURCE) ?: STATE_WAITING_FOR_SOURCE
 
+    fun isChallengeCooldownActive(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong(KEY_CHALLENGE_BLOCKED_UNTIL, 0L) > nowMs
+
+    fun blockAfterChallenge(context: Context, reason: String, nowMs: Long = System.currentTimeMillis()) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_CHALLENGE_BLOCKED_UNTIL, nowMs + 6 * 60 * 60_000L)
+            .putString(KEY_LAST_ERROR, reason.take(300))
+            .putString(KEY_STATE, STATE_FAILED)
+            .commit()
+    }
+
+    fun recordProgress(context: Context, event: org.json.JSONObject) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PROGRESS, event.toString().take(12_000)).apply()
+    }
+
+    fun updateResult(context: Context, url: String, event: org.json.JSONObject) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_LAST_RUN_AT, System.currentTimeMillis())
+            .putString(KEY_LAST_URL, url.take(500))
+            .putString(KEY_LAST_RESULT, event.toString().take(12_000)).apply()
+    }
+
+    @Synchronized
+    fun acquireRunLease(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L) > nowMs) return false
+        return prefs.edit().putLong(KEY_RUN_LEASE_UNTIL, nowMs + 6 * 60_000L).commit()
+    }
+
+    @Synchronized
+    fun releaseRunLease(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_RUN_LEASE_UNTIL).commit()
+    }
+
+    fun enqueueNow(context: Context) {
+        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val request = OneTimeWorkRequestBuilder<BackgroundSearchWorker>()
+            .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            "$SEARCH_WORK_NAME-now", ExistingWorkPolicy.KEEP, request
+        )
+    }
+
     fun updateSearchSchedule(context: Context) {
         val manager = WorkManager.getInstance(context.applicationContext)
         if (!isEnabled(context) || !hasApprovedSource(context)) {
             manager.cancelUniqueWork(SEARCH_WORK_NAME)
+            manager.cancelUniqueWork("$SEARCH_WORK_NAME-now")
             return
         }
         val constraints = Constraints.Builder()
