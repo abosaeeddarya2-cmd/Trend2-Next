@@ -251,7 +251,7 @@ checks = {
     "pairing_retry_is_not_bound_to_consumed_pair_code": "onRetrySync = { base ->" in source and "val token = deviceToken ?: DeviceTokenVault(context).load()" in source,
     "page_zoom_is_persisted_and_applied_to_document": 'putFloat("page_zoom", pageZoomPercent)' in source and "document.documentElement.style.zoom" in source,
     "product_card_size_is_persisted_and_scoped_to_card_selectors": 'putFloat("card_scale", cardScalePercent)' in source and ".p-card-wrppr" in source,
-    "battery_settings_open_android_app_settings_not_fake_background": "Settings.ACTION_APPLICATION_DETAILS_SETTINGS" in source and "البحث التلقائي في الخلفية" in source and "15 دقيقة" in source and "30 دقيقة" in source and "60 دقيقة" in source and "BackgroundSearchScheduler.saveInterval(context, minutes)" in source,
+    "battery_settings_open_android_app_settings_not_fake_background": "Settings.ACTION_APPLICATION_DETAILS_SETTINGS" in source and "البحث التلقائي في الخلفية" in source and "listOf(15, 30, 60)" in background_scheduler and "BackgroundSearchScheduler.saveInterval(context, minutes)" in source and "backgroundIntervalMinutes" in source,
     "paired_device_preferences_read_and_write_use_worker_revision": '"/api/v1/device/preferences"' in source and "fetchRemoteDevicePreferences" in source and "updateRemoteDevicePreferences" in source,
     "telegram_preferences_can_be_applied_to_android_controls": "applyRemoteDevicePreferences" in source and "putString(\"activeTab\", selectedPanelTab)" in source,
     "android_exposes_explicit_two_way_preference_sync": "تحديث إعدادات Telegram" in source and "مزامنة إلى Telegram" in source,
