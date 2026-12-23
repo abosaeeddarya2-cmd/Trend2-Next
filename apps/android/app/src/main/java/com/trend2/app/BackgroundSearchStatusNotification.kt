@@ -110,6 +110,7 @@ internal object BackgroundSearchStatusNotification {
     /** Device-side report for app permission, per-channel blocking and notification delivery. */
     fun diagnostics(context: Context): String {
         val app = context.applicationContext
+        refresh(app, force = true)
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val appEnabled = NotificationManagerCompat.from(app).areNotificationsEnabled()
         val runtimePermission = if (Build.VERSION.SDK_INT >= 33) {
@@ -131,6 +132,8 @@ internal object BackgroundSearchStatusNotification {
         val productPrefs = app.getSharedPreferences("trend2_notification_state", Context.MODE_PRIVATE)
         val lastError = statusPrefs.getString(LAST_ERROR_KEY, null).orEmpty().ifBlank { "لا يوجد" }
         val lastSuccess = statusPrefs.getLong(LAST_SUCCESS_KEY, 0L)
+        val productError = productPrefs.getString("last_delivery_error", null).orEmpty().ifBlank { "لا يوجد" }
+        val productSuccess = productPrefs.getLong("last_delivery_success_at", 0L)
         return buildString {
             append("صلاحية التطبيق: ").append(if (appEnabled) "مسموحة" else "محظورة")
             append(" • إذن Android 13+: ").append(runtimePermission)
