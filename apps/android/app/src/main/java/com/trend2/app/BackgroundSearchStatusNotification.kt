@@ -134,14 +134,14 @@ internal object BackgroundSearchStatusNotification {
         return buildString {
             append("صلاحية التطبيق: ").append(if (appEnabled) "مسموحة" else "محظورة")
             append(" • إذن Android 13+: ").append(runtimePermission)
-            append("\\nقناة حالة البحث: ").append(channelLabel(statusChannel))
-            append("\\nقناة المنتجات: ").append(channelLabel(productChannel))
-            append("\\nإشعارات المنتجات مفعّلة: ").append(productPrefs.getBoolean("enabled", true))
+            append("\nقناة حالة البحث: ").append(channelLabel(statusChannel))
+            append("\nقناة المنتجات: ").append(channelLabel(productChannel))
+            append("\nإشعارات المنتجات مفعّلة: ").append(productPrefs.getBoolean("enabled", true))
             append(" • منتجات بانتظار الإرسال: ").append(Trend2NewProductNotifications.pendingCount(app))
-            append("\\nحالة البحث: ").append(BackgroundSearchScheduler.lastState(app))
-            append("\\nآخر إرسال ناجح: ").append(if (lastSuccess > 0L) formatTime(lastSuccess) else "لا يوجد")
-            append("\\nآخر سبب منع/خطأ: ").append(lastError)
-            append("\\nمعرّفات الإشعارات النشطة: ").append(active)
+            append("\nحالة البحث: ").append(BackgroundSearchScheduler.lastState(app))
+            append("\nآخر إرسال ناجح: ").append(if (lastSuccess > 0L) formatTime(lastSuccess) else "لا يوجد")
+            append("\nآخر سبب منع/خطأ: ").append(lastError)
+            append("\nمعرّفات الإشعارات النشطة: ").append(active)
         }
     }
 
@@ -198,7 +198,6 @@ internal object BackgroundSearchStatusNotification {
             state == BackgroundSearchScheduler.STATE_FAILED -> "يحتاج إلى مراجعة"
             else -> "مفعّل وينتظر الموعد"
         }
-        val footer = BackgroundSearchNotificationText.footer(nextLabel, pendingAlerts)
         val lastRunLabel = if (lastRunAt > 0L) formatTime(lastRunAt) else "لم يبدأ بعد"
         val lastUrl = prefs.getString(BackgroundSearchScheduler.KEY_LAST_URL, null).orEmpty()
         val error = prefs.getString(BackgroundSearchScheduler.KEY_LAST_ERROR, null).orEmpty()
