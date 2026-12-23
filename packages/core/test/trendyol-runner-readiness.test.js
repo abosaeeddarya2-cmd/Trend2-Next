@@ -51,7 +51,7 @@ test('Trendyol scanner waits for initial React product anchors and reports readi
   };
 
   vm.runInNewContext(runnerSource, context, { timeout: 1000 });
-  assert.equal(windowObject.Trend2TrendyolScanner.version, '0.2.0');
+  assert.equal(windowObject.Trend2TrendyolScanner.version, '0.2.1');
   const started = windowObject.Trend2TrendyolScanner.start({ initialContentGraceMs: 5000 });
   assert.equal(started.ok, true);
 
