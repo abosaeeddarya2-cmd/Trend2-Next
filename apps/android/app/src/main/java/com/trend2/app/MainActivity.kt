@@ -405,8 +405,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var backgroundIntervalMenuExpanded by remember { mutableStateOf(false) }
     var backgroundSearchMessage by remember {
         mutableStateOf(
-            if (BackgroundSearchScheduler.hasApprovedSource(context)) "جاهز للجدولة."
-            else "مصدر البحث الخلفي غير مهيأ."
+            if (BackgroundSearchScheduler.hasApprovedSource(context)) "محرك Trendyol الخلفي جاهز."
+            else "ملف محرك Trendyol الخلفي غير موجود."
         )
     }
     var notificationChecksEnabled by remember { mutableStateOf(notificationPrefs.getBoolean("enabled", true)) }
@@ -2283,10 +2283,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     val accepted = BackgroundSearchScheduler.setEnabled(context, requested)
                                                     if (!accepted) {
                                                         backgroundSearchEnabled = false
-                                                        backgroundSearchMessage = "لا يمكن التفعيل بعد: مصدر البحث الخلفي غير مهيأ."
+                                                        backgroundSearchMessage = "تعذر التفعيل: ملف محرك Trendyol الخلفي غير موجود."
                                                     } else {
                                                         backgroundSearchEnabled = requested
-                                                        backgroundSearchMessage = if (requested) "تم تفعيل الجدولة." else "تم إيقاف البحث الخلفي."
+                                                        backgroundSearchMessage = if (requested) "تم تفعيل البحث؛ بدأ فحص أول رابط محفوظ الآن." else "تم إيقاف البحث الخلفي."
                                                     }
                                                 },
                                                 enabled = BackgroundSearchScheduler.hasApprovedSource(context)
@@ -2299,7 +2299,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         ) {
                                             Column(Modifier.weight(1f)) {
                                                 Text("الفاصل بين عمليات البحث", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                                                Text("يُحفظ على الهاتف ويُرسل إلى WorkManager عند توفر مصدر معتمد.",
+                                                Text("يُحفظ على الهاتف؛ يحاول Android تنفيذ الفحص بهذا الفاصل وقد يؤخر النظام وقت التشغيل.",
                                                     color = Muted, style = MaterialTheme.typography.labelSmall)
                                             }
                                             Box {
@@ -2346,11 +2346,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                         Text(
-                                            "مصدر البحث الخلفي غير مهيأ في هذا الإصدار. الفحص المرئي اليدوي الحالي لم يتغير ويظل يعمل كما كان. لن تُستخدم WebView مخفية، ولن نتجاوز CAPTCHA أو قيود الموقع.",
+                                            "يعمل البحث في WebView منفصلة ويظهر إشعارًا مستمرًا أثناء التشغيل. يعيد استخدام محلل Trendyol نفسه ولا يتجاوز CAPTCHA أو حماية الموقع، ويتوقف مؤقتًا 6 ساعات عند اكتشافها.",
                                             color = Muted, style = MaterialTheme.typography.labelSmall
                                         )
                                         Text(
-                                            "بعد ربط مصدر مسموح به: يحفظ الهاتف الاكتشاف في Room ويضيفه إلى «الجديدة» ويرسل إشعار Android؛ وتُرفع النتائج إلى Cloudflare ثم Telegram عند توفر الإنترنت.",
+                                            "يفحص كل تشغيل رابط Trendyol محفوظًا واحدًا ثم ينتقل إلى الرابط التالي في التشغيل اللاحق. تُحفظ النتائج في Room وتظهر في قائمة المنتجات مع إشعار Android، ثم تزامن إلى Cloudflare وTelegram عند توفر الخادم.",
                                             color = Muted, style = MaterialTheme.typography.labelSmall
                                         )
                                     }
