@@ -197,22 +197,30 @@ internal object Trend2NewProductNotifications {
         content: String,
         summary: String,
         bitmap: Bitmap
-    ) = NotificationCompat.Builder(context, CHANNEL_ID)
-        .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
-        .setContentTitle("Trend2 · $title")
-        .setContentText(content)
-        .setLargeIcon(bitmap)
-        .setStyle(NotificationCompat.BigPictureStyle()
+    ): android.app.Notification {
+        val pictureStyle = NotificationCompat.BigPictureStyle()
             .bigPicture(bitmap)
             .bigLargeIcon(bitmap)
             .setBigContentTitle("Trend2 · $title")
-            .setSummaryText(summary))
-        .setContentIntent(pendingIntent)
-        .setAutoCancel(true)
-        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-        .setGroup(NOTIFICATION_GROUP)
-        .setOnlyAlertOnce(true)
-        .build()
+            .setSummaryText(summary)
+        // Android 12+ can promote the product picture into the collapsed notification
+        // instead of keeping it as the usual small right-side large icon.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            pictureStyle.showBigPictureWhenCollapsed(true)
+        }
+        return NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+            .setContentTitle("Trend2 · $title")
+            .setContentText(content)
+            .setLargeIcon(bitmap)
+            .setStyle(pictureStyle)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setGroup(NOTIFICATION_GROUP)
+            .setOnlyAlertOnce(true)
+            .build()
+    }
 
     private fun visibleDiscount(item: JSONObject): Double =
         personalProductDiscountPercent(item, item.optLong("currentPriceMinor", 0L))
