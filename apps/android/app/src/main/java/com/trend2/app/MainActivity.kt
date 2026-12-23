@@ -400,7 +400,6 @@ class MainActivity : ComponentActivity() {
 private fun Trend2Browser(startSavedLinksRequest: Int) {
     val context = LocalContext.current
     val notificationPrefs = remember(context) { context.getSharedPreferences("trend2_notification_state", Context.MODE_PRIVATE) }
-    val backgroundSearchPrefs = remember(context) { context.getSharedPreferences(BackgroundSearchScheduler.PREFS, Context.MODE_PRIVATE) }
     var backgroundIntervalMinutes by remember(context) { mutableIntStateOf(BackgroundSearchScheduler.intervalMinutes(context)) }
     var backgroundIntervalMenuExpanded by remember { mutableStateOf(false) }
     var backgroundSearchMessage by remember {
