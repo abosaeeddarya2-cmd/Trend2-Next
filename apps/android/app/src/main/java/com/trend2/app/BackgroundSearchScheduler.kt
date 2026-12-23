@@ -138,6 +138,7 @@ internal object BackgroundSearchScheduler {
                 .putLong(KEY_NEXT_RUN_AT, startedAt + intervalMinutes(context) * 60_000L)
         }
         event.optString("pageUrl").takeIf { it.isNotBlank() }?.let { editor.putString(KEY_LAST_URL, it.take(500)) }
+        if (lastState(context) == STATE_RUNNING) editor.putLong(KEY_RUN_LEASE_UNTIL, System.currentTimeMillis() + 4 * 60_000L)
         editor.apply()
         BackgroundSearchStatusNotification.refresh(context)
     }
@@ -156,7 +157,7 @@ internal object BackgroundSearchScheduler {
         synchronized(this) {
             if (prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L) > nowMs) return false
             if (prefs.getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) > nowMs) return false
-            return prefs.edit().putLong(KEY_MANUAL_RUN_LEASE_UNTIL, nowMs + 18 * 60_000L).commit()
+            return prefs.edit().putLong(KEY_MANUAL_RUN_LEASE_UNTIL, nowMs + 4 * 60_000L).commit()
         }
     }
 
@@ -168,6 +169,7 @@ internal object BackgroundSearchScheduler {
                 .putLong(KEY_LAST_STARTED_AT, event.optLong("startedAt", System.currentTimeMillis()))
         }
         event.optString("pageUrl").takeIf { it.isNotBlank() }?.let { editor.putString(KEY_LAST_URL, it.take(500)) }
+        if (lastState(context) == STATE_MANUAL_RUNNING) editor.putLong(KEY_MANUAL_RUN_LEASE_UNTIL, System.currentTimeMillis() + 4 * 60_000L)
         editor.apply()
         BackgroundSearchStatusNotification.refresh(context)
     }
@@ -200,7 +202,7 @@ internal object BackgroundSearchScheduler {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L) > nowMs) return false
         if (prefs.getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) > nowMs) return false
-        return prefs.edit().putLong(KEY_RUN_LEASE_UNTIL, nowMs + 14 * 60_000L).commit()
+        return prefs.edit().putLong(KEY_RUN_LEASE_UNTIL, nowMs + 4 * 60_000L).commit()
     }
 
     @Synchronized
