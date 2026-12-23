@@ -24,8 +24,9 @@ class BackgroundSearchStatusNotificationTest {
 
     @Test
     fun notificationActionsIncludeManualStartAndExplicitStop() {
-        assertEquals("إيقاف البحث", BackgroundSearchNotificationText.toggleAction(true))
-        assertEquals("بدء البحث", BackgroundSearchNotificationText.toggleAction(false))
+        assertEquals("ابدأ الآن", BackgroundSearchNotificationText.START_COMPACT)
+        assertEquals("بدء فحص كامل الآن", BackgroundSearchNotificationText.START_EXPANDED)
+        assertEquals("إيقاف البحث", BackgroundSearchNotificationText.STOP)
     }
 }
 
