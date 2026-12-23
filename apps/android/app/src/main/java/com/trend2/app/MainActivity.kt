@@ -54,6 +54,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -80,6 +81,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -505,6 +507,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
     var devicePreferencesRevision by remember { mutableIntStateOf(0) }
     var devicePreferencesMessage by remember { mutableStateOf("إعدادات هذا الجهاز محفوظة محليًا حتى تتم مزامنتها.") }
     var selectedPanelTab by remember { mutableStateOf(panelPrefs.getString("activeTab", "control") ?: "control") }
+    var selectedLauncherIconId by remember(context) { mutableStateOf(Trend2LauncherIcons.selectedId(context)) }
+    var launcherIconMessage by remember { mutableStateOf("اختر أيقونة التطبيق التي تريد ظهورها في الشاشة الرئيسية.") }
     var bulkLinkUrls by remember { mutableStateOf("") }
     var bulkLinkLabels by remember { mutableStateOf("") }
     var linksMessage by remember { mutableStateOf("اختر المتجر ثم أضف روابط البحث، رابطًا في كل سطر.") }
@@ -3256,6 +3260,71 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
                                 }
                             }
                             "more" -> {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF182A42))
+                                ) {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Text("أيقونة التطبيق", color = Color.White, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "اختر الأيقونة التي تريد ظهورها في الشاشة الرئيسية. تبقى أيقونة واحدة فقط مفعّلة.",
+                                            color = Muted,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Trend2LauncherIcons.options.forEach { option ->
+                                            val selected = selectedLauncherIconId == option.id
+                                            Row(
+                                                Modifier.fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (selected) Color(0xFF263D59) else Color(0xFF101D30))
+                                                    .clickable {
+                                                        val applied = Trend2LauncherIcons.apply(context, option.id)
+                                                        if (applied) {
+                                                            selectedLauncherIconId = option.id
+                                                            launcherIconMessage = "تم اختيار أيقونة: ${option.label}. قد يحتاج مشغّل الهاتف لحظات لتحديثها."
+                                                        } else {
+                                                            launcherIconMessage = "تعذر تغيير الأيقونة؛ بقي الاختيار السابق."
+                                                            selectedLauncherIconId = Trend2LauncherIcons.selectedId(context)
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 7.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Image(
+                                                    painter = painterResource(option.previewResource),
+                                                    contentDescription = option.label,
+                                                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
+                                                    contentScale = ContentScale.Crop
+                                                )
+                                                Column(
+                                                    Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(option.label, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                                                    Text(option.description, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                                }
+                                                RadioButton(
+                                                    selected = selected,
+                                                    onClick = {
+                                                        val applied = Trend2LauncherIcons.apply(context, option.id)
+                                                        if (applied) {
+                                                            selectedLauncherIconId = option.id
+                                                            launcherIconMessage = "تم اختيار أيقونة: ${option.label}. قد يحتاج مشغّل الهاتف لحظات لتحديثها."
+                                                        } else {
+                                                            launcherIconMessage = "تعذر تغيير الأيقونة؛ بقي الاختيار السابق."
+                                                            selectedLauncherIconId = Trend2LauncherIcons.selectedId(context)
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        Text(launcherIconMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
                                 Text("مظهر لوحة التحكم", color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("حجم الخط والأزرار والقوائم", color = Muted, style = MaterialTheme.typography.bodySmall)
                                 Slider(value = panelUiScalePercent, onValueChange = { panelUiScalePercent = it }, valueRange = 65f..100f, steps = 6)
