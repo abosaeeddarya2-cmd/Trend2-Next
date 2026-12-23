@@ -113,7 +113,7 @@ async function handleTelegramWebhook(request, env, repository) {
   let markup;
   try {
     if (command === '/start' || command === '/help') {
-      reply = 'مرحبًا بك في Trend2 Next. يمكنك إدارة المتاجر والإعدادات وربط جهاز Android من لوحة Mini App.\\n\\nالأوامر:\\n/menu — فتح لوحة التحكم\\n/pair — إنشاء رمز ربط للهاتف\\n/status — حالة ملفات المتاجر والخدمات\\n/scan_start — بدء الفحص المرئي على الهاتف المفتوح\\n/scan_pause — إيقاف مؤقت\\n/scan_resume — استئناف\\n/scan_stop — إيقاف\\n/scan_status — حالة الفحص المرئي\\n/bg_on — طلب تفعيل البحث الخلفي على الهاتف\\n/bg_off — إيقاف البحث الخلفي\\n/bg_now — طلب فحص خلفي فوري\\n/bg_interval 15|30|60 — تغيير الفاصل\\n/bg_status — حالة البحث الخلفي\\n/link_next [store] — فتح رابط البحث التالي';
+      reply = 'مرحبًا بك في Trend2 Next. يمكنك إدارة المتاجر والإعدادات وربط جهاز Android من لوحة Mini App.\n\nالأوامر:\n/menu — فتح لوحة التحكم\n/pair — إنشاء رمز ربط للهاتف\n/status — حالة ملفات المتاجر والخدمات\n/scan_start — بدء الفحص المرئي على الهاتف المفتوح\n/scan_pause — إيقاف مؤقت\n/scan_resume — استئناف\n/scan_stop — إيقاف\n/scan_status — حالة الفحص المرئي\n/bg_on — طلب تفعيل البحث الخلفي على الهاتف\n/bg_off — إيقاف البحث الخلفي\n/bg_now — طلب فحص خلفي فوري\n/bg_interval 15|30|60 — تغيير الفاصل\n/bg_status — حالة البحث الخلفي\n/link_next [store] — فتح رابط البحث التالي';
       if (miniAppUrl) markup = { inline_keyboard: [[{ text: 'فتح لوحة Trend2', web_app: { url: miniAppUrl } }]] };
     } else if (command === '/menu') {
       if (miniAppUrl) {
@@ -130,7 +130,7 @@ async function handleTelegramWebhook(request, env, repository) {
       reply = `حالة Trend2 Next\nملفات المتاجر: ${stores.length}\nمحركات SCAN_READY: ${ready}\nأجهزة Android المقترنة: ${devices.length}\nماسح الخادم: غير مهيأ؛ الفحص اليدوي يعمل على الهاتف الظاهر فقط.`;
     } else if (['/scan_start','/scan_pause','/scan_resume','/scan_stop','/link_next'].includes(command)) {
       const action = command.slice(1);
-      const requestedStore = String(text.split(/\\s+/)[1] ?? 'trendyol').toLowerCase();
+      const requestedStore = String(text.split(/\s+/)[1] ?? 'trendyol').toLowerCase();
       const storeId = action === 'link_next' ? requestedStore : 'trendyol';
       const queued = await repository.enqueueDeviceScanCommand(userId, action, storeId);
       if (!queued.ok) {
@@ -164,8 +164,8 @@ async function handleTelegramWebhook(request, env, repository) {
           reply = errors[queued.error] ?? ('تعذر حفظ أمر الخلفية: ' + queued.error);
         } else {
           const labels = { enable: 'طلب تفعيل البحث الخلفي', disable: 'إيقاف البحث الخلفي', run_now: 'طلب فحص فوري', set_interval: 'تغيير فاصل البحث إلى ' + intervalMinutes + ' دقيقة' };
-          reply = 'تم حفظ أمر «' + labels[action] + '» للهاتف ' + queued.deviceName + '.\\n' +
-            'سيستلمه التطبيق في دورة WorkManager التالية أو أثناء فتحه.\\n' +
+          reply = 'تم حفظ أمر «' + labels[action] + '» للهاتف ' + queued.deviceName + '.\n' +
+            'سيستلمه التطبيق في دورة WorkManager التالية أو أثناء فتحه.\n' +
             (action === 'enable' || action === 'run_now'
               ? 'لن يبدأ جمع المنتجات حتى يتوفر مصدر خلفي مسموح به ومهيأ على الهاتف؛ الفحص المرئي اليدوي لم يتغير.'
               : 'لن يتأثر الفحص المرئي اليدوي الحالي.');
@@ -173,15 +173,15 @@ async function handleTelegramWebhook(request, env, repository) {
       }
     } else if (command === '/bg_status') {
       const statuses = await repository.listDeviceBackgroundStatuses(userId);
-      reply = statuses.length ? 'حالة البحث الخلفي على الهاتف:\\n' + statuses.map((item) =>
+      reply = statuses.length ? 'حالة البحث الخلفي على الهاتف:\n' + statuses.map((item) =>
         (item.device_name || 'Android') + ': ' +
         (item.background_state || 'disabled') + ' · ' +
         (Number(item.background_interval_minutes || 30)) + ' دقيقة · ' +
         (Number(item.background_enabled) === 1 ? 'مفعّل' : 'متوقف') +
-        (item.background_last_run_at ? '\\nآخر تشغيل: ' + item.background_last_run_at : '') +
-        (item.background_last_error ? '\\nالملاحظة: ' + item.background_last_error : '') +
-        (item.last_seen_at ? '\\nآخر اتصال: ' + item.last_seen_at : '')
-      ).join('\\n') : 'لا توجد حالة خلفية محفوظة. اربط هاتف Android وافتح التطبيق مرة واحدة لتفعيل استقبال أوامر الخلفية.';
+        (item.background_last_run_at ? '\nآخر تشغيل: ' + item.background_last_run_at : '') +
+        (item.background_last_error ? '\nالملاحظة: ' + item.background_last_error : '') +
+        (item.last_seen_at ? '\nآخر اتصال: ' + item.last_seen_at : '')
+      ).join('\n') : 'لا توجد حالة خلفية محفوظة. اربط هاتف Android وافتح التطبيق مرة واحدة لتفعيل استقبال أوامر الخلفية.';
     } else if (command === '/scan_status') {
       const statuses = await repository.listDeviceScanStatuses(userId);
       reply = statuses.length ? 'حالة فحص Android:\n' + statuses.map((item) =>
@@ -585,7 +585,7 @@ export function createHandler({ repository, authorize }) {
         const command = await repository.claimDeviceBackgroundCommand(actor.deviceId);
         return response({ ok: true, command: command ?? null });
       }
-      const backgroundCommandAck = url.pathname.match(/^\\/api\\/v1\\/device\\/background\\/commands\\/([0-9a-f-]{36})\\/ack$/i);
+      const backgroundCommandAck = url.pathname.match(/^\/api\/v1\/device\/background\/commands\/([0-9a-f-]{36})\/ack$/i);
       if (backgroundCommandAck && request.method === 'POST') {
         if (actor.actorType !== 'device' || !actor.deviceId) return response({ ok: false, error: 'DEVICE_AUTH_REQUIRED' }, 403);
         const body = await readJson(request, 4096);
