@@ -35,6 +35,7 @@ internal object BackgroundSearchScheduler {
     const val KEY_ACTIVE_SESSION_ID = "active_session_id"
     const val KEY_RUN_LEASE_UNTIL = "run_lease_until"
     const val KEY_MANUAL_RUN_LEASE_UNTIL = "manual_run_lease_until"
+    const val KEY_MANUAL_STOP_REQUESTED = "manual_stop_requested"
     const val KEY_CHALLENGE_BLOCKED_UNTIL = "challenge_blocked_until"
 
     const val STATE_DISABLED = "disabled"
@@ -83,6 +84,7 @@ internal object BackgroundSearchScheduler {
         }
         val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_ENABLED, enabled)
+            .putBoolean(KEY_MANUAL_STOP_REQUESTED, !enabled)
             .putLong(KEY_NEXT_RUN_AT, if (enabled) System.currentTimeMillis() + intervalMinutes(context) * 60_000L else 0L)
             .commit()
         if (!saved) return false
@@ -152,12 +154,20 @@ internal object BackgroundSearchScheduler {
     fun isManualScanLeaseActive(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) > nowMs
 
+    fun consumeManualStopRequest(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_MANUAL_STOP_REQUESTED, false)) return false
+        prefs.edit().putBoolean(KEY_MANUAL_STOP_REQUESTED, false).apply()
+        return true
+    }
+
     fun acquireManualScanLease(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         synchronized(this) {
             if (prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L) > nowMs) return false
             if (prefs.getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) > nowMs) return false
-            return prefs.edit().putLong(KEY_MANUAL_RUN_LEASE_UNTIL, nowMs + 4 * 60_000L).commit()
+            return prefs.edit().putLong(KEY_MANUAL_RUN_LEASE_UNTIL, nowMs + 4 * 60_000L)
+                .putBoolean(KEY_MANUAL_STOP_REQUESTED, false).commit()
         }
     }
 
@@ -178,11 +188,12 @@ internal object BackgroundSearchScheduler {
         val now = System.currentTimeMillis()
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) <= now && lastState(context) != STATE_MANUAL_RUNNING) return
-        prefs.edit().remove(KEY_MANUAL_RUN_LEASE_UNTIL)
+        val stoppedByUser = prefs.getBoolean(KEY_MANUAL_STOP_REQUESTED, false)
+        prefs.edit().remove(KEY_MANUAL_RUN_LEASE_UNTIL).remove(KEY_MANUAL_STOP_REQUESTED)
             .putLong(KEY_LAST_RUN_AT, now)
             .putLong(KEY_NEXT_RUN_AT, if (isEnabled(context)) now + intervalMinutes(context) * 60_000L else 0L)
             .putString(KEY_LAST_URL, url.take(500)).putString(KEY_LAST_RESULT, result.toString().take(20_000))
-            .putString(KEY_STATE, if (isEnabled(context)) STATE_SCHEDULED else STATE_COMPLETED).apply()
+            .putString(KEY_STATE, if (stoppedByUser) STATE_DISABLED else if (isEnabled(context)) STATE_SCHEDULED else STATE_COMPLETED).apply()
         BackgroundSearchStatusNotification.refresh(context, force = true)
         if (isEnabled(context)) enqueueNow(context)
     }
@@ -192,7 +203,11 @@ internal object BackgroundSearchScheduler {
                 .getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) <= System.currentTimeMillis() &&
             lastState(context) != STATE_MANUAL_RUNNING) return
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_MANUAL_RUN_LEASE_UNTIL).apply()
-        if (lastState(context) == STATE_MANUAL_RUNNING) updateState(context, if (isEnabled(context)) STATE_SCHEDULED else STATE_COMPLETED, null)
+        if (lastState(context) == STATE_MANUAL_RUNNING) {
+            val stopped = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_MANUAL_STOP_REQUESTED, false)
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_MANUAL_STOP_REQUESTED).apply()
+            updateState(context, if (stopped) STATE_DISABLED else if (isEnabled(context)) STATE_SCHEDULED else STATE_COMPLETED, null)
+        }
         else BackgroundSearchStatusNotification.refresh(context, force = true)
         if (isEnabled(context)) enqueueNow(context)
     }
