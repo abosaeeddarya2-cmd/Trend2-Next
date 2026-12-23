@@ -239,6 +239,13 @@ internal object Trend2NewProductNotifications {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(RECENTLY_NOTIFIED_KEY).apply()
     }
 
+    /** Number of first-discovery alerts waiting for permission/channel availability. */
+    fun pendingCount(context: Context): Int = runCatching {
+        val raw = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(PENDING_KEY, "[]")
+        (JSONArray(raw ?: "[]")).length()
+    }.getOrDefault(0)
+
     fun clearPending(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(PENDING_KEY).apply()
     }
