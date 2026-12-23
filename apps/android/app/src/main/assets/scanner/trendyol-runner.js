@@ -747,6 +747,15 @@
     if (!state || !state.checkpointStorageKey) return;
     try { localStorage.removeItem(state.checkpointStorageKey); } catch (_) {}
   }
+  function hasActiveLoadIndicator() {
+    try {
+      var nodes = document.querySelectorAll('[aria-busy="true"], [data-testid*="loading"], [class*="infinite-scroll-spinner"]');
+      for (var i = 0; i < nodes.length; i++) {
+        if (!isHidden(nodes[i])) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
   function challengeDetected() {
     var path = String(location.pathname || '').toLowerCase();
     if (/captcha|challenge|robot|verify/.test(path)) return true;
@@ -1147,9 +1156,10 @@
       var afterHeight = document.documentElement ? document.documentElement.scrollHeight : beforeHeight;
       var atBottom = (window.innerHeight + afterY) >= afterHeight - 140;
       if (atBottom && Math.abs(afterY - beforeY) < 2 && afterHeight === beforeHeight && processedThisStep === 0 &&
-          pendingRetryCount(state) === 0 && Date.now() - state.lastNewProductAt >= 4500) bottomStable++;
+          pendingRetryCount(state) === 0 && !hasActiveLoadIndicator() &&
+          Date.now() - state.lastNewProductAt >= 9000) bottomStable++;
       else bottomStable = 0;
-      if (bottomStable >= 4) { state.reason='PAGE_END_CONFIRMED'; break; }
+      if (bottomStable >= 5) { state.reason='PAGE_END_CONFIRMED'; break; }
       event('progress',progressPayload(state));
     }
     if (buffer.length && state.reason !== 'BATCH_UPLOAD_FAILED') await flushBuffer(buffer,state);
