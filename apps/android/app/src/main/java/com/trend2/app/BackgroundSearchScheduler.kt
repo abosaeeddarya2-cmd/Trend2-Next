@@ -9,15 +9,13 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * Scheduling and durable local preferences for phone-owned background search.
- *
- * The background worker opens a separate app-owned WebView and reuses the same
- * Trendyol extraction runner as the foreground scanner. WorkManager remains subject
- * to Android battery/network policy and site challenges. Telegram command polling
- * remains independent while the Activity is closed.
+ * WorkManager scheduling and one-session coordination for phone-owned Trendyol search.
+ * A link is complete only after PAGE_END_CONFIRMED. A time/scroll budget schedules a
+ * continuation for the same link/session and never advances the saved-link cursor.
  */
 internal object BackgroundSearchScheduler {
     const val PREFS = "trend2_background_search"
@@ -33,13 +31,18 @@ internal object BackgroundSearchScheduler {
     const val KEY_LAST_URL = "last_url"
     const val KEY_LAST_RESULT = "last_result_json"
     const val KEY_BACKGROUND_LAST_LINK_ID = "background_last_link_id"
+    const val KEY_ACTIVE_LINK_ID = "active_link_id"
+    const val KEY_ACTIVE_SESSION_ID = "active_session_id"
     const val KEY_RUN_LEASE_UNTIL = "run_lease_until"
+    const val KEY_MANUAL_RUN_LEASE_UNTIL = "manual_run_lease_until"
     const val KEY_CHALLENGE_BLOCKED_UNTIL = "challenge_blocked_until"
 
     const val STATE_DISABLED = "disabled"
     const val STATE_WAITING_FOR_SOURCE = "waiting_for_approved_source"
     const val STATE_SCHEDULED = "scheduled"
     const val STATE_RUNNING = "running"
+    const val STATE_CONTINUING = "continuing"
+    const val STATE_MANUAL_RUNNING = "manual_running"
     const val STATE_COMPLETED = "completed"
     const val STATE_FAILED = "failed"
 
@@ -50,113 +53,138 @@ internal object BackgroundSearchScheduler {
 
     fun isSupportedInterval(minutes: Int): Boolean = minutes in supportedIntervals
 
-    /** The bundled scanner is available; the worker separately restricts navigation to Trendyol HTTPS URLs. */
     fun hasApprovedSource(context: Context): Boolean = runCatching {
         context.applicationContext.assets.open("scanner/trendyol-runner.js").use { it.read() > 0 }
     }.getOrDefault(false)
 
     fun intervalMinutes(context: Context): Int {
-        val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getInt(KEY_INTERVAL_MINUTES, 30)
+        val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_INTERVAL_MINUTES, 30)
         return stored.takeIf(::isSupportedInterval) ?: 30
-    }
-
-    fun saveInterval(context: Context, minutes: Int): Boolean {
-        if (!isSupportedInterval(minutes)) return false
-        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putInt(KEY_INTERVAL_MINUTES, minutes)
-            .commit()
-        if (saved) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putLong(KEY_NEXT_RUN_AT, if (isEnabled(context)) System.currentTimeMillis() + minutes * 60_000L else 0L)
-                .apply()
-            updateSearchSchedule(context)
-        }
-        return saved
     }
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
+
+    fun saveInterval(context: Context, minutes: Int): Boolean {
+        if (!isSupportedInterval(minutes)) return false
+        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_INTERVAL_MINUTES, minutes).commit()
+        if (saved) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putLong(KEY_NEXT_RUN_AT, if (isEnabled(context)) System.currentTimeMillis() + minutes * 60_000L else 0L).apply()
+            updateSearchSchedule(context)
+        }
+        return saved
+    }
 
     fun setEnabled(context: Context, enabled: Boolean): Boolean {
         if (enabled && !hasApprovedSource(context)) {
             updateState(context, STATE_WAITING_FOR_SOURCE, "BACKGROUND_SOURCE_NOT_CONFIGURED")
             return false
         }
-        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
+        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_ENABLED, enabled)
             .putLong(KEY_NEXT_RUN_AT, if (enabled) System.currentTimeMillis() + intervalMinutes(context) * 60_000L else 0L)
             .commit()
         if (!saved) return false
-        if (enabled) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .remove(KEY_CHALLENGE_BLOCKED_UNTIL).commit()
-        }
+        if (enabled) context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_CHALLENGE_BLOCKED_UNTIL).commit()
         updateSearchSchedule(context)
         updateState(context, if (enabled) STATE_SCHEDULED else STATE_DISABLED, null)
         if (enabled) enqueueNow(context)
         return true
     }
 
+    fun startNow(context: Context): Boolean {
+        if (!isEnabled(context)) return setEnabled(context, true)
+        if (!hasApprovedSource(context)) return false
+        enqueueNow(context)
+        return true
+    }
+
+    fun stopSearch(context: Context) {
+        setEnabled(context, false)
+        val manager = WorkManager.getInstance(context.applicationContext)
+        manager.cancelUniqueWork("$SEARCH_WORK_NAME-continue")
+        manager.cancelUniqueWork("$SEARCH_WORK_NAME-now")
+        manager.cancelUniqueWork(SEARCH_WORK_NAME)
+        updateState(context, STATE_DISABLED, null)
+    }
+
     fun updateState(context: Context, state: String, error: String?) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_STATE, state)
-            .putString(KEY_LAST_ERROR, error)
-            .apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_STATE, state).putString(KEY_LAST_ERROR, error).apply()
         BackgroundSearchStatusNotification.refresh(context, force = true)
     }
 
     fun lastState(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_STATE, STATE_WAITING_FOR_SOURCE) ?: STATE_WAITING_FOR_SOURCE
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_STATE, STATE_WAITING_FOR_SOURCE) ?: STATE_WAITING_FOR_SOURCE
 
     fun isChallengeCooldownActive(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getLong(KEY_CHALLENGE_BLOCKED_UNTIL, 0L) > nowMs
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_CHALLENGE_BLOCKED_UNTIL, 0L) > nowMs
 
     fun blockAfterChallenge(context: Context, reason: String, nowMs: Long = System.currentTimeMillis()) {
         val until = nowMs + 6 * 60 * 60_000L
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putLong(KEY_CHALLENGE_BLOCKED_UNTIL, until)
-            .putLong(KEY_NEXT_RUN_AT, until)
-            .putString(KEY_LAST_ERROR, reason.take(300))
-            .putString(KEY_STATE, STATE_FAILED)
-            .commit()
+            .putLong(KEY_CHALLENGE_BLOCKED_UNTIL, until).putLong(KEY_NEXT_RUN_AT, until)
+            .putString(KEY_LAST_ERROR, reason.take(300)).putString(KEY_STATE, STATE_FAILED).commit()
         BackgroundSearchStatusNotification.refresh(context, force = true)
     }
 
     fun recordProgress(context: Context, event: org.json.JSONObject) {
         val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_PROGRESS, event.toString().take(12_000))
+            .putString(KEY_PROGRESS, event.toString().take(20_000))
         if (event.optString("type") == "started") {
             val startedAt = event.optLong("startedAt", System.currentTimeMillis())
             editor.putLong(KEY_LAST_STARTED_AT, startedAt)
                 .putLong(KEY_NEXT_RUN_AT, startedAt + intervalMinutes(context) * 60_000L)
         }
-        val eventUrl = event.optString("pageUrl")
-        if (eventUrl.isNotBlank()) editor.putString(KEY_LAST_URL, eventUrl.take(500))
+        event.optString("pageUrl").takeIf { it.isNotBlank() }?.let { editor.putString(KEY_LAST_URL, it.take(500)) }
         editor.apply()
         BackgroundSearchStatusNotification.refresh(context)
     }
 
-    fun updateResult(context: Context, url: String, event: org.json.JSONObject) {
+    fun acquireManualScanLease(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        synchronized(this) {
+            if (prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L) > nowMs) return false
+            if (prefs.getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) > nowMs) return false
+            return prefs.edit().putLong(KEY_MANUAL_RUN_LEASE_UNTIL, nowMs + 18 * 60_000L).commit()
+        }
+    }
+
+    fun recordManualProgress(context: Context, event: org.json.JSONObject) {
+        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PROGRESS, event.toString().take(20_000))
+        if (event.optString("type") == "started") {
+            editor.putString(KEY_STATE, STATE_MANUAL_RUNNING)
+                .putLong(KEY_LAST_STARTED_AT, event.optLong("startedAt", System.currentTimeMillis()))
+        }
+        event.optString("pageUrl").takeIf { it.isNotBlank() }?.let { editor.putString(KEY_LAST_URL, it.take(500)) }
+        editor.apply()
+        BackgroundSearchStatusNotification.refresh(context)
+    }
+
+    fun finishManualScan(context: Context, url: String, result: org.json.JSONObject) {
         val now = System.currentTimeMillis()
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_MANUAL_RUN_LEASE_UNTIL)
             .putLong(KEY_LAST_RUN_AT, now)
-            .putLong(KEY_NEXT_RUN_AT, now + intervalMinutes(context) * 60_000L)
-            .putString(KEY_LAST_URL, url.take(500))
-            .putString(KEY_LAST_RESULT, event.toString().take(12_000)).apply()
+            .putLong(KEY_NEXT_RUN_AT, if (isEnabled(context)) now + intervalMinutes(context) * 60_000L else 0L)
+            .putString(KEY_LAST_URL, url.take(500)).putString(KEY_LAST_RESULT, result.toString().take(20_000))
+            .putString(KEY_STATE, if (isEnabled(context)) STATE_SCHEDULED else STATE_COMPLETED).apply()
         BackgroundSearchStatusNotification.refresh(context, force = true)
+    }
+
+    fun releaseManualScanLease(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_MANUAL_RUN_LEASE_UNTIL).apply()
+        if (lastState(context) == STATE_MANUAL_RUNNING) updateState(context, if (isEnabled(context)) STATE_SCHEDULED else STATE_COMPLETED, null)
+        else BackgroundSearchStatusNotification.refresh(context, force = true)
     }
 
     @Synchronized
     fun acquireRunLease(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L) > nowMs) return false
-        return prefs.edit().putLong(KEY_RUN_LEASE_UNTIL, nowMs + 6 * 60_000L).commit()
+        if (prefs.getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) > nowMs) return false
+        return prefs.edit().putLong(KEY_RUN_LEASE_UNTIL, nowMs + 14 * 60_000L).commit()
     }
 
     @Synchronized
@@ -165,12 +193,53 @@ internal object BackgroundSearchScheduler {
         BackgroundSearchStatusNotification.refresh(context, force = true)
     }
 
+    fun updateResult(context: Context, url: String, event: org.json.JSONObject) {
+        val now = System.currentTimeMillis()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_LAST_RUN_AT, now).putLong(KEY_NEXT_RUN_AT, now + intervalMinutes(context) * 60_000L)
+            .putString(KEY_LAST_URL, url.take(500)).putString(KEY_LAST_RESULT, event.toString().take(20_000)).apply()
+        BackgroundSearchStatusNotification.refresh(context, force = true)
+    }
+
+    fun activeLinkId(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ACTIVE_LINK_ID, "").orEmpty()
+
+    fun activeSessionId(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ACTIVE_SESSION_ID, "").orEmpty()
+
+    fun beginOrResumeSession(context: Context, linkId: String): String {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        synchronized(this) {
+            val currentLink = prefs.getString(KEY_ACTIVE_LINK_ID, "").orEmpty()
+            val currentSession = prefs.getString(KEY_ACTIVE_SESSION_ID, "").orEmpty()
+            if (currentLink == linkId && currentSession.isNotBlank()) return currentSession
+            val sessionId = UUID.randomUUID().toString()
+            check(prefs.edit().putString(KEY_ACTIVE_LINK_ID, linkId).putString(KEY_ACTIVE_SESSION_ID, sessionId).commit())
+            return sessionId
+        }
+    }
+
+    fun completeSession(context: Context, linkId: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_BACKGROUND_LAST_LINK_ID, linkId)
+            .remove(KEY_ACTIVE_LINK_ID).remove(KEY_ACTIVE_SESSION_ID).commit()
+    }
+
+    fun enqueueContinuation(context: Context, delaySeconds: Long = 8L) {
+        if (!isEnabled(context)) return
+        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val request = OneTimeWorkRequestBuilder<BackgroundSearchWorker>()
+            .setInitialDelay(delaySeconds.coerceIn(1L, 60L), TimeUnit.SECONDS)
+            .setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            "$SEARCH_WORK_NAME-continue", ExistingWorkPolicy.APPEND_OR_REPLACE, request
+        )
+    }
+
     fun enqueueNow(context: Context) {
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val request = OneTimeWorkRequestBuilder<BackgroundSearchWorker>()
-            .setConstraints(constraints)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
-            .build()
+            .setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
         WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
             "$SEARCH_WORK_NAME-now", ExistingWorkPolicy.KEEP, request
         )
@@ -181,52 +250,24 @@ internal object BackgroundSearchScheduler {
         if (!isEnabled(context) || !hasApprovedSource(context)) {
             manager.cancelUniqueWork(SEARCH_WORK_NAME)
             manager.cancelUniqueWork("$SEARCH_WORK_NAME-now")
+            manager.cancelUniqueWork("$SEARCH_WORK_NAME-continue")
             return
         }
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val request = PeriodicWorkRequestBuilder<BackgroundSearchWorker>(
-            intervalMinutes(context).toLong(), TimeUnit.MINUTES
-        )
-            .setConstraints(constraints)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
-            .build()
-        manager.enqueueUniquePeriodicWork(
-            SEARCH_WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
-            request
-        )
+        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val request = PeriodicWorkRequestBuilder<BackgroundSearchWorker>(intervalMinutes(context).toLong(), TimeUnit.MINUTES)
+            .setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES).build()
+        manager.enqueueUniquePeriodicWork(SEARCH_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
         BackgroundSearchStatusNotification.refresh(context)
     }
 
-    /**
-     * Cloudflare stores Telegram background commands until the paired phone claims them.
-     * Poll every 15 minutes while the app process is not open; the Activity's existing
-     * foreground command poll remains untouched and can respond faster while visible.
-     */
     fun ensureCommandPolling(context: Context) {
         val manager = WorkManager.getInstance(context.applicationContext)
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
+        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val periodic = PeriodicWorkRequestBuilder<BackgroundCommandWorker>(15, TimeUnit.MINUTES)
-            .setConstraints(constraints)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .build()
-        manager.enqueueUniquePeriodicWork(
-            COMMAND_WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
-            periodic
-        )
+            .setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        manager.enqueueUniquePeriodicWork(COMMAND_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, periodic)
         val immediate = OneTimeWorkRequestBuilder<BackgroundCommandWorker>()
-            .setConstraints(constraints)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .build()
-        manager.enqueueUniqueWork(
-            "$COMMAND_WORK_NAME-now",
-            ExistingWorkPolicy.KEEP,
-            immediate
-        )
+            .setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        manager.enqueueUniqueWork("$COMMAND_WORK_NAME-now", ExistingWorkPolicy.KEEP, immediate)
     }
 }
