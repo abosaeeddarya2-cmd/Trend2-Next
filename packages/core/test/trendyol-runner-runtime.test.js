@@ -111,6 +111,22 @@ test('ignores promotional product-card artwork and keeps the actual product imag
  assert.equal(extracted.item.imageUrls.includes('https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/avantajli-urun-badge.png'),false);
 });
 
+test('keeps product photos when ancestor card metadata contains discount, star, shipping or logo',()=>{
+ const root=new N('body');
+ const wrapper=card('123456786',true,80,129990,649950);
+ const anchor=wrapper.querySelector('a');
+ anchor.setAttribute('class','product-link discount star shipping logo');
+ const photoUrl='https://cdn.dsmcdn.com/mnresize/800/-/ty1/product/media/real-shirt-photo.webp';
+ const actual=anchor.append(new N('img',{src:photoUrl,alt:'Product photo'}));
+ root.append(wrapper);
+ const e=env(root);
+ const extracted=e.window.Trend2TrendyolScanner.extractProductCardForTest(
+   root.querySelector('a[href*="-p-"]'),'123456786'
+ );
+ assert.equal(extracted.item.imageUrls.includes(photoUrl),true);
+ assert.equal(extracted.item.imageFound,true);
+});
+
 test('uses the middle visible price candidate and rejects a conflicting badge percentage',async()=>{
  const root=new N('body');
  const wrapper=card('123456788',false,null);
