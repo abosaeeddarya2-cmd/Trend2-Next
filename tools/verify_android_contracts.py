@@ -1,3 +1,4 @@
+# Regression guards for supported Compose previews and Android 12+ notification bounds.
 #!/usr/bin/env python3
 """Static contract checks for Android integration paths unavailable to JVM tests."""
 from pathlib import Path
