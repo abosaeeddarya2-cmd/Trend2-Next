@@ -32,6 +32,8 @@ internal class BackgroundSearchWorker(
 
         if (!BackgroundSearchScheduler.hasApprovedSource(applicationContext)) {
             val error = "BACKGROUND_SOURCE_NOT_CONFIGURED"
+            applicationContext.getSharedPreferences(BackgroundSearchScheduler.PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(BackgroundSearchScheduler.KEY_ENABLED, false).commit()
             BackgroundSearchScheduler.updateState(
                 applicationContext,
                 BackgroundSearchScheduler.STATE_WAITING_FOR_SOURCE,
