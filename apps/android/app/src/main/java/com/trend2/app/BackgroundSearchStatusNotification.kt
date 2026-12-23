@@ -15,17 +15,14 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Small, silent, ongoing status notification for phone-owned background searching.
- *
- * The notification is informational; WorkManager remains responsible for executing
- * the actual work. Expanding it reveals progress and the next estimated run.
+ * Small, silent, ongoing status notification for WorkManager-owned background search.
+ * It remains visible between scheduled runs and expands to show detailed progress.
+ * The scheduled worker is deliberately deferrable work, not a dataSync foreground service.
  */
 internal object BackgroundSearchStatusNotification {
     const val CHANNEL_ID = "trend2_background_status_v1"
     const val STATUS_NOTIFICATION_ID = 23020
     const val ACTION_REQUEST_CODE = 23022
-    private const val GROUP_KEY = "trend2_background_search_group"
-    private const val FOREGROUND_LAST_UPDATE_KEY = "foreground_notification_updated_at"
     private const val STATUS_LAST_UPDATE_KEY = "status_notification_updated_at"
     private const val REFRESH_THROTTLE_MS = 1_800L
 
@@ -43,17 +40,14 @@ internal object BackgroundSearchStatusNotification {
             prefs.edit().putString(BackgroundSearchScheduler.KEY_STATE, state).apply()
         }
 
-        // Keep the status summary in the notification shade while the foreground
-        // worker notification is grouped beneath it during an active scan.
         if (!NotificationManagerCompat.from(app).areNotificationsEnabled()) return
-
         val lastPosted = prefs.getLong(STATUS_LAST_UPDATE_KEY, 0L)
         if (!force && now - lastPosted < REFRESH_THROTTLE_MS) return
         try {
             ensureChannel(app)
             NotificationManagerCompat.from(app).notify(
                 STATUS_NOTIFICATION_ID,
-                build(app, STATUS_NOTIFICATION_ID, foreground = false)
+                build(app)
             )
             prefs.edit().putLong(STATUS_LAST_UPDATE_KEY, now).apply()
         } catch (_: SecurityException) {
@@ -69,29 +63,14 @@ internal object BackgroundSearchStatusNotification {
         }
     }
 
-    fun shouldRefreshForeground(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
-        val prefs = context.applicationContext.getSharedPreferences(BackgroundSearchScheduler.PREFS, Context.MODE_PRIVATE)
-        val previous = prefs.getLong(FOREGROUND_LAST_UPDATE_KEY, 0L)
-        if (nowMs - previous < REFRESH_THROTTLE_MS) return false
-        prefs.edit().putLong(FOREGROUND_LAST_UPDATE_KEY, nowMs).apply()
-        return true
-    }
-
-    fun buildForeground(context: Context, currentUrl: String): Notification =
-        build(context.applicationContext, BackgroundSearchWorker.FOREGROUND_NOTIFICATION_ID, foreground = true, currentUrl = currentUrl)
-
-    private fun build(
-        context: Context,
-        notificationId: Int,
-        foreground: Boolean,
-        currentUrl: String? = null
-    ): Notification {
+    private fun build(context: Context): Notification {
         ensureChannel(context)
         val prefs = context.getSharedPreferences(BackgroundSearchScheduler.PREFS, Context.MODE_PRIVATE)
         val enabled = BackgroundSearchScheduler.isEnabled(context)
         val state = BackgroundSearchScheduler.lastState(context)
-        val running = foreground || state == BackgroundSearchScheduler.STATE_RUNNING
         val now = System.currentTimeMillis()
+        val running = state == BackgroundSearchScheduler.STATE_RUNNING &&
+            prefs.getLong(BackgroundSearchScheduler.KEY_RUN_LEASE_UNTIL, 0L) > now
         val progressJson = prefs.getString(
             if (running) BackgroundSearchScheduler.KEY_PROGRESS else BackgroundSearchScheduler.KEY_LAST_RESULT,
             null
@@ -100,6 +79,7 @@ internal object BackgroundSearchStatusNotification {
         val scanned = counts.optInt("scanned", 0).coerceAtLeast(0)
         val matched = counts.optInt("qualified", counts.optInt("thresholdMatched", 0)).coerceAtLeast(0)
         val stored = counts.optInt("stored", 0).coerceAtLeast(0)
+
         val lastCompletedAt = prefs.getLong(BackgroundSearchScheduler.KEY_LAST_RUN_AT, 0L)
         val lastStartedAt = prefs.getLong(BackgroundSearchScheduler.KEY_LAST_STARTED_AT, 0L)
         val lastRunAt = if (running) maxOf(lastStartedAt, lastCompletedAt) else maxOf(lastCompletedAt, lastStartedAt)
@@ -122,7 +102,7 @@ internal object BackgroundSearchStatusNotification {
             state == BackgroundSearchScheduler.STATE_FAILED -> "يحتاج إلى مراجعة"
             else -> "مفعّل وينتظر الموعد"
         }
-        val title = if (running) "Trend2 • البحث يعمل" else "Trend2 • $stateLabel"
+        val title = "Trend2 • ${stateLabel}"
         val compact = BackgroundSearchNotificationText.compact(scanned, matched, stored, nextRunLabel)
         val error = prefs.getString(BackgroundSearchScheduler.KEY_LAST_ERROR, null).orEmpty()
         val lastUrl = prefs.getString(BackgroundSearchScheduler.KEY_LAST_URL, null).orEmpty()
@@ -133,8 +113,7 @@ internal object BackgroundSearchStatusNotification {
             append("\nالنتائج المطابقة: ").append(matched)
             append("\nالمنتجات المحفوظة محليًا: ").append(stored)
             append("\nالبحث القادم المتوقع: ").append(nextRunLabel)
-            if (!currentUrl.isNullOrBlank()) append("\nالرابط الحالي: ").append(currentUrl.take(120))
-            else if (lastUrl.isNotBlank()) append("\nآخر رابط: ").append(lastUrl.take(120))
+            if (lastUrl.isNotBlank()) append("\nآخر رابط: ").append(lastUrl.take(120))
             if (error.isNotBlank() && (state == BackgroundSearchScheduler.STATE_FAILED || blockedUntil > now)) {
                 append("\nالتفاصيل: ").append(error.take(180))
             }
@@ -143,7 +122,7 @@ internal object BackgroundSearchStatusNotification {
 
         val openIntent = PendingIntent.getActivity(
             context,
-            notificationId,
+            STATUS_NOTIFICATION_ID,
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -166,9 +145,6 @@ internal object BackgroundSearchStatusNotification {
             .setContentIntent(openIntent)
             .addAction(actionIcon, actionLabel, toggleIntent)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setGroup(GROUP_KEY)
-            .setGroupSummary(!foreground)
-            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOngoing(true)
             .setAutoCancel(false)
