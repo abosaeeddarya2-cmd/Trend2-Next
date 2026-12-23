@@ -143,7 +143,9 @@ internal object BackgroundSearchStatusNotification {
             append(" • منتجات بانتظار الإرسال: ").append(Trend2NewProductNotifications.pendingCount(app))
             append("\nحالة البحث: ").append(BackgroundSearchScheduler.lastState(app))
             append("\nآخر إرسال ناجح: ").append(if (lastSuccess > 0L) formatTime(lastSuccess) else "لا يوجد")
-            append("\nآخر سبب منع/خطأ: ").append(lastError)
+            append("\nآخر سبب منع/خطأ للحالة: ").append(lastError)
+            append("\nآخر نجاح لتنبيهات المنتجات: ").append(if (productSuccess > 0L) formatTime(productSuccess) else "لا يوجد")
+            append("\nآخر سبب منع/خطأ للمنتجات: ").append(productError)
             append("\nمعرّفات الإشعارات النشطة: ").append(active)
         }
     }
