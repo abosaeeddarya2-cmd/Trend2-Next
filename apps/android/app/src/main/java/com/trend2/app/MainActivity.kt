@@ -1353,8 +1353,14 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     }
                                 }
                             }
-                            "progress", "paused", "resumed", "batch-saved", "upload-error" ->
+                            "progress", "paused", "resumed", "batch-saved", "upload-error" -> {
                                 BackgroundSearchScheduler.recordManualProgress(context, event)
+                                if (BackgroundSearchScheduler.consumeManualStopRequest(context)) {
+                                    webView?.post {
+                                        webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('NOTIFICATION_STOP')", null)
+                                    }
+                                }
+                            }
                             "finished" ->
                                 BackgroundSearchScheduler.finishManualScan(context, event.optString("pageUrl", currentUrl), event)
                         }
@@ -1937,6 +1943,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 if (scannerBusy) {
                                     view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('PAGE_NAVIGATED'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
                                     scannerBusy = false
+                                    BackgroundSearchScheduler.releaseManualScanLease(context)
                                     autoStartLocalEngineAfterNavigation = false
                                     autoAdvanceLocalEngineCycle = false
                                     scannerMessage = "توقف الفحص بسبب الانتقال إلى صفحة أخرى."
