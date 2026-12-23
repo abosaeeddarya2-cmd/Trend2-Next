@@ -187,8 +187,8 @@ internal object BackgroundSearchStatusNotification {
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             // The system header owns the one and only app icon. Do not insert another
             // launcher image in RemoteViews; that caused the duplicate logo on Android.
-            .setContentTitle("Trend2-Next")
-            .setContentText("● $stateLabel")
+            .setContentTitle("Trend2-Next · ● $stateLabel")
+            .setContentText("")
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(compact)
             .setCustomBigContentView(expanded)
