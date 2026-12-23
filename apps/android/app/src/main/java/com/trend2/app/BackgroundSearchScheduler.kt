@@ -139,14 +139,14 @@ internal object BackgroundSearchScheduler {
         val runningPeriodic = periodicInfos.any { it.state == WorkInfo.State.RUNNING }
         val anyRunning = runningNow || runningContinuation || runningPeriodic
         val manualLeaseActive = prefs.getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) > now
-        if (manualLeaseActive || (anyRunning && state != STATE_DISABLED && state != STATE_FAILED)) {
+        if (manualLeaseActive || (wasEnabled && anyRunning && state != STATE_DISABLED && state != STATE_FAILED)) {
             BackgroundSearchStatusNotification.refresh(app, force = true)
             return true
         }
 
         val queuedNow = nowInfos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
         val queuedContinuation = continueInfos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
-        val staleOrStopped = state == STATE_FAILED || state == STATE_DISABLED ||
+        val staleOrStopped = !wasEnabled || state == STATE_FAILED || state == STATE_DISABLED ||
             (state == STATE_RUNNING && prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L) <= now) ||
             (state == STATE_CONTINUING && !queuedContinuation && !runningContinuation)
 
