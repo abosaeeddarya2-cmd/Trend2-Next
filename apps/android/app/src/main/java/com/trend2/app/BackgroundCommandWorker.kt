@@ -32,6 +32,7 @@ internal class BackgroundCommandWorker(
                 processCommand(base, token, command)
                 processed += 1
             }
+            reportStatus(base, token)
             BackgroundSearchScheduler.updateState(
                 applicationContext,
                 BackgroundSearchScheduler.lastState(applicationContext),
@@ -53,6 +54,25 @@ internal class BackgroundCommandWorker(
 
     companion object {
         private const val MAX_COMMANDS_PER_RUN = 10
+    }
+
+    private suspend fun reportStatus(base: String, token: String) {
+        val prefs = applicationContext.getSharedPreferences(
+            BackgroundSearchScheduler.PREFS, Context.MODE_PRIVATE
+        )
+        runCatching {
+            apiRequest(
+                base,
+                "/api/v1/device/background/status",
+                "POST",
+                token,
+                JSONObject()
+                    .put("enabled", BackgroundSearchScheduler.isEnabled(applicationContext))
+                    .put("intervalMinutes", BackgroundSearchScheduler.intervalMinutes(applicationContext))
+                    .put("state", BackgroundSearchScheduler.lastState(applicationContext))
+                    .put("lastError", prefs.getString(BackgroundSearchScheduler.KEY_LAST_ERROR, null) ?: JSONObject.NULL)
+            )
+        }
     }
 
     private suspend fun processCommand(base: String, token: String, command: JSONObject) {
