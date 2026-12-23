@@ -1121,8 +1121,10 @@
       if (state.paused) continue;
             if (state.paused) continue;
       if (state.reason === 'BATCH_UPLOAD_FAILED') break;
-      // Keep collecting visible matches across scrolls; flush a bounded batch of 20.
-      // Any remaining items are durably written before a worker continuation or page end.
+      // Keep the efficient 20-item batch path, but persist every partial remainder before
+      // scrolling again. If Android interrupts this WebView between scrolls, no extracted
+      // product can be lost while waiting for a larger batch to fill.
+      if (buffer.length && !(await flushBuffer(buffer,state))) break;
       if (state.productDetailMode) {
         var detailProductId = productIdFromUrl(location.pathname);
         if (state.completed.has(detailProductId) || state.ignored.has(detailProductId) || state.reason === 'BATCH_UPLOAD_FAILED') {
