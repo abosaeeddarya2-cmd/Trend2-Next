@@ -19,7 +19,7 @@ import java.util.Locale
 
 /** Single compact ongoing notification shared by scheduled and manual Trendyol scans. */
 internal object BackgroundSearchStatusNotification {
-    const val CHANNEL_ID = "trend2_background_status_v1"
+    const val CHANNEL_ID = "trend2_background_status_v2"
     const val STATUS_NOTIFICATION_ID = 23020
     const val FOREGROUND_NOTIFICATION_ID = 23021
     private const val START_REQUEST_CODE = 23023
@@ -264,7 +264,7 @@ internal object BackgroundSearchStatusNotification {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setShowWhen(false)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
     }
 
@@ -280,8 +280,8 @@ internal object BackgroundSearchStatusNotification {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "حالة البحث في Trend2", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "إشعار صغير وصامت يعرض حالة البحث وعدد المنتجات الجديدة ووقت الفحص التالي."
+                NotificationChannel(CHANNEL_ID, "حالة البحث في Trend2", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "إشعار حالة بحث ظاهر وصامت؛ بلا صوت أو اهتزاز، مع أزرار البدء والإيقاف."
                     setShowBadge(false)
                     enableVibration(false)
                     setSound(null, null)
