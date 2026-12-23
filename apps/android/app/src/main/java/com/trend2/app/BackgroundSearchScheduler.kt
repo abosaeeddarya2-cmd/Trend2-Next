@@ -9,6 +9,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.WorkInfo
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -37,6 +38,7 @@ internal object BackgroundSearchScheduler {
     const val KEY_MANUAL_RUN_LEASE_UNTIL = "manual_run_lease_until"
     const val KEY_MANUAL_STOP_REQUESTED = "manual_stop_requested"
     const val KEY_CHALLENGE_BLOCKED_UNTIL = "challenge_blocked_until"
+    const val KEY_LAST_START_TAP_AT = "last_start_tap_at"
 
     const val STATE_DISABLED = "disabled"
     const val STATE_WAITING_FOR_SOURCE = "waiting_for_approved_source"
@@ -95,20 +97,99 @@ internal object BackgroundSearchScheduler {
         return true
     }
 
+    @Synchronized
     fun startNow(context: Context): Boolean {
-        if (!isEnabled(context)) return setEnabled(context, true)
-        if (!hasApprovedSource(context)) return false
-        enqueueNow(context)
+        val app = context.applicationContext
+        if (!hasApprovedSource(app) || isChallengeCooldownActive(app)) return false
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val lastTap = prefs.getLong(KEY_LAST_START_TAP_AT, 0L)
+        if (BackgroundSearchStartPolicy.isDuplicateTap(lastTap, now)) return true
+        if (!prefs.edit().putLong(KEY_LAST_START_TAP_AT, now).commit()) return false
+
+        val wasEnabled = isEnabled(app)
+        if (!wasEnabled) {
+            val enabled = prefs.edit()
+                .putBoolean(KEY_ENABLED, true)
+                .putBoolean(KEY_MANUAL_STOP_REQUESTED, false)
+                .putLong(KEY_NEXT_RUN_AT, now + intervalMinutes(app) * 60_000L)
+                .remove(KEY_CHALLENGE_BLOCKED_UNTIL)
+                .commit()
+            if (!enabled) return false
+            updateSearchSchedule(app)
+            updateState(app, STATE_SCHEDULED, null)
+        }
+
+        val manager = WorkManager.getInstance(app)
+        val nowName = "$SEARCH_WORK_NAME-now"
+        val continueName = "$SEARCH_WORK_NAME-continue"
+        val nowInfos = runCatching {
+            manager.getWorkInfosForUniqueWork(nowName).get(4, TimeUnit.SECONDS).orEmpty()
+        }.getOrElse { return false }
+        val continueInfos = runCatching {
+            manager.getWorkInfosForUniqueWork(continueName).get(4, TimeUnit.SECONDS).orEmpty()
+        }.getOrElse { return false }
+        val periodicInfos = runCatching {
+            manager.getWorkInfosForUniqueWork(SEARCH_WORK_NAME).get(4, TimeUnit.SECONDS).orEmpty()
+        }.getOrDefault(emptyList())
+
+        val state = lastState(app)
+        val runningNow = nowInfos.any { it.state == WorkInfo.State.RUNNING }
+        val runningContinuation = continueInfos.any { it.state == WorkInfo.State.RUNNING }
+        val runningPeriodic = periodicInfos.any { it.state == WorkInfo.State.RUNNING }
+        val anyRunning = runningNow || runningContinuation || runningPeriodic
+        val manualLeaseActive = prefs.getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) > now
+        if (manualLeaseActive || (anyRunning && state != STATE_DISABLED && state != STATE_FAILED)) {
+            BackgroundSearchStatusNotification.refresh(app, force = true)
+            return true
+        }
+
+        val queuedNow = nowInfos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+        val queuedContinuation = continueInfos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+        val staleOrStopped = state == STATE_FAILED || state == STATE_DISABLED ||
+            (state == STATE_RUNNING && prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L) <= now) ||
+            (state == STATE_CONTINUING && !queuedContinuation && !runningContinuation)
+
+        if (!staleOrStopped && (queuedNow || queuedContinuation)) {
+            BackgroundSearchStatusNotification.refresh(app, force = true)
+            return true
+        }
+
+        // A failed WorkManager request can remain ENQUEUED during exponential backoff.
+        // KEEP would silently preserve that stale request, making repeated Start taps appear
+        // to do nothing. Replace stale queued work; if a cancelled worker is still exiting,
+        // append behind that worker so its lease is released before the retry starts.
+        if (staleOrStopped) {
+            if (!runningNow) manager.cancelUniqueWork(nowName)
+            if (!runningContinuation) manager.cancelUniqueWork(continueName)
+            if (!anyRunning) prefs.edit().remove(KEY_RUN_LEASE_UNTIL).commit()
+            updateState(app, STATE_SCHEDULED, null)
+            when {
+                runningNow -> enqueueNow(app, ExistingWorkPolicy.APPEND_OR_REPLACE)
+                runningContinuation -> enqueueContinuation(app, 2L)
+                runningPeriodic -> {
+                    manager.cancelUniqueWork(SEARCH_WORK_NAME)
+                    updateSearchSchedule(app)
+                    enqueueNow(app, ExistingWorkPolicy.REPLACE, initialDelaySeconds = 8L)
+                }
+                else -> enqueueNow(app, ExistingWorkPolicy.REPLACE)
+            }
+            return true
+        }
+
+        enqueueNow(app, ExistingWorkPolicy.REPLACE)
         return true
     }
 
     fun stopSearch(context: Context) {
         setEnabled(context, false)
-        val manager = WorkManager.getInstance(context.applicationContext)
+        val app = context.applicationContext
+        val manager = WorkManager.getInstance(app)
         manager.cancelUniqueWork("$SEARCH_WORK_NAME-continue")
         manager.cancelUniqueWork("$SEARCH_WORK_NAME-now")
         manager.cancelUniqueWork(SEARCH_WORK_NAME)
-        updateState(context, STATE_DISABLED, null)
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_LAST_START_TAP_AT).apply()
+        updateState(app, STATE_DISABLED, null)
     }
 
     fun updateState(context: Context, state: String, error: String?) {
@@ -275,12 +356,17 @@ internal object BackgroundSearchScheduler {
         )
     }
 
-    fun enqueueNow(context: Context) {
+    fun enqueueNow(
+        context: Context,
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
+        initialDelaySeconds: Long = 0L
+    ) {
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-        val request = OneTimeWorkRequestBuilder<BackgroundSearchWorker>()
-            .setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        val builder = OneTimeWorkRequestBuilder<BackgroundSearchWorker>().setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+        if (initialDelaySeconds > 0L) builder.setInitialDelay(initialDelaySeconds.coerceIn(1L, 60L), TimeUnit.SECONDS)
         WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-            "$SEARCH_WORK_NAME-now", ExistingWorkPolicy.KEEP, request
+            "$SEARCH_WORK_NAME-now", policy, builder.build()
         )
     }
 
@@ -309,4 +395,10 @@ internal object BackgroundSearchScheduler {
             .setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
         manager.enqueueUniqueWork("$COMMAND_WORK_NAME-now", ExistingWorkPolicy.KEEP, immediate)
     }
+}
+
+
+internal object BackgroundSearchStartPolicy {
+    fun isDuplicateTap(lastAcceptedAtMs: Long, nowMs: Long, debounceMs: Long = 1_800L): Boolean =
+        lastAcceptedAtMs > 0L && nowMs >= lastAcceptedAtMs && nowMs - lastAcceptedAtMs < debounceMs
 }
