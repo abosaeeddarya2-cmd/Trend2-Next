@@ -161,6 +161,8 @@ internal object BackgroundSearchStatusNotification {
         val compact = RemoteViews(app.packageName, R.layout.trend2_notification_compact).apply {
             setTextViewText(R.id.trend2_notification_title, title)
             setTextViewText(R.id.trend2_notification_summary, summary)
+            setTextViewText(R.id.trend2_notification_start, BackgroundSearchNotificationText.START_COMPACT)
+            setTextViewText(R.id.trend2_notification_stop, BackgroundSearchNotificationText.STOP)
             setOnClickPendingIntent(R.id.trend2_notification_start, startIntent)
             setOnClickPendingIntent(R.id.trend2_notification_stop, stopIntent)
             setViewVisibility(R.id.trend2_notification_stop, if (enabled) android.view.View.VISIBLE else android.view.View.GONE)
@@ -169,6 +171,8 @@ internal object BackgroundSearchStatusNotification {
             setTextViewText(R.id.trend2_notification_title, title)
             setTextViewText(R.id.trend2_notification_summary, summary)
             setTextViewText(R.id.trend2_notification_details, details)
+            setTextViewText(R.id.trend2_notification_start, BackgroundSearchNotificationText.START_EXPANDED)
+            setTextViewText(R.id.trend2_notification_stop, BackgroundSearchNotificationText.STOP)
             setOnClickPendingIntent(R.id.trend2_notification_start, startIntent)
             setOnClickPendingIntent(R.id.trend2_notification_stop, stopIntent)
             setViewVisibility(R.id.trend2_notification_stop, if (enabled) android.view.View.VISIBLE else android.view.View.GONE)
@@ -222,6 +226,10 @@ internal object BackgroundSearchStatusNotification {
 }
 
 internal object BackgroundSearchNotificationText {
+    const val START_COMPACT = "ابدأ الآن"
+    const val START_EXPANDED = "بدء فحص كامل الآن"
+    const val STOP = "إيقاف البحث"
+
     fun compact(scanned: Int, matched: Int, newProducts: Int, nextRun: String): String =
         "فحص ${scanned.coerceAtLeast(0)} • مطابقة ${matched.coerceAtLeast(0)} • جديدة ${newProducts.coerceAtLeast(0)} • التالي $nextRun"
 }
