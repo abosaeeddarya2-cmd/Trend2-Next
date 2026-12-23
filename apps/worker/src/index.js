@@ -158,7 +158,7 @@ async function handleTelegramWebhook(request, env, repository) {
         if (!queued.ok) {
           const errors = {
             DEVICE_NOT_PAIRED: 'لا يوجد هاتف Android مقترن ونشط. اربط الهاتف أولًا باستخدام /pair.',
-            BACKGROUND_COMMAND_PENDING: 'يوجد أمر خلفي ينتظر استلام الهاتف؛ انتظر استلامه ثم أرسل الأمر التالي.',
+            BACKGROUND_COMMAND_BACKLOG_FULL: 'طابور أوامر الهاتف ممتلئ مؤقتًا؛ دع الهاتف يتصل ويستلم الأوامر ثم أعد المحاولة.',
             BACKGROUND_INTERVAL_INVALID: 'الفاصل المسموح به هو 15 أو 30 أو 60 دقيقة.'
           };
           reply = errors[queued.error] ?? ('تعذر حفظ أمر الخلفية: ' + queued.error);
