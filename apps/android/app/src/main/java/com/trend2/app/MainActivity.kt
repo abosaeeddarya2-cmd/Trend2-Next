@@ -51,6 +51,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -493,6 +494,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             ?.takeIf { saved -> PERSONAL_PRODUCT_SORT_OPTIONS.any { it.id == saved } } ?: "TIME_DESC")
     }
     var productSortMenuExpanded by remember { mutableStateOf(false) }
+    // Offers grid owns scrolling so sort/filter actions can return to its first product.
+    val offersGridState = rememberLazyGridState()
     var offersGridColumns by remember(context) {
         mutableIntStateOf(offersUiPrefs.getInt("grid_columns", 1).let { saved -> if (saved == 1 || saved == 2 || saved == 4) saved else 1 })
     }
@@ -2626,6 +2629,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     displayedPersonalListingsCount = prepared.first
                                     filteredPersonalListings = prepared.second
                                 }
+                                LaunchedEffect(selectedProductSort, selectedDiscountBand, personalProductsMode, filteredPersonalListings) {
+                                    if (offersGridState.firstVisibleItemIndex > 0 || offersGridState.firstVisibleItemScrollOffset > 0) {
+                                        offersGridState.animateScrollToItem(0)
+                                    }
+                                }
                                 if (filteredPersonalListings.isEmpty()) Text(
                                     if (displayedPersonalListingsCount == 0) {
                                         when (personalProductsMode) {
@@ -2648,6 +2656,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     )
                                 ) {
                                     LazyVerticalGrid(
+                                        state = offersGridState,
                                         columns = GridCells.Fixed(offersGridColumns),
                                         modifier = Modifier.fillMaxWidth().weight(1f)
                                             // Keep the LazyColumn viewport and its measured bounds in sync.
@@ -3556,7 +3565,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 }
                                 Box(Modifier.weight(1f)) {
                                     OutlinedButton(
-                                        onClick = { productSortMenuExpanded = true },
+                                        onClick = {
+                                            scope.launch { offersGridState.animateScrollToItem(0) }
+                                            productSortMenuExpanded = true
+                                        },
                                         modifier = Modifier.fillMaxWidth().height(40.dp),
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(
