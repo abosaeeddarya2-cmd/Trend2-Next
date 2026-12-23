@@ -69,7 +69,22 @@ internal fun parsePersonalProductTimestampMillis(value: String): Long? {
         }.getOrNull()
 }
 
-/** Reuses the last persisted search epoch when the New Offers tab is reopened. */
+/** Version 2 makes the New list a user-controlled window, not a per-search window. */
+internal const val NEW_PRODUCT_WINDOW_SCHEMA_VERSION = 2
+
+/** Migrate old installs to a full initial New list, then preserve the user's refresh cutoff. */
+internal fun resolveNewProductWindowEpoch(
+    currentEpochMillis: Long,
+    persistedEpochMillis: Long,
+    storedSchemaVersion: Int,
+    nowMillis: Long
+): Long = if (storedSchemaVersion < NEW_PRODUCT_WINDOW_SCHEMA_VERSION) {
+    1L
+} else {
+    resolveNewProductEpoch(currentEpochMillis, persistedEpochMillis, nowMillis)
+}
+
+/** Reuses the last user-selected New-list refresh cutoff when the tab is reopened. */
 internal fun resolveNewProductEpoch(currentEpochMillis: Long, persistedEpochMillis: Long, nowMillis: Long): Long =
     currentEpochMillis.takeIf { it > 0L }
         ?: persistedEpochMillis.takeIf { it > 0L }
