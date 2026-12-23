@@ -3844,6 +3844,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             serverBase = normalizedBase
                             deviceToken = token
                             ScanOutboxScheduler.enqueueNow(context)
+                            BackgroundSearchScheduler.ensureCommandPolling(context)
                             pairingMessage = "تم إقران الجهاز. جارٍ مزامنة المتاجر والروابط المحلية…"
                             try {
                                 val remote = withContext(Dispatchers.IO) { fetchRemoteStores(normalizedBase, token) }
