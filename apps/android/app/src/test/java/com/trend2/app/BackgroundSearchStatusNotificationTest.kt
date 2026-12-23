@@ -7,19 +7,34 @@ import org.junit.Test
 
 class BackgroundSearchStatusNotificationTest {
     @Test
-    fun compactNotificationShowsCountersAndNextRunOnReadableLines() {
+    fun compactNotificationShowsAllFourCountersOnTwoReadableLines() {
         assertEquals(
-            "فحص 328 • مطابقة 314 • جديد 9\nالتالي 17:24",
-            BackgroundSearchNotificationText.compact(328, 314, 9, "17:24")
+            "مفحوصة 328 • مطابقة 314\nجديدة 9 • محفوظة 302",
+            BackgroundSearchNotificationText.metrics(328, 314, 9, 302)
         )
     }
 
     @Test
     fun compactNotificationNeverShowsNegativeCounters() {
         assertEquals(
-            "فحص 0 • مطابقة 0 • جديد 4\nالتالي غير مجدول",
-            BackgroundSearchNotificationText.compact(-1, -9, 4, "غير مجدول")
+            "مفحوصة 0 • مطابقة 0\nجديدة 4 • محفوظة 0",
+            BackgroundSearchNotificationText.metrics(-1, -9, 4, -2)
         )
+    }
+
+    @Test
+    fun compactNotificationAlwaysShowsNextRunAndPendingAlertCount() {
+        assertEquals(
+            "البحث القادم 17:24 • تنبيهات 3",
+            BackgroundSearchNotificationText.footer("17:24", 3)
+        )
+    }
+
+    @Test
+    fun repeatedStartButtonTapsAreDebouncedButLaterRetriesAreAllowed() {
+        assertTrue(BackgroundSearchStartPolicy.isDuplicateTap(10_000L, 11_000L))
+        assertFalse(BackgroundSearchStartPolicy.isDuplicateTap(10_000L, 11_900L))
+        assertFalse(BackgroundSearchStartPolicy.isDuplicateTap(10_000L, 9_000L))
     }
 
     @Test
