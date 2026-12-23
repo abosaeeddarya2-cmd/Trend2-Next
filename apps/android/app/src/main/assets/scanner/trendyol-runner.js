@@ -691,7 +691,7 @@
     if (!bridge || typeof bridge.onBatch !== 'function') return Promise.reject(new Error('NATIVE_BRIDGE_UNAVAILABLE'));
     var batchId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + '-' + String(Math.random()).slice(2);
     var payload = {
-      batchId: batchId, mode:'visible_page_manual', pageVisible:document.visibilityState === 'visible',
+      batchId: batchId, mode:state.backgroundMode ? 'background_periodic' : 'visible_page_manual', pageVisible:state.backgroundMode ? false : document.visibilityState === 'visible', backgroundIntervalMinutes:state.backgroundMode ? state.backgroundIntervalMinutes : null,
       sessionId:state.sessionId, pageUrl:location.href.split('#')[0],
       cardsScanned:state.scanned, productsInBatch:items.length, items:items
     };
@@ -793,7 +793,7 @@
     return true;
   }
   function onVisibilityChange() {
-    if (!run || !run.running) return;
+    if (!run || !run.running || run.backgroundMode) return;
     if (document.visibilityState !== 'visible') {
       run.visibilityPaused = true;
       enterPause(run,'PAGE_HIDDEN');
@@ -826,7 +826,8 @@
     var buffer = [];
     var bottomStable = 0;
     while (state.running) {
-      if (document.visibilityState !== 'visible') {
+      // Foreground scans remain bound to page visibility; the app-owned background WebView opts out.
+      if (!state.backgroundMode && document.visibilityState !== 'visible') {
         state.visibilityPaused = true;
         enterPause(state,'PAGE_HIDDEN');
       }
@@ -835,7 +836,7 @@
         state.resumeWaiter = null;
         if (!state.running) break;
       }
-      if (document.visibilityState !== 'visible') continue;
+      if (!state.backgroundMode && document.visibilityState !== 'visible') continue;
       if (Date.now() - state.startedAt >= state.maxDurationMs) { state.reason='TIME_BUDGET_REACHED'; break; }
       if (challengeDetected()) { state.reason='CHALLENGE_DETECTED'; break; }
       var host = String(location.hostname || '').toLowerCase();
@@ -1054,9 +1055,10 @@
     if (run && run.running) return {ok:false,error:'SCANNER_ALREADY_RUNNING'};
     var host = String(location.hostname || '').toLowerCase();
     if (host !== 'www.trendyol.com' && host !== 'trendyol.com') return {ok:false,error:'TRENDYOL_HOST_REQUIRED'};
-    if (document.visibilityState !== 'visible') return {ok:false,error:'PAGE_NOT_VISIBLE'};
-    if (challengeDetected()) return {ok:false,error:'CHALLENGE_DETECTED'};
     var config = options || {};
+    var backgroundMode = config.backgroundMode === true;
+    if (!backgroundMode && document.visibilityState !== 'visible') return {ok:false,error:'PAGE_NOT_VISIBLE'};
+    if (challengeDetected()) return {ok:false,error:'CHALLENGE_DETECTED'};
     var speed = Math.floor(Number(config.speedLevel) || 5);
     speed = Math.max(1,Math.min(10,speed));
     var maxSteps = Math.floor(Number(config.maxScrollSteps) || 200);
@@ -1069,12 +1071,12 @@
       running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
       speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
       initialContentWaitLogged:false,initialProductAnchorCount:0,firstProductAnchorAt:0,productDetailMode:/-p-\d+/i.test(location.pathname),
-      startedAt:Date.now(),lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,
+      startedAt:Date.now(),lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,backgroundMode:backgroundMode,backgroundIntervalMinutes:Number(config.backgroundIntervalMinutes || 30),
       minimumDiscountPercent:normalizeDiscountPercent(config.minimumDiscountPercent),
       applyDiscountThreshold:config.applyDiscountThreshold !== false,thresholdMatched:0,belowThreshold:0,discountUnknownFiltered:0,
       discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),anchorById:new Map(),knownAnchors:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
     };
-    document.addEventListener('visibilitychange',onVisibilityChange);
+    if (!backgroundMode) document.addEventListener('visibilitychange',onVisibilityChange);
     event('started',{sessionId:run.sessionId,speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
       minimumDiscountPercent:run.minimumDiscountPercent,applyDiscountThreshold:run.applyDiscountThreshold,
       scanMode:run.productDetailMode ? 'single_product_detail' : 'search_or_category',pageUrl:String(location.href || '').slice(0,240)});
