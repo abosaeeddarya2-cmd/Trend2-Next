@@ -142,6 +142,15 @@ internal object BackgroundSearchScheduler {
         BackgroundSearchStatusNotification.refresh(context)
     }
 
+    fun canStartManualScan(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L) <= nowMs &&
+            prefs.getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) <= nowMs
+    }
+
+    fun isManualScanLeaseActive(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) > nowMs
+
     fun acquireManualScanLease(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         synchronized(this) {
@@ -171,12 +180,14 @@ internal object BackgroundSearchScheduler {
             .putString(KEY_LAST_URL, url.take(500)).putString(KEY_LAST_RESULT, result.toString().take(20_000))
             .putString(KEY_STATE, if (isEnabled(context)) STATE_SCHEDULED else STATE_COMPLETED).apply()
         BackgroundSearchStatusNotification.refresh(context, force = true)
+        if (isEnabled(context)) enqueueNow(context)
     }
 
     fun releaseManualScanLease(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_MANUAL_RUN_LEASE_UNTIL).apply()
         if (lastState(context) == STATE_MANUAL_RUNNING) updateState(context, if (isEnabled(context)) STATE_SCHEDULED else STATE_COMPLETED, null)
         else BackgroundSearchStatusNotification.refresh(context, force = true)
+        if (isEnabled(context)) enqueueNow(context)
     }
 
     @Synchronized
