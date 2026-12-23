@@ -2297,6 +2297,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     } else {
                                                         backgroundSearchEnabled = requested
                                                         backgroundSearchMessage = if (requested) "تم تفعيل البحث؛ بدأ فحص أول رابط محفوظ الآن." else "تم إيقاف البحث الخلفي."
+                                                        if (requested && Build.VERSION.SDK_INT >= 33 &&
+                                                            !NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                        }
                                                     }
                                                 },
                                                 enabled = BackgroundSearchScheduler.hasApprovedSource(context)
