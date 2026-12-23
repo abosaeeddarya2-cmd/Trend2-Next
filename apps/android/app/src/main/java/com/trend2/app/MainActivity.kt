@@ -2251,7 +2251,31 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("إعدادات البطارية والأذونات للتطبيق") }
-                                Text("الفحص بالخلفية غير متاح في هذا الإصدار؛ إعداد البطارية لا ينشئ Runner ولا يتجاوز Doze.", color = Orange, style = MaterialTheme.typography.labelSmall)
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1B2B40)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text("البحث التلقائي في الخلفية", color = Color.White, fontWeight = FontWeight.Bold,
+                                                    style = MaterialTheme.typography.bodySmall)
+                                                Text("الفاصل المستهدف: كل 30 دقيقة", color = Color(0xFF93C5FD),
+                                                    style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            Switch(checked = false, onCheckedChange = {}, enabled = false)
+                                        }
+                                        Text(
+                                            "غير متاح للتفعيل بعد: محرك Trendyol الحالي يحتاج صفحة WebView مرئية. يلزم ربط مصدر API/Feed مصرح به أو موافقة خطية قبل تشغيل البحث والهاتف مغلق.",
+                                            color = Orange, style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Text(
+                                            "بعد اعتماد المصدر سيُحفظ الاكتشاف في Room ثم يُزامن إلى الخادم، ويظهر في «الجديدة» مع إشعار واحد دون تكرار.",
+                                            color = Muted, style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(
                                         onClick = {
