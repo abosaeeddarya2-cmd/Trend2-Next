@@ -25,7 +25,7 @@ internal object Trend2LauncherIcons {
             label = "السلة والخصم",
             description = "الأيقونة الحالية",
             aliasSuffix = ".LauncherClassic",
-            previewResource = R.mipmap.ic_launcher
+            previewResource = R.drawable.trend2_next_icon_foreground
         ),
         Trend2LauncherIconOption(
             id = "binoculars",
