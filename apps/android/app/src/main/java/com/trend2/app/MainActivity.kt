@@ -425,7 +425,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notificationPermissionMessage = if (granted) {
             Trend2NewProductNotifications.flushPending(context)
-            "تم السماح بإشعارات Trend2 على الهاتف؛ ستظهر المنتجات الجديدة المحفوظة أثناء الفحص."
+            BackgroundSearchStatusNotification.refresh(context, force = true)
+            "تم السماح بإشعارات Trend2 على الهاتف؛ سيظهر إشعار حالة البحث والمنتجات الجديدة."
         } else "لم تُمنح صلاحية الإشعارات؛ يمكنك تفعيلها من إعدادات Android."
     }
     val localFirstStore = remember(context) { LocalFirstStore(context) }
