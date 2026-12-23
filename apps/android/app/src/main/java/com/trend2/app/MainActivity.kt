@@ -401,6 +401,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     val context = LocalContext.current
     val notificationPrefs = remember(context) { context.getSharedPreferences("trend2_notification_state", Context.MODE_PRIVATE) }
     var backgroundIntervalMinutes by remember(context) { mutableIntStateOf(BackgroundSearchScheduler.intervalMinutes(context)) }
+    var backgroundSearchEnabled by remember(context) { mutableStateOf(BackgroundSearchScheduler.isEnabled(context)) }
     var backgroundIntervalMenuExpanded by remember { mutableStateOf(false) }
     var backgroundSearchMessage by remember {
         mutableStateOf(
@@ -2275,12 +2276,14 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     color = Color(0xFF93C5FD), style = MaterialTheme.typography.labelSmall)
                                             }
                                             Switch(
-                                                checked = BackgroundSearchScheduler.isEnabled(context),
+                                                checked = backgroundSearchEnabled,
                                                 onCheckedChange = { requested ->
                                                     val accepted = BackgroundSearchScheduler.setEnabled(context, requested)
                                                     if (!accepted) {
+                                                        backgroundSearchEnabled = false
                                                         backgroundSearchMessage = "لا يمكن التفعيل بعد: مصدر البحث الخلفي غير مهيأ."
                                                     } else {
+                                                        backgroundSearchEnabled = requested
                                                         backgroundSearchMessage = if (requested) "تم تفعيل الجدولة." else "تم إيقاف البحث الخلفي."
                                                     }
                                                 },
