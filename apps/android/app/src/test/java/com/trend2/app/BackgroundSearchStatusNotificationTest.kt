@@ -42,6 +42,8 @@ class BackgroundSearchSessionPolicyTest {
     @Test
     fun onlyExplicitPageEndCompletesTheSavedLink() {
         assertTrue(BackgroundScanSessionPolicy.isPageComplete("PAGE_END_CONFIRMED"))
+        assertTrue(BackgroundScanSessionPolicy.isPageComplete("PRODUCT_DETAIL_COMPLETED"))
+        assertFalse(BackgroundScanSessionPolicy.isPageComplete("COMPLETED"))
         assertFalse(BackgroundScanSessionPolicy.isPageComplete("PRODUCT_LIST_NOT_READY"))
         assertFalse(BackgroundScanSessionPolicy.isPageComplete("BATCH_UPLOAD_FAILED"))
     }
