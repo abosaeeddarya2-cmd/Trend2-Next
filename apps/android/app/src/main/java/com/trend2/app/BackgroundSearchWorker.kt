@@ -22,6 +22,7 @@ import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,11 +79,11 @@ internal class BackgroundSearchWorker(
             val target = selected.optString("url")
             require(isAllowedUrl(target)) { "BACKGROUND_SEARCH_URL_NOT_ALLOWED" }
 
-            setForeground(createForegroundInfo(target))
             BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_RUNNING, null)
             BackgroundSearchScheduler.recordProgress(app, JSONObject()
                 .put("type", "started").put("background", true).put("pageUrl", target)
                 .put("startedAt", System.currentTimeMillis()))
+            setForeground(createForegroundInfo(target))
             reportStatus()
 
             val result = scanInWebView(target, buildOptions())
@@ -110,6 +111,14 @@ internal class BackgroundSearchWorker(
                 challenge || (completed && failedBatches == 0) -> Result.success()
                 else -> Result.retry()
             }
+        } catch (cancelled: CancellationException) {
+            if (isStopped || !BackgroundSearchScheduler.isEnabled(app)) {
+                BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_DISABLED, null)
+                throw cancelled
+            }
+            BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_FAILED, "BACKGROUND_SCAN_TIMEOUT")
+            reportStatus()
+            Result.retry()
         } catch (error: Exception) {
             val message = (error.message ?: error.javaClass.simpleName).take(400)
             val protected = message.contains("403") || message.contains("429") || message.contains("CAPTCHA", true) || message.contains("CHALLENGE", true)
@@ -211,6 +220,12 @@ internal class BackgroundSearchWorker(
                 runCatching {
                     val event = JSONObject(raw)
                     BackgroundSearchScheduler.recordProgress(app, event)
+                    if (event.optString("type") in setOf("progress", "batch-saved", "upload-error", "finished") &&
+                        BackgroundSearchStatusNotification.shouldRefreshForeground(app)) {
+                        bridgeScope.launch {
+                            if (!isStopped) runCatching { setForeground(createForegroundInfo(url)) }
+                        }
+                    }
                     if (event.optString("type") == "finished") done.complete(event)
                     if (event.optString("type") == "fatal-error" && !done.isCompleted) {
                         done.complete(JSONObject().put("reason", event.optString("message", "SCANNER_FATAL_ERROR"))
@@ -310,26 +325,9 @@ internal class BackgroundSearchWorker(
     }
 
     private fun createForegroundInfo(url: String): ForegroundInfo {
-        val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(NotificationChannel(
-                CHANNEL_ID, "فحص Trend2 في الخلفية", NotificationManager.IMPORTANCE_LOW
-            ).apply { description = "إشعار مستمر أثناء فحص رابط البحث المحفوظ." })
-        }
-        val intent = PendingIntent.getActivity(
-            app, NOTIFICATION_ID,
-            Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = NotificationCompat.Builder(app, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
-            .setContentTitle("Trend2: البحث يعمل في الخلفية")
-            .setContentText("يفحص رابط Trendyol محفوظًا؛ ستُحفظ النتائج على الهاتف.")
-            .setStyle(NotificationCompat.BigTextStyle().bigText("الرابط: ${url.take(110)}\nيتوقف الفحص عند CAPTCHA أو حماية الموقع ولا يحاول تجاوزها."))
-            .setContentIntent(intent).setOngoing(true).setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW).build()
+        val notification = BackgroundSearchStatusNotification.buildForeground(app, url)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        return ForegroundInfo(NOTIFICATION_ID, notification, type)
+        return ForegroundInfo(FOREGROUND_NOTIFICATION_ID, notification, type)
     }
 
     private suspend fun reportStatus() {
@@ -349,8 +347,7 @@ internal class BackgroundSearchWorker(
     }
 
     companion object {
-        private const val CHANNEL_ID = "trend2_background_search"
-        private const val NOTIFICATION_ID = 23021
+        const val FOREGROUND_NOTIFICATION_ID = 23021
     }
 }
 
