@@ -1150,7 +1150,7 @@
     if (buffer.length && state.reason !== 'BATCH_UPLOAD_FAILED') await flushBuffer(buffer,state);
     state.uploadFailed = buffer.length;
     state.running = false;
-    if (state.reason === 'PAGE_END_CONFIRMED' || state.reason === 'PRODUCT_DETAIL_COMPLETED' || state.reason === 'COMPLETED') clearScanCheckpoint(state);
+    if (state.reason === 'PAGE_END_CONFIRMED' || state.reason === 'PRODUCT_DETAIL_COMPLETED') clearScanCheckpoint(state);
     else persistScanCheckpoint(state,true);
     event('finished',Object.assign({reason:state.reason || 'COMPLETED',uploadError:state.uploadError || '',unresolvedSamples:state.unresolvedSamples},progressPayload(state)));
     cleanup();
