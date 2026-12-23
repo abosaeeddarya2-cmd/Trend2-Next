@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.2.0') return;
+  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.2.1') return;
 
   var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
   var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,.p-card-chldrn-cntnr,.prdct-cntnr-wrppr,.p-card-wrppr,[data-testid="product-card"],[data-testid*="product-card"],article';
@@ -536,10 +536,11 @@
         var trustedImageHost = imageHost === 'cdn.dsmcdn.com' || imageHost.endsWith('.dsmcdn.com') ||
           imageHost === 'cdn.trendyol.com' || imageHost.endsWith('.trendyol.com');
         var imagePath = parsedImage.pathname.toLowerCase();
+        var promotionalUrl = /(?:^|[/_.-])(?:badge|campaign|promo|promotion|advantage|avantaj(?:li|lı)?|discount|indirim|logo|ribbon|sticker)(?:[/_.?&=-]|$)/i.test(imagePath);
         var productImagePath = imagePath.indexOf('/mnresize/') >= 0 || imagePath.indexOf('/pim/') >= 0 ||
           imagePath.indexOf('/product/') >= 0 || imagePath.indexOf('/prod/') >= 0 ||
           /\.(?:jpe?g|png|webp|avif|gif)$/.test(imagePath);
-        if (parsedImage.protocol !== 'https:' || !trustedImageHost || !productImagePath ||
+        if (parsedImage.protocol !== 'https:' || !trustedImageHost || !productImagePath || promotionalUrl ||
             parsedImage.username || parsedImage.password || /^\/(?:sfweb|sfx|checkout)(?:\/|$)/.test(imagePath)) return;
         var normalized = parsedImage.href.slice(0,2048);
         if (imageUrls.indexOf(normalized) < 0 && imageUrls.length < 24) imageUrls.push(normalized);
@@ -550,10 +551,54 @@
           if (candidate) addImageCandidate(candidate);
         });
       }
+      var promotionalImageMetadata = /\b(?:badge|promo|promotion|advantage|avantaj(?:li|lı)?|discount|indirim|shipping|delivery|cargo|kargo|logo|ribbon|sticker|star)\b/i;
+      function imageNodeMetadata(node) {
+        var parts = [];
+        var currentNode = node;
+        for (var depth = 0; currentNode && depth < 4; depth++, currentNode = currentNode.parentElement) {
+          ['alt','title','aria-label','class','id','data-testid','data-role'].forEach(function (key) {
+            try {
+              var value = currentNode.getAttribute && currentNode.getAttribute(key);
+              if (value) parts.push(String(value));
+            } catch (_) {}
+          });
+        }
+        return parts.join(' ').slice(0,1200);
+      }
+      function isPromotionalImageNode(node) {
+        if (!node || promotionalImageMetadata.test(imageNodeMetadata(node))) return true;
+        try {
+          if (isHidden(node)) return true;
+          var rect = node.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0 && (rect.width < 48 || rect.height < 48)) return true;
+          if (node.naturalWidth > 0 && node.naturalHeight > 0 &&
+              (node.naturalWidth < 96 || node.naturalHeight < 96)) return true;
+        } catch (_) {}
+        return false;
+      }
+      function imageNodeScore(node) {
+        try {
+          var rect = node.getBoundingClientRect();
+          var width = Math.max(rect.width || 0, node.naturalWidth || 0);
+          var height = Math.max(rect.height || 0, node.naturalHeight || 0);
+          var area = Math.min(width * height, 1600000);
+          var ratio = height > 0 ? width / height : 1;
+          var score = -area / 100;
+          if (ratio < 0.38 || ratio > 1.65) score += 450;
+          if (anchor && anchor.contains(node)) score -= 180;
+          return score;
+        } catch (_) { return 100000; }
+      }
       var imageNodes = [];
-      try { imageNodes = Array.from(card.querySelectorAll('img')).slice(0,8); } catch (_) {}
+      try {
+        var anchoredImages = anchor && anchor.querySelectorAll ? Array.from(anchor.querySelectorAll('img')) : [];
+        imageNodes = anchoredImages.length ? anchoredImages : Array.from(card.querySelectorAll('img'));
+        imageNodes = imageNodes.filter(function (node) { return !isPromotionalImageNode(node); })
+          .sort(function (a,b) { return imageNodeScore(a) - imageNodeScore(b); }).slice(0,6);
+      } catch (_) { imageNodes = []; }
       var imageGate = window.__TREND2_IMAGE_GATE_V1__;
       imageNodes.forEach(function (img) {
+        try { if (imageGate && typeof imageGate.getImageSources === 'function') imageGate.getImageSources(img).forEach(addImageCandidate); } catch (_) {}
         ['data-zoom-image','data-original','data-src','data-lazy-src','data-image',
           'data-original-src','data-product-image','data-t2-gate-src'].forEach(function (key) {
           try { addImageCandidate(img.getAttribute(key)); } catch (_) {}
@@ -567,9 +612,12 @@
       });
       // Some Trendyol card templates expose the photo as a CSS background instead of an IMG.
       var backgroundNodes = [];
-      try { backgroundNodes = Array.from(card.querySelectorAll('[style*="background"]')).slice(0,8); } catch (_) {}
+      if (!imageUrls.length) {
+        try { backgroundNodes = Array.from(card.querySelectorAll('[style*="background"]')).slice(0,8); } catch (_) {}
+      }
       backgroundNodes.forEach(function (node) {
         try {
+          if (promotionalImageMetadata.test(imageNodeMetadata(node))) return;
           var styleText = String(node.getAttribute('style') || '');
           var matches = styleText.match(/url\((?:["']?)(https?:\/\/[^)"']+)(?:["']?)\)/gi) || [];
           matches.forEach(function (match) {
@@ -663,7 +711,7 @@
   function event(type, extra) {
     try {
       if (window.Trend2NativeScanner && typeof window.Trend2NativeScanner.onEvent === 'function') {
-        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.2.0'},extra || {})));
+        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.2.1'},extra || {})));
       }
     } catch (_) {}
   }
@@ -1095,7 +1143,7 @@
     readDiscountBadgeForTest:function (card) { return readBadge(card); },
     findProductCardForTest:function (anchor,id) { return findProductCard(anchor,id); },
     extractProductCardForTest:function (anchor,id) { return extractCard(anchor,id); },
-    version:'0.2.0',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    version:'0.2.1',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }
