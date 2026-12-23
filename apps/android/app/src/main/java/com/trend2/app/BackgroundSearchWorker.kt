@@ -18,6 +18,10 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +64,13 @@ internal class BackgroundSearchWorker(
         }
         if (!BackgroundSearchScheduler.acquireRunLease(app)) return Result.success()
 
+        val leaseHeartbeatScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val leaseHeartbeat = leaseHeartbeatScope.launch {
+            while (isActive) {
+                delay(60_000L)
+                BackgroundSearchScheduler.renewRunLease(app)
+            }
+        }
         var target = ""
         var sessionId = ""
         return try {
@@ -156,6 +167,8 @@ internal class BackgroundSearchWorker(
             if (protected || message.contains("401") || message.contains("BACKGROUND_SEARCH_URL_NOT_ALLOWED")) Result.success()
             else Result.retry()
         } finally {
+            leaseHeartbeat.cancel()
+            leaseHeartbeatScope.cancel()
             BackgroundSearchScheduler.releaseRunLease(app)
         }
     }
