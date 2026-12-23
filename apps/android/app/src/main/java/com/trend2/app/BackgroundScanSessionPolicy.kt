@@ -4,7 +4,6 @@ package com.trend2.app
 internal object BackgroundScanSessionPolicy {
     private val pageEndReasons = setOf(
         "PAGE_END_CONFIRMED",
-        "COMPLETED",
         "PRODUCT_DETAIL_COMPLETED"
     )
 
