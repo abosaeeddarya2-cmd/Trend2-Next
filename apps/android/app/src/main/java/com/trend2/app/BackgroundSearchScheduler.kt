@@ -39,17 +39,19 @@ internal object BackgroundSearchScheduler {
 
     val supportedIntervals = listOf(15, 30, 60)
 
+    fun isSupportedInterval(minutes: Int): Boolean = minutes in supportedIntervals
+
     /** No approved headless Trendyol source adapter is currently registered in this build. */
     fun hasApprovedSource(context: Context): Boolean = false
 
     fun intervalMinutes(context: Context): Int {
         val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getInt(KEY_INTERVAL_MINUTES, 30)
-        return stored.takeIf { it in supportedIntervals } ?: 30
+        return stored.takeIf(::isSupportedInterval) ?: 30
     }
 
     fun saveInterval(context: Context, minutes: Int): Boolean {
-        if (minutes !in supportedIntervals) return false
+        if (!isSupportedInterval(minutes)) return false
         val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putInt(KEY_INTERVAL_MINUTES, minutes)
