@@ -1,5 +1,28 @@
 # Trend2 Next — implementation and verification status
 
+Updated: 2026-12-23 — **PR #15 remains OPEN / not merged into main.** New background-search implementation is in the feature branch described below.
+
+## 2026-12-23 — Real Android background Trendyol scanner (0.2.23)
+
+- Repository: `abosaeeddarya2-cmd/Trend2-Next`.
+- Branch: `fix/image-diagnostics-persistent-new-offers-2026-12-22`.
+- Tested PR merge commit: `dc474feeb4663bf54de5527ba5d74f36e46d213d` (PR #15).
+- CI run: `51301656193` — source/contract verification PASS; source + Cloudflare server package PASS; Android debug APK build PASS; APK metadata and APK Signature Scheme v2 verification PASS; SHA-256 generation and artifact upload PASS.
+- APK: `com.trend2.app`, versionName `0.2.23`, versionCode `25`, Debug build. APK SHA-256: `ebb09fca2dcaa075a0841d0738d59f07738e5b768466b9c102891df8cecb7f20`.
+- Real background scan: WorkManager launches a dedicated, app-owned Android WebView in a foreground worker with an ongoing notification. It loads one enabled saved Trendyol search URL per run, injects the same `trendyol-runner.js` parser used by the visible scanner, and scans for up to 3 minutes / 120 scroll steps.
+- Background scan batches are tagged `background_periodic` and accepted only from an authenticated paired Android device with an interval of 15, 30 or 60 minutes. The existing `visible_page_manual` path remains unchanged and continues to require a visible page.
+- Results use the existing Room outbox and product index; newly discovered items trigger Android notifications, and persisted batches are queued for Cloudflare synchronization and the existing Telegram alert path.
+- The phone advances to the next enabled Trendyol saved link on the next run. One active-run lease prevents overlapping background runs. Network connectivity is required.
+- CAPTCHA / challenge detection, disallowed redirects, HTTP 403 and HTTP 429 stop the run; a detected challenge enters a six-hour cooldown. No CAPTCHA, anti-bot, account, or access-control bypass is implemented.
+- Timing is best-effort: Android WorkManager, Doze, battery saver and OEM background policies may delay jobs. A selected 15-minute interval is a minimum schedule interval, not a promise of exact wall-clock execution. This is not a guaranteed 24/7 service.
+- **NOT RUN:** physical handset installation, real live Trendyol DOM acceptance while the app is closed, long-run battery/Doze tests, live Cloudflare D1 deployment/migrations and real Telegram delivery. CI and JS runtime tests do not replace device acceptance.
+- PR #15 is still open and not merged. The new source/server packages are CI artifacts only; no live Cloudflare deployment was performed.
+
+## Important compatibility boundary
+- Other retailers (Amazon Türkiye, Hepsiburada, Teknosa and MediaMarkt Türkiye) remain separate local-only adapters and are not enabled for scheduled background scanning. This implementation is Trendyol-only.
+- The current background results are first committed locally to Room. Cloudflare/Telegram synchronization requires a working paired Worker endpoint and network access; local discovery and Android notifications do not depend on Cloudflare being online.
+- The app continues to use package `com.trend2.app`. This CI artifact is debug-signed; updating an installation may require the same signing certificate as the installed app. Do not uninstall an existing app before exporting/verifying its backup.
+
 Updated: 2026-12-22 — PR #15 adds compact offers UI behavior and four isolated local-only store adapters. **PR #15 is open and has not been merged into `main`.**
 
 ## Latest feature-branch candidate — PR #15 (not merged)
