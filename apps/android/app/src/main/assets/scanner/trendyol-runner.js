@@ -779,7 +779,7 @@
       var timeout = setTimeout(function () {
         pending.delete(batchId);
         reject(new Error('NATIVE_BATCH_ACK_TIMEOUT'));
-      },18000);
+      },30000);
       pending.set(batchId,{resolve:resolve,reject:reject,timeout:timeout});
       var accepted = false;
       try { accepted = bridge.onBatch(JSON.stringify(payload)) === true; } catch (_) {}
@@ -802,6 +802,11 @@
   async function flushBuffer(buffer, state) {
     if (!buffer.length) return true;
     var batch = buffer.slice(0,20);
+    // Keep the fast 20-item path, but shrink image-heavy payloads before they
+    // approach the native bridge / Room 64 KiB limit.
+    while (batch.length > 1 && JSON.stringify(batch).length > 60 * 1024) {
+      batch = batch.slice(0, Math.max(1, Math.floor(batch.length / 2)));
+    }
     try {
       var outcome = await sendBatch(batch,state);
       buffer.splice(0,batch.length);
