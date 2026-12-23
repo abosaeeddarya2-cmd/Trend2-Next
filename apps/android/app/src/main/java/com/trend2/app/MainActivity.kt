@@ -3691,7 +3691,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     shape = RoundedCornerShape(7.dp)
                                 ) {
                                     Text(
-                                        if (productLibraryBusy) "جارٍ التحديث…" else "⟳ تحديث المحلي / الخادم",
+                                        if (productLibraryBusy) "جارٍ التحديث…"
+                                        else if (personalProductsMode == "new") "⟳ مسح القديمة / تحديث الجديدة"
+                                        else "⟳ تحديث المحلي / الخادم",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
                                     )
