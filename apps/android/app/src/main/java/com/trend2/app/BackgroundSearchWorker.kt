@@ -98,8 +98,8 @@ internal class BackgroundSearchWorker(
             val failedBatches = result.optInt("uploadFailed", 0)
             val challenge = reason == "CHALLENGE_DETECTED" || reason.contains("CAPTCHA", true) ||
                 reason == "BACKGROUND_HTTP_403" || reason == "BACKGROUND_HTTP_429"
-            val pageComplete = reason in setOf("PAGE_END_CONFIRMED", "COMPLETED", "PRODUCT_DETAIL_COMPLETED")
-            val partialBudget = reason in setOf("SCROLL_BUDGET_REACHED", "TIME_BUDGET_REACHED")
+            val pageComplete = BackgroundScanSessionPolicy.isPageComplete(reason)
+            val partialBudget = BackgroundScanSessionPolicy.needsContinuation(reason)
 
             when {
                 challenge -> {
