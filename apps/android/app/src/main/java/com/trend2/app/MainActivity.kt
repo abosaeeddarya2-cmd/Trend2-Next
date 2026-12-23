@@ -371,6 +371,8 @@ private fun normalizeDiscountPercent(raw: Double): Double {
 
 class MainActivity : ComponentActivity() {
     private var savedLinksScanRequest by mutableIntStateOf(0)
+    private var notificationProductUrl by mutableStateOf<String?>(null)
+    private var notificationProductRequestId by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -386,11 +388,16 @@ class MainActivity : ComponentActivity() {
         }
         Trend2HomeActions.publishSavedLinksShortcut(this)
         if (intent?.action == Trend2HomeActions.ACTION_START_SAVED_LINK_SCAN) savedLinksScanRequest += 1
+        consumeProductNotificationIntent(intent)
         setContent {
             val baseDensity = LocalDensity.current
             val compactDensity = Density(baseDensity.density, fontScale = (baseDensity.fontScale * 0.92f).coerceAtLeast(0.85f))
             CompositionLocalProvider(LocalDensity provides compactDensity) {
-                Trend2Browser(startSavedLinksRequest = savedLinksScanRequest)
+                Trend2Browser(
+                    startSavedLinksRequest = savedLinksScanRequest,
+                    notificationProductUrl = notificationProductUrl,
+                    notificationProductRequestId = notificationProductRequestId
+                )
             }
         }
     }
@@ -399,13 +406,42 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == Trend2HomeActions.ACTION_START_SAVED_LINK_SCAN) savedLinksScanRequest += 1
+        consumeProductNotificationIntent(intent)
+    }
+
+    private fun consumeProductNotificationIntent(source: Intent?) {
+        if (source?.action != ACTION_OPEN_PRODUCT_FROM_NOTIFICATION) return
+        val rawUrl = source.getStringExtra(EXTRA_OPEN_PRODUCT_URL).orEmpty()
+        val allowedOrigins = runCatching {
+            val root = org.json.JSONObject(assets.open("store-catalog.json").bufferedReader().use { it.readText() })
+            val stores = root.optJSONArray("stores") ?: org.json.JSONArray()
+            buildList {
+                for (index in 0 until stores.length()) {
+                    val origins = stores.optJSONObject(index)?.optJSONArray("origins") ?: continue
+                    for (originIndex in 0 until origins.length()) {
+                        origins.optString(originIndex).takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+        val safeUrl = resolveNotificationProductUrl(rawUrl, allowedOrigins)
+        if (safeUrl != null) {
+            notificationProductUrl = safeUrl
+            notificationProductRequestId += 1
+        }
+        source.removeExtra(EXTRA_OPEN_PRODUCT_URL)
+    }
+
+    companion object {
+        const val ACTION_OPEN_PRODUCT_FROM_NOTIFICATION = "com.trend2.app.action.OPEN_PRODUCT_FROM_NOTIFICATION"
+        const val EXTRA_OPEN_PRODUCT_URL = "com.trend2.app.extra.NOTIFICATION_PRODUCT_URL"
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Trend2Browser(startSavedLinksRequest: Int) {
+private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: String?, notificationProductRequestId: Int) {
     val context = LocalContext.current
     val notificationPrefs = remember(context) { context.getSharedPreferences("trend2_notification_state", Context.MODE_PRIVATE) }
     var backgroundIntervalMinutes by remember(context) { mutableIntStateOf(BackgroundSearchScheduler.intervalMinutes(context)) }
@@ -438,6 +474,16 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var currentUrl by remember { mutableStateOf(address) }
     var loading by remember { mutableStateOf(false) }
     var navigationError by remember { mutableStateOf("") }
+
+    LaunchedEffect(notificationProductRequestId, webView) {
+        if (notificationProductRequestId <= 0) return@LaunchedEffect
+        val target = notificationProductUrl ?: return@LaunchedEffect
+        address = target
+        currentUrl = target
+        pageTitle = "فتح المنتج من الإشعار…"
+        navigationError = ""
+        webView?.post { webView?.loadUrl(target) }
+    }
     val panelPrefs = remember(context) { context.getSharedPreferences("trend2_panel_state", 0) }
     var expanded by remember { mutableStateOf(panelPrefs.getBoolean("expanded", true)) }
     var showSettings by remember { mutableStateOf(false) }
