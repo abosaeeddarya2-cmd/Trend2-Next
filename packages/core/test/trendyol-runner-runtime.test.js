@@ -15,8 +15,41 @@ class N{
 function match(n,s){const b=s.split(/\s+/).filter(Boolean);if(b.length>1){let c=n;if(!match(c,b.at(-1)))return false;for(let i=b.length-2;i>=0;i--){c=c.parentElement;while(c&&!match(c,b[i]))c=c.parentElement;if(!c)return false;}return true;}const q=b[0],tag=q.match(/^[a-z][a-z0-9-]*/i)?.[0];if(tag&&n.tagName!==tag.toLowerCase())return false;for(const x of q.matchAll(/\.([a-zA-Z0-9_-]+)/g))if(!String(n.className).split(/\s+/).includes(x[1]))return false;for(const x of q.matchAll(/\[([^\]=~*^$|]+)(?:([*^$~|]?=)["']?([^\]"']*)["']?)?\]/g)){const v=n.getAttribute(x[1].trim());if(v==null)return false;if(x[2]==='='&&v!==x[3])return false;if(x[2]==='*='&&!v.includes(x[3]))return false;if(x[2]==='^='&&!v.startsWith(x[3]))return false;if(x[2]==='$='&&!v.endsWith(x[3]))return false;}return true;}
 function card(id='123456789',price=true,badge=80,current=129990,original=649950){const w=new N('div',{class:'p-card-wrppr with-campaign-view'}),inner=w.append(new N('div',{class:'p-card-chldrn-cntnr card-border'})),a=inner.append(new N('a',{href:'https://www.trendyol.com/ornek-p-'+id}));a.append(new N('img',{src:'https://cdn.dsmcdn.com/product.jpg'}));a.append(new N('span',{class:'prdct-desc-cntnr-name hasRatings'},'Örnek ürün başlığı'));if(price){const p=a.append(new N('div',{class:'price-promotion-container'}));p.append(new N('div',{class:'prc-box-dscntd'},(current/100).toFixed(2).replace('.',',')+' TL'));p.append(new N('div',{class:'prc-box-orgnl'},(original/100).toFixed(2).replace('.',',')+' TL'));}if(badge!=null)w.append(new N('div',{class:'product-flash-badge'},'-%'+badge));return w;}
 function productDetail(id='1205987790',badge=80,current=129990,original=649950){const root=new N('body');const scope=root.append(new N('section',{class:'product-detail-container'}));scope.append(new N('h1',{},'Çizgili İp Tül Perde Kalın Gramajlı'));const price=scope.append(new N('div',{class:'product-price-container'}));price.append(new N('div',{class:'prc-box-dscntd'},(current/100).toFixed(2).replace('.',',')+' TL'));price.append(new N('div',{class:'prc-box-orgnl'},(original/100).toFixed(2).replace('.',',')+' TL'));scope.append(new N('span',{class:'product-discount-badge'},'-%'+badge));scope.append(new N('img',{src:'https://cdn.dsmcdn.com/product-detail.jpg',alt:'Çizgili İp Tül Perde'}));return root;}
-function env(root,onScroll,pageUrl='https://www.trendyol.com/sr?q=fixture'){let visibility='visible';const parsedUrl=new URL(pageUrl),listeners=new Map(),events=[],batches=[];const doc={body:root,documentElement:{scrollHeight:5000},get visibilityState(){return visibility;},addEventListener(k,f){if(!listeners.has(k))listeners.set(k,new Set());listeners.get(k).add(f);},removeEventListener(k,f){listeners.get(k)?.delete(f);},dispatchEvent(k){for(const f of listeners.get(k)||[])f();},querySelectorAll(s){return root.querySelectorAll(s);},querySelector(){return null;}};const win={innerHeight:800,scrollY:0,pageYOffset:0,getComputedStyle(){return{display:'block',visibility:'visible',contentVisibility:'visible',opacity:'1'};},scrollBy({top}){this.scrollY+=top;this.pageYOffset=this.scrollY;onScroll?.();}};win.Trend2NativeScanner={onEvent(raw){events.push(JSON.parse(raw));},onBatch(raw){const b=JSON.parse(raw);batches.push(b);win.Trend2TrendyolScanner.ackBatch(b.batchId,{ok:true,stored:b.items.length,serverStored:0});return true;}};vm.runInNewContext(source,{window:win,document:doc,location:{hostname:parsedUrl.hostname,pathname:parsedUrl.pathname,href:parsedUrl.href},URL,Set,Map,Math,Date,Number,String,RegExp,Promise,Array,Object,JSON,Error,setTimeout,clearTimeout});return{window:win,events,batches,visibility(v){visibility=v;doc.dispatchEvent('visibilitychange');}};}
+function env(root,onScroll,pageUrl='https://www.trendyol.com/sr?q=fixture',storage=new Map()){let visibility='visible';const parsedUrl=new URL(pageUrl),listeners=new Map(),events=[],batches=[];const localStore={getItem(k){return storage.has(k)?storage.get(k):null;},setItem(k,v){storage.set(k,String(v));},removeItem(k){storage.delete(k);}};const doc={body:root,documentElement:{scrollHeight:5000},get visibilityState(){return visibility;},addEventListener(k,f){if(!listeners.has(k))listeners.set(k,new Set());listeners.get(k).add(f);},removeEventListener(k,f){listeners.get(k)?.delete(f);},dispatchEvent(k){for(const f of listeners.get(k)||[])f();},querySelectorAll(s){return root.querySelectorAll(s);},querySelector(){return null;}};const win={innerHeight:800,scrollY:0,pageYOffset:0,localStorage:localStore,getComputedStyle(){return{display:'block',visibility:'visible',contentVisibility:'visible',opacity:'1'};},scrollTo(x,y){this.scrollY=Number(y)||0;this.pageYOffset=this.scrollY;},scrollBy({top}){this.scrollY+=top;this.pageYOffset=this.scrollY;onScroll?.();}};win.Trend2NativeScanner={onEvent(raw){events.push(JSON.parse(raw));},onBatch(raw){const b=JSON.parse(raw);batches.push(b);win.Trend2TrendyolScanner.ackBatch(b.batchId,{ok:true,stored:b.items.length,serverStored:0,newlyDiscovered:b.items.length,enqueued:b.items.length});return true;}};vm.runInNewContext(source,{window:win,document:doc,location:{hostname:parsedUrl.hostname,pathname:parsedUrl.pathname,href:parsedUrl.href},localStorage:localStore,URL,Set,Map,Math,Date,Number,String,RegExp,Promise,Array,Object,JSON,Error,setTimeout,clearTimeout});return{window:win,events,batches,storage,visibility(v){visibility=v;doc.dispatchEvent('visibilitychange');}};}
 function done(e){const old=e.events.find(x=>x.type==='finished');if(old)return Promise.resolve(old);return new Promise((resolve,reject)=>{const start=Date.now();const poll=()=>{const x=e.events.find(y=>y.type==='finished');if(x)return resolve(x);if(Date.now()-start>15000)return reject(Error('scanner finished timeout'));setTimeout(poll,25);};poll();});}
+
+test('resumes the same long listing session from a durable checkpoint without re-saving completed products',async()=>{
+ const url='https://www.trendyol.com/sr?q=long-listing&prc=0-10000&dcr=70';
+ const storage=new Map();
+ const root1=new N('body');root1.append(card('111111111',true,80,49900,249900));
+ const first=env(root1,null,url,storage);
+ assert.equal(first.window.Trend2TrendyolScanner.start({
+   speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,backgroundMode:true,
+   checkpointKey:'saved-link-17',sessionId:'logical-session-17',minimumDiscountPercent:70,applyDiscountThreshold:true
+ }).ok,true);
+ const firstResult=await done(first);
+ assert.equal(firstResult.reason,'SCROLL_BUDGET_REACHED');
+ assert.equal(first.batches.flatMap(b=>b.items).length,1);
+ const checkpointEntry=Array.from(storage.entries()).find(([k])=>k.startsWith('trend2.scan.session.v3:'));
+ assert.ok(checkpointEntry);
+ const checkpoint=JSON.parse(checkpointEntry[1]);
+ assert.deepEqual(checkpoint.completed,['111111111']);
+ assert.equal(checkpoint.sessionId,'logical-session-17');
+
+ const root2=new N('body');
+ root2.append(card('111111111',true,80,49900,249900));
+ root2.append(card('222222222',true,85,39900,249900));
+ const second=env(root2,null,url,storage);
+ assert.equal(second.window.Trend2TrendyolScanner.start({
+   speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,backgroundMode:true,
+   checkpointKey:'saved-link-17',sessionId:'logical-session-17',minimumDiscountPercent:70,applyDiscountThreshold:true
+ }).ok,true);
+ const secondResult=await done(second);
+ assert.equal(secondResult.reason,'SCROLL_BUDGET_REACHED');
+ assert.equal(secondResult.scanned,2);
+ assert.deepEqual(second.batches.flatMap(b=>b.items).map(x=>x.listingId),['222222222']);
+ assert.ok(second.events.some(x=>x.type==='checkpoint-resumed'));
+});
 test('reads Trendyol discount badges from 1 through 100 percent',()=>{
  const root=new N('body');const e=env(root);const parse=e.window.Trend2TrendyolScanner.parseDiscountBadgeForTest;
  assert.equal(parse('-%70'),70);assert.equal(parse('78%'),78);assert.equal(parse('90 %'),90);
