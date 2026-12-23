@@ -147,7 +147,7 @@ async function handleTelegramWebhook(request, env, repository) {
         reply = 'تم إرسال أمر «' + labels[action] + '» إلى هاتف مقترن. يجب أن يبقى تطبيق Android مفتوحًا وفي الواجهة؛ الأمر صالح 90 ثانية فقط. لا يوجد فحص خلفي أو 24/7.';
       }
     } else if (['/bg_on','/bg_off','/bg_now','/bg_interval'].includes(command)) {
-      const parts = text.split(/\\s+/);
+      const parts = text.split(/\s+/);
       const actions = { '/bg_on': 'enable', '/bg_off': 'disable', '/bg_now': 'run_now', '/bg_interval': 'set_interval' };
       const action = actions[command];
       const intervalMinutes = command === '/bg_interval' ? Number(parts[1]) : null;
