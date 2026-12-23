@@ -383,7 +383,7 @@ private class BackgroundSearchJavascriptBridge(
     private val onEvent: (String) -> Unit
 ) {
     @android.webkit.JavascriptInterface
-    fun onBatch(payload: String): Boolean = if (payload.length > 32 * 1024) false
+    fun onBatch(payload: String): Boolean = if (payload.length > 72 * 1024) false
         else runCatching { onBatch.invoke(payload) }.getOrDefault(false)
 
     @android.webkit.JavascriptInterface
