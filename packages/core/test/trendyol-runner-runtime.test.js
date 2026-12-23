@@ -328,7 +328,7 @@ test('scans more than 100 products in one visible-page session',async()=>{
  assert.equal(result.reason,'SCROLL_BUDGET_REACHED');
  const submitted=e.batches.flatMap(batch=>batch.items);
  assert.equal(submitted.length,125);
- assert.equal(e.batches.length,13);
+ assert.deepEqual(e.batches.map(batch=>batch.items.length),[20,20,20,20,20,20,5]);
 });
 test('background worker scans while its dedicated WebView is hidden',async()=>{
   const root=new N('body');root.append(card('987654321',true,80,10000,50000));
