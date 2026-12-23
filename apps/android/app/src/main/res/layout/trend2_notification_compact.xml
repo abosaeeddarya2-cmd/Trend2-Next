@@ -1,176 +1,51 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:minHeight="106dp"
-    android:orientation="vertical"
-    android:paddingStart="8dp"
-    android:paddingEnd="6dp"
-    android:paddingTop="3dp"
-    android:paddingBottom="4dp">
+    android:layout_height="48dp"
+    android:minHeight="48dp"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:layoutDirection="ltr"
+    android:paddingStart="5dp"
+    android:paddingEnd="5dp">
 
-    <LinearLayout
-        android:layout_width="match_parent"
+    <TextView
+        android:id="@+id/trend2_notification_metrics"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:layoutDirection="ltr">
+        android:layout_weight="1"
+        android:text="فحص 0 • مطابقة 0 • جديدة 0 • حفظ 0"
+        android:textColor="#FFFFFF"
+        android:textSize="9sp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:includeFontPadding="false" />
 
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:layoutDirection="ltr">
+    <TextView
+        android:id="@+id/trend2_notification_start"
+        android:layout_width="62dp"
+        android:layout_height="28dp"
+        android:layout_marginStart="4dp"
+        android:background="@drawable/bg_trend2_notification_start"
+        android:gravity="center"
+        android:text="ابدأ الآن"
+        android:textColor="#FFFFFF"
+        android:textStyle="bold"
+        android:textSize="10sp"
+        android:maxLines="1"
+        android:includeFontPadding="false" />
 
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="vertical">
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="◉" android:textColor="#55C8FF" android:textSize="16sp" />
-                <TextView android:id="@+id/trend2_metric_scanned" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="487" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="16sp" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مفحوصة" android:textColor="#E6EDF8" android:textSize="9sp" android:includeFontPadding="false" />
-            </LinearLayout>
-
-            <View android:layout_width="1dp" android:layout_height="42dp" android:background="#557A8EA8" />
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="vertical">
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="★" android:textColor="#FFC928" android:textSize="16sp" />
-                <TextView android:id="@+id/trend2_metric_matched" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="73" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="16sp" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مطابقة" android:textColor="#E6EDF8" android:textSize="9sp" android:includeFontPadding="false" />
-            </LinearLayout>
-
-            <View android:layout_width="1dp" android:layout_height="42dp" android:background="#557A8EA8" />
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="vertical">
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="✦" android:textColor="#C27CFF" android:textSize="16sp" />
-                <TextView android:id="@+id/trend2_metric_new" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="24" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="16sp" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="جديدة" android:textColor="#E6EDF8" android:textSize="9sp" android:includeFontPadding="false" />
-            </LinearLayout>
-
-            <View android:layout_width="1dp" android:layout_height="42dp" android:background="#557A8EA8" />
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="vertical">
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="▤" android:textColor="#5CE078" android:textSize="16sp" />
-                <TextView android:id="@+id/trend2_metric_saved" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="52" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="16sp" />
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="محفوظة" android:textColor="#E6EDF8" android:textSize="9sp" android:includeFontPadding="false" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="72dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="7dp"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:layoutDirection="ltr">
-            <TextView
-                android:id="@+id/trend2_notification_start"
-                android:layout_width="70dp"
-                android:layout_height="30dp"
-                android:background="@drawable/bg_trend2_notification_start"
-                android:gravity="center"
-                android:text="ابدأ الآن"
-                android:textColor="#FFFFFF"
-                android:textStyle="bold"
-                android:textSize="11sp"
-                android:maxLines="1"
-                android:includeFontPadding="false" />
-            <TextView
-                android:id="@+id/trend2_notification_stop"
-                android:layout_width="70dp"
-                android:layout_height="30dp"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_trend2_notification_stop"
-                android:gravity="center"
-                android:text="إيقاف"
-                android:textColor="#FFFFFF"
-                android:textStyle="bold"
-                android:textSize="11sp"
-                android:maxLines="1"
-                android:includeFontPadding="false" />
-        </LinearLayout>
-    </LinearLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginTop="5dp"
-        android:background="#557A8EA8" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="27dp"
-        android:layout_marginTop="3dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:layoutDirection="ltr">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="◷"
-            android:textColor="#55C8FF"
-            android:textSize="17sp" />
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:text="البحث القادم"
-            android:textColor="#FFFFFF"
-            android:textSize="10sp"
-            android:includeFontPadding="false" />
-        <TextView
-            android:id="@+id/trend2_notification_next_run"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:text="17:20"
-            android:textColor="#FFFFFF"
-            android:textStyle="bold"
-            android:textSize="13sp"
-            android:includeFontPadding="false" />
-        <View
-            android:layout_width="1dp"
-            android:layout_height="20dp"
-            android:layout_marginStart="8dp"
-            android:background="#557A8EA8" />
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="●"
-            android:textColor="#FFB41F"
-            android:textSize="15sp" />
-        <TextView
-            android:id="@+id/trend2_notification_pending_alerts"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="3dp"
-            android:text="تنبيهات جديدة 3"
-            android:textColor="#FFFFFF"
-            android:textSize="10sp"
-            android:maxLines="1"
-            android:ellipsize="end"
-            android:includeFontPadding="false" />
-    </LinearLayout>
+    <TextView
+        android:id="@+id/trend2_notification_stop"
+        android:layout_width="48dp"
+        android:layout_height="28dp"
+        android:layout_marginStart="4dp"
+        android:background="@drawable/bg_trend2_notification_stop"
+        android:gravity="center"
+        android:text="إيقاف"
+        android:textColor="#FFFFFF"
+        android:textStyle="bold"
+        android:textSize="10sp"
+        android:maxLines="1"
+        android:includeFontPadding="false" />
 </LinearLayout>
