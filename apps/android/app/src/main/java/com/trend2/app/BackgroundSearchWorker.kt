@@ -65,7 +65,7 @@ internal class BackgroundSearchWorker(
                 "POST",
                 token,
                 JSONObject()
-                    .put("enabled", false)
+                    .put("enabled", BackgroundSearchScheduler.isEnabled(applicationContext))
                     .put("intervalMinutes", BackgroundSearchScheduler.intervalMinutes(applicationContext))
                     .put("state", BackgroundSearchScheduler.STATE_WAITING_FOR_SOURCE)
                     .put("lastError", error)
