@@ -517,30 +517,49 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var productLibraryNextCursor by remember { mutableStateOf<String?>(null) }
     var productLibraryLocalOffset by remember { mutableIntStateOf(100) }
     var productLibraryHasMoreLocal by remember { mutableStateOf(false) }
-    fun beginNewProductScanEpoch() {
-        val startedAt = System.currentTimeMillis()
-        productLibraryNewSinceMillis = startedAt
-        context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
-            .edit().putLong("new_since_millis", startedAt).apply()
-        productLibraryNextCursor = null
-        // A new scan epoch invalidates cached list snapshots, especially the strict New list.
-        personalProductModeCache.clear()
-        if (personalProductsMode == "new") {
-            remoteListings = emptyList()
-            productLibraryNextCursor = null
-            productLibraryLocalOffset = 0
-            productLibraryHasMoreLocal = false
-            productLibraryMessage = "بدأ فحص جديد؛ ستظهر هنا المنتجات المكتشفة خلال هذا الفحص فقط، إضافة إلى انخفاض السعر المتكرر المؤكد."
-        }
-    }
     fun ensureNewProductEpoch(): Long {
-        productLibraryNewSinceMillis.takeIf { it > 0L }?.let { return it }
         val preferences = context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
         val persistedEpoch = preferences.getLong("new_since_millis", 0L)
-        val resolvedEpoch = resolveNewProductEpoch(productLibraryNewSinceMillis, persistedEpoch, System.currentTimeMillis())
+        val schemaVersion = preferences.getInt("new_window_schema_version", 0)
+        val resolvedEpoch = resolveNewProductWindowEpoch(
+            productLibraryNewSinceMillis, persistedEpoch, schemaVersion, System.currentTimeMillis()
+        )
         productLibraryNewSinceMillis = resolvedEpoch
-        if (persistedEpoch != resolvedEpoch) preferences.edit().putLong("new_since_millis", resolvedEpoch).apply()
+        if (schemaVersion < NEW_PRODUCT_WINDOW_SCHEMA_VERSION || persistedEpoch != resolvedEpoch) {
+            check(preferences.edit()
+                .putLong("new_since_millis", resolvedEpoch)
+                .putInt("new_window_schema_version", NEW_PRODUCT_WINDOW_SCHEMA_VERSION)
+                .commit()) { "NEW_PRODUCTS_WINDOW_MIGRATION_SAVE_FAILED" }
+            // The old cache was limited to the previous per-search epoch. Rebuild it from
+            // active Room/server rows using the migrated all-history cutoff.
+            personalProductModeCache.remove("new")
+        }
         return resolvedEpoch
+    }
+
+    /** A search never clears the New list; it only ensures the user's current window exists. */
+    fun beginNewProductScanEpoch() {
+        ensureNewProductEpoch()
+    }
+
+    /** Move the New-list cutoff only after the user explicitly presses a refresh button. */
+    fun advanceNewProductEpochForUserRefresh(): Long {
+        val currentEpoch = ensureNewProductEpoch()
+        val nextEpoch = maxOf(System.currentTimeMillis(), currentEpoch + 1L)
+        val preferences = context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
+        check(preferences.edit()
+            .putLong("new_since_millis", nextEpoch)
+            .putInt("new_window_schema_version", NEW_PRODUCT_WINDOW_SCHEMA_VERSION)
+            .commit()) { "NEW_PRODUCTS_REFRESH_WINDOW_SAVE_FAILED" }
+        productLibraryNewSinceMillis = nextEpoch
+        personalProductModeCache.remove("new")
+        productLibraryNextCursor = null
+        productLibraryLocalOffset = 0
+        productLibraryHasMoreLocal = false
+        remoteListings = emptyList()
+        filteredPersonalListings = emptyList()
+        displayedPersonalListingsCount = 0
+        return nextEpoch
     }
     var dashboardSummary by remember { mutableStateOf<JSONObject?>(null) }
     var serverEvents by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -635,7 +654,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             productLibraryBusy = true
             try {
                 val cacheMode = personalProductsMode
-                val cutoffMillis = if (cacheMode == "new") ensureNewProductEpoch() else 0L
+                // Refreshing the New list is the user's explicit action to clear its
+                // previous window. Ordinary scan starts never move this cutoff.
+                val cutoffMillis = if (cacheMode == "new") advanceNewProductEpochForUserRefresh() else 0L
                 val refreshed = loadAllStorePersonalListings(
                     context, stores, cacheMode, cutoffMillis, serverBase, deviceToken
                 )
@@ -649,7 +670,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                     refreshTrend2ProductsWidget(context)
                 }
                 productLibraryMessage = if (cacheMode == "new" && refreshed.isEmpty()) {
-                    "لم يُعثر على منتجات جديدة في هذا الفحص."
+                    "تمت إزالة المنتجات السابقة؛ ستظهر هنا المنتجات التي تُكتشف بعد هذا التحديث."
+                } else if (cacheMode == "new") {
+                    "تم بدء نافذة جديدة؛ هذه المنتجات اكتُشفت بعد آخر تحديث للقائمة."
                 } else {
                     "تم تحديث النتائج المحلية والخادم."
                 }
@@ -669,12 +692,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         productLibraryLocalOffset = 0
         productLibraryHasMoreLocal = false
         remoteListings = emptyList()
-        productLibraryMessage = "جارٍ تحديث قائمة الجديدة من آخر بحث…"
+        productLibraryMessage = "جارٍ تصفير الاكتشافات السابقة وبدء نافذة جديدة…"
         scope.launch {
             productLibraryBusy = true
             try {
-                val cutoffMillis = productLibraryNewSinceMillis.takeIf { it > 0L } ?: ensureNewProductEpoch()
-                productLibraryNewSinceMillis = cutoffMillis
+                val cutoffMillis = advanceNewProductEpochForUserRefresh()
                 val refreshed = loadAllStorePersonalListings(
                     context, stores, "new", cutoffMillis, serverBase, deviceToken
                 )
@@ -685,13 +707,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                 personalProductModeCache["new"] = refreshed
                 productLibraryMessage = when {
                     refreshed.isEmpty() && deviceToken.isNullOrBlank() ->
-                        "لا توجد اكتشافات جديدة محلية منذ آخر بحث."
+                        "تم مسح الاكتشافات السابقة؛ ستظهر المنتجات الجديدة بعد عمليات البحث القادمة."
                     refreshed.isEmpty() ->
-                        "لا توجد منتجات جديدة في آخر بحث؛ بقيت المنتجات القديمة في النشطة."
+                        "لا توجد اكتشافات بعد هذا التحديث؛ ستتجمع نتائج عمليات البحث التالية هنا."
                     deviceToken.isNullOrBlank() ->
-                        "تم تحديث قائمة الجديدة من نتائج الهاتف المحلية."
+                        "بدأت نافذة الجديدة من نتائج الهاتف المحلية."
                     else ->
-                        "تم تحديث قائمة الجديدة من آخر بحث."
+                        "بدأت نافذة جديدة؛ ستظهر فيها اكتشافات جميع عمليات البحث القادمة."
                 }
             } catch (error: Exception) {
                 productLibraryMessage = "تعذر تحديث قائمة الجديدة: " + (error.message ?: "خطأ")
@@ -2679,7 +2701,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     if (displayedPersonalListingsCount == 0) {
                                         when (personalProductsMode) {
                                             "archived" -> "لا توجد منتجات مؤرشفة."
-                                            "new" -> "لا توجد منتجات جديدة في هذا الفحص. المنتجات النشطة تظهر في قائمة «النشطة» ولا تُعرض هنا."
+                                            "new" -> "لا توجد اكتشافات منذ آخر تحديث للقائمة. ستتجمع هنا نتائج جميع عمليات البحث القادمة حتى تضغط تحديثًا جديدًا."
                                             else -> "لا توجد منتجات في هذه القائمة بعد."
                                         }
                                     } else {
@@ -3683,7 +3705,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     shape = RoundedCornerShape(7.dp)
                                 ) {
                                     Text(
-                                        "↻ تحديث الجديدة من آخر بحث",
+                                        "↻ تصفير القديمة / تحديث الجديدة",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
                                     )
