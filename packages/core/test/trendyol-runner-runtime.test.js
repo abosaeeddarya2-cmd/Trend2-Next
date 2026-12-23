@@ -97,6 +97,20 @@ test('keeps image URLs from lazy DOM attributes while browser image requests are
 });
 
 
+test('ignores promotional product-card artwork and keeps the actual product image',()=>{
+ const root=new N('body');
+ const wrapper=card('123456787',true,80,129990,649950);
+ const anchor=wrapper.querySelector('a');
+ anchor.append(new N('img',{src:'https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/avantajli-urun-badge.png',alt:'AVANTAJLI ÜRÜN',class:'product-badge'}));
+ root.append(wrapper);
+ const e=env(root);
+ const extracted=e.window.Trend2TrendyolScanner.extractProductCardForTest(
+   root.querySelector('a[href*="-p-"]'),'123456787'
+ );
+ assert.equal(extracted.item.imageUrl,'https://cdn.dsmcdn.com/product.jpg');
+ assert.equal(extracted.item.imageUrls.includes('https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/avantajli-urun-badge.png'),false);
+});
+
 test('uses the middle visible price candidate and rejects a conflicting badge percentage',async()=>{
  const root=new N('body');
  const wrapper=card('123456788',false,null);
