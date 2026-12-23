@@ -125,7 +125,7 @@ test('keeps product photos when ancestor card metadata contains discount, star, 
    root.querySelector('a[href*="-p-"]'),'123456786'
  );
  assert.equal(extracted.item.imageUrls.includes(photoUrl),true);
- assert.equal(extracted.item.imageFound,true);
+ assert.equal(extracted.diagnostic.imageFound,true);
 });
 
 test('uses the middle visible price candidate and rejects a conflicting badge percentage',async()=>{
