@@ -1197,8 +1197,8 @@ private fun writeBackupJsonValue(writer: JsonWriter, value: Any?) {
 private const val LEGACY_PREFS = "trend2_local_first_v1"
         private const val PERSONAL_CACHE_PREFS = "trend2_personal_products_cache_v1"
         private const val LEGACY_MIGRATION = "legacy_shared_preferences_to_room_v1"
-        private const val MAX_BATCH_BYTES = 32 * 1024
-        private const val MAX_PRODUCTS_PER_BATCH = 10
+        private const val MAX_BATCH_BYTES = 64 * 1024
+        private const val MAX_PRODUCTS_PER_BATCH = 20
         private val CACHE_MODES = setOf("active", "favorites", "archived", "new", "all")
     }
 }
