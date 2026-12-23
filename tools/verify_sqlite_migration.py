@@ -71,7 +71,6 @@ scan_status_columns = {row[1] for row in connection.execute("PRAGMA table_info(d
 assert "diagnostics_json" in scan_status_columns, "device_scan_status is missing persisted scanner diagnostics"
 columns = {row[1] for row in connection.execute("PRAGMA table_info(devices)")}
 assert {"device_name", "token_hash", "owner_telegram_id", "background_enabled", "background_interval_minutes", "background_state", "background_last_run_at", "background_last_error"}.issubset(columns)
-assert connection.execute("SELECT background_interval_minutes FROM devices WHERE device_id='12345678-1234-1234-1234-123456789012'").fetchone()[0] == 30
 
 # Temporary encrypted download files are split into bounded rows and cascade-delete with their owner record.
 connection.execute("INSERT INTO backup_downloads(download_id,owner_telegram_id,token_hash,file_name,chunk_count,size_chars,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
@@ -86,6 +85,7 @@ connection.execute(
     "INSERT INTO devices(device_id,owner_telegram_id,device_name,token_hash,status,expires_at,created_at) VALUES(?,?,?,?,?,?,?)",
     ("12345678-1234-1234-1234-123456789012", "100", "Android", "a" * 64, "active", "2027-12-20T00:00:00Z", "2026-12-20T00:00:00Z")
 )
+assert connection.execute("SELECT background_interval_minutes FROM devices WHERE device_id='12345678-1234-1234-1234-123456789012'").fetchone()[0] == 30
 preferences = '{"panelExpanded":true,"activePanelTab":"control","panelWidthDp":320,"keepScreenOn":false,"desktopMode":false,"websiteNightMode":false,"pageZoomPercent":100,"cardScalePercent":100,"resetPanelPositionAt":0}'
 connection.execute(
     "INSERT INTO device_preferences(device_id,revision,preferences_json,updated_at) VALUES(?,?,?,?)",
