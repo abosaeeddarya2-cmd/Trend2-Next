@@ -1028,8 +1028,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             scannerMessage = "ملف محرك هذا المتجر غير موجود في النسخة الحالية."
             return
         }
-        // Keep one shared "last search" cutoff across retailers; do not reset it when
-        // a saved-link cycle advances from one store to another.
+        // Keep the user's New-list refresh window stable across retailers and scan cycles.
+        // Only an explicit New-list refresh advances its persisted cutoff.
         ensureNewProductEpoch()
         val options = JSONObject().put("maxScrollSteps", 120).put("maxDurationMs", 600000).put("initialContentGraceMs", 15000)
         val safeOptions = JSONObject.quote(options.toString())
