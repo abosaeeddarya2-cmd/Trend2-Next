@@ -19,6 +19,8 @@ import java.util.Locale
 internal object BackgroundSearchStatusNotification {
     const val CHANNEL_ID = "trend2_background_status_v1"
     const val STATUS_NOTIFICATION_ID = 23020
+    const val FOREGROUND_NOTIFICATION_ID = 23021
+    private const val GROUP_KEY = "trend2_search_status_group"
     private const val START_REQUEST_CODE = 23023
     private const val STOP_REQUEST_CODE = 23024
     private const val STATUS_LAST_UPDATE_KEY = "status_notification_updated_at"
@@ -51,7 +53,13 @@ internal object BackgroundSearchStatusNotification {
         if (!force && now - lastPosted < REFRESH_THROTTLE_MS) return
         try {
             ensureChannel(app)
-            NotificationManagerCompat.from(app).notify(STATUS_NOTIFICATION_ID, build(app))
+            val manager = NotificationManagerCompat.from(app)
+            manager.notify(STATUS_NOTIFICATION_ID, build(app, foreground = false))
+            val stateNow = BackgroundSearchScheduler.lastState(app)
+            val runLeaseNow = prefs.getLong(BackgroundSearchScheduler.KEY_RUN_LEASE_UNTIL, 0L)
+            if (stateNow == BackgroundSearchScheduler.STATE_RUNNING && runLeaseNow > now) {
+                manager.notify(FOREGROUND_NOTIFICATION_ID, build(app, foreground = true))
+            }
             prefs.edit().putLong(STATUS_LAST_UPDATE_KEY, now).apply()
         } catch (_: SecurityException) {
             // Android 13+ notification permission is independent from WorkManager execution.
@@ -61,10 +69,17 @@ internal object BackgroundSearchStatusNotification {
     }
 
     fun cancel(context: Context) {
-        runCatching { NotificationManagerCompat.from(context.applicationContext).cancel(STATUS_NOTIFICATION_ID) }
+        runCatching {
+            NotificationManagerCompat.from(context.applicationContext).apply {
+                cancel(STATUS_NOTIFICATION_ID)
+                cancel(FOREGROUND_NOTIFICATION_ID)
+            }
+        }
     }
 
-    internal fun build(context: Context): Notification {
+    internal fun buildForeground(context: Context): Notification = build(context.applicationContext, foreground = true)
+
+    internal fun build(context: Context, foreground: Boolean = false): Notification {
         ensureChannel(context)
         val app = context.applicationContext
         val prefs = app.getSharedPreferences(BackgroundSearchScheduler.PREFS, Context.MODE_PRIVATE)
@@ -163,6 +178,9 @@ internal object BackgroundSearchStatusNotification {
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setContentTitle(title)
             .setContentText(summary)
+            .setGroup(GROUP_KEY)
+            .setGroupSummary(!foreground)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(compact)
             .setCustomBigContentView(expanded)
