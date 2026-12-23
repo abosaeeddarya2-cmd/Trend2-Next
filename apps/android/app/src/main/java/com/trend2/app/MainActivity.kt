@@ -49,8 +49,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -475,6 +476,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             ?.takeIf { saved -> PERSONAL_PRODUCT_SORT_OPTIONS.any { it.id == saved } } ?: "TIME_DESC")
     }
     var productSortMenuExpanded by remember { mutableStateOf(false) }
+    var offersGridColumns by remember(context) {
+        mutableIntStateOf(offersUiPrefs.getInt("grid_columns", 1).let { saved -> if (saved == 1 || saved == 2 || saved == 4) saved else 1 })
+    }
+    var offersLayoutMenuExpanded by remember { mutableStateOf(false) }
     var displayedPersonalListingsCount by remember { mutableStateOf(0) }
     var filteredPersonalListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var productLibraryNewSinceMillis by remember {
@@ -2105,7 +2110,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             .then(if (offersOwnScroll) Modifier else Modifier.verticalScroll(rememberScrollState()))
                             .padding(
                                 start = 9.dp,
-                                top = if (expanded) { if (selectedPanelTab == "offers") 242.dp else 133.dp } else 8.dp,
+                                top = if (expanded) { if (selectedPanelTab == "offers") 272.dp else 133.dp } else 8.dp,
                                 end = 9.dp,
                                 bottom = if (expanded) 28.dp else 8.dp
                             ),
@@ -2533,7 +2538,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         fontScale = offersBaseDensity.fontScale * offersListZoom
                                     )
                                 ) {
-                                    LazyColumn(
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Fixed(offersGridColumns),
                                         modifier = Modifier.fillMaxWidth().weight(1f)
                                             // Keep the LazyColumn viewport and its measured bounds in sync.
                                             // Pinch changes are accumulated locally and committed once on gesture end;
@@ -2578,10 +2584,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     }
                                                 }
                                             },
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                         contentPadding = PaddingValues(bottom = 8.dp)
                                     ) {
-                                items(
+                                gridItems(
                                     items = filteredPersonalListings,
                                     key = { item -> item.optString("listingKey").ifBlank {
                                         (item.optString("storeId") + ":" + item.optString("listingId")).ifBlank { "row-${item.hashCode()}" }
@@ -2590,73 +2597,106 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     val listingKey = item.optString("listingKey")
                                     val currentMinor = item.optLong("latestPriceMinor", -1L)
                                     val referenceMinor = item.optLong("referencePriceMinor", -1L)
-                                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)), modifier = Modifier.fillMaxWidth()) {
-                                        Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)),
+                                        shape = RoundedCornerShape(if (offersGridColumns == 4) 10.dp else 14.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            Modifier.padding(if (offersGridColumns == 4) 4.dp else if (offersGridColumns == 2) 6.dp else 9.dp),
+                                            verticalArrangement = Arrangement.spacedBy(if (offersGridColumns == 4) 3.dp else 5.dp)
+                                        ) {
                                             // Use one shared price resolver so cards never silently lose the old price
                                             // when only the advertised percentage or reference price is available.
                                             val oldPriceMinor = personalProductPreviousPriceMinor(item, currentMinor)
                                             val visibleDiscount = personalProductDiscountPercent(item, currentMinor)
                                             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                                val thumbnailWidth = (maxWidth * 0.54f).coerceIn(124.dp, 184.dp)
-                                                val thumbnailHeight = (thumbnailWidth * 1.28f).coerceIn(174.dp, 236.dp)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
-                                                ProductThumbnail(
-                                                    item.productImageUrls(),
-                                                    size = thumbnailWidth,
-                                                    width = thumbnailWidth,
-                                                    height = thumbnailHeight,
-                                                    onLoadFailure = { recordImageLoadFailure(it) }
-                                                )
-                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    StoreBrandBadge(item.optString("storeId").ifBlank { "trendyol" })
-                                                    Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
-                                                    if (visibleDiscount in 1.0..100.0) {
-                                                        Surface(color = Color(0xFF14532D), shape = RoundedCornerShape(9.dp)) {
-                                                            Text("🏷 خصم ${String.format(java.util.Locale.US, "%.0f", visibleDiscount)}%",
-                                                                color = Color(0xFFBBF7D0), fontWeight = FontWeight.ExtraBold,
-                                                                style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp), modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
-                                                        }
-                                                    }
-                                                    Surface(
-                                                        color = Color(0xFF123B32),
-                                                        shape = RoundedCornerShape(10.dp)
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Text("💰", style = MaterialTheme.typography.titleMedium)
-                                                            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                                                                Text(
-                                                                    if (item.optString("priceBasis") == "CART_CONDITIONAL") "سعر السلة (مشروط)" else "السعر الجديد",
-                                                                    color = Color(0xFFBBF7D0),
-                                                                    style = MaterialTheme.typography.labelSmall
-                                                                )
-                                                                Text(
-                                                                    if (currentMinor > 0) String.format(java.util.Locale.US, "%.2f %s", currentMinor / 100.0, item.optString("currency", "TRY")) else "غير متاح",
-                                                                    color = Color(0xFF4ADE80), fontWeight = FontWeight.ExtraBold,
-                                                                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp)
-                                                                )
+                                                if (offersGridColumns == 1) {
+                                                    val thumbnailWidth = (maxWidth * 0.54f).coerceIn(124.dp, 184.dp)
+                                                    val thumbnailHeight = (thumbnailWidth * 1.28f).coerceIn(174.dp, 236.dp)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+                                                        ProductThumbnail(item.productImageUrls(), size = thumbnailWidth, width = thumbnailWidth, height = thumbnailHeight,
+                                                            onLoadFailure = { recordImageLoadFailure(it) })
+                                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            StoreBrandBadge(item.optString("storeId").ifBlank { "trendyol" })
+                                                            Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
+                                                            if (visibleDiscount in 1.0..100.0) {
+                                                                Surface(color = Color(0xFF14532D), shape = RoundedCornerShape(9.dp)) {
+                                                                    Text("🏷 خصم ${String.format(java.util.Locale.US, "%.0f", visibleDiscount)}%",
+                                                                        color = Color(0xFFBBF7D0), fontWeight = FontWeight.ExtraBold,
+                                                                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
+                                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                                                                }
+                                                            }
+                                                            Surface(color = Color(0xFF123B32), shape = RoundedCornerShape(10.dp)) {
+                                                                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                                                                    horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                                    Text("💰", style = MaterialTheme.typography.titleMedium)
+                                                                    Column {
+                                                                        Text(if (item.optString("priceBasis") == "CART_CONDITIONAL") "سعر السلة (مشروط)" else "السعر الجديد",
+                                                                            color = Color(0xFFBBF7D0), style = MaterialTheme.typography.labelSmall)
+                                                                        Text(if (currentMinor > 0) String.format(java.util.Locale.US, "%.2f %s", currentMinor / 100.0, item.optString("currency", "TRY")) else "غير متاح",
+                                                                            color = Color(0xFF4ADE80), fontWeight = FontWeight.ExtraBold,
+                                                                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp))
+                                                                    }
+                                                                }
+                                                            }
+                                                            if (oldPriceMinor > currentMinor && oldPriceMinor > 0) {
+                                                                Text(String.format(java.util.Locale.US, "السعر السابق: %.2f %s", oldPriceMinor / 100.0, item.optString("currency", "TRY")),
+                                                                    color = Muted, style = MaterialTheme.typography.titleSmall,
+                                                                    textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
                                                             }
                                                         }
                                                     }
-                                                    if (oldPriceMinor > currentMinor && oldPriceMinor > 0) {
-                                                        Text(String.format(java.util.Locale.US, "السعر السابق: %.2f %s", oldPriceMinor / 100.0, item.optString("currency", "TRY")),
-                                                            color = Muted, style = MaterialTheme.typography.titleSmall,
-                                                            textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+                                                } else {
+                                                    val imageWidth = maxWidth
+                                                    val imageHeight = imageWidth * if (offersGridColumns == 4) 1.08f else 0.98f
+                                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        ProductThumbnail(item.productImageUrls(), size = imageWidth, width = imageWidth, height = imageHeight,
+                                                            onLoadFailure = { recordImageLoadFailure(it) })
+                                                        StoreBrandBadge(item.optString("storeId").ifBlank { "trendyol" })
+                                                        Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold,
+                                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = if (offersGridColumns == 4) 9.sp else 12.sp),
+                                                            maxLines = if (offersGridColumns == 4) 2 else 3, minLines = 2, overflow = TextOverflow.Ellipsis)
+                                                        if (visibleDiscount in 1.0..100.0) {
+                                                            Surface(color = Color(0xFF14532D), shape = RoundedCornerShape(7.dp)) {
+                                                                Text("🏷 ${String.format(java.util.Locale.US, "%.0f", visibleDiscount)}%",
+                                                                    color = Color(0xFFBBF7D0), fontWeight = FontWeight.ExtraBold,
+                                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = if (offersGridColumns == 4) 9.sp else 12.sp),
+                                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp), maxLines = 1)
+                                                            }
+                                                        }
+                                                        Surface(color = Color(0xFF123B32), shape = RoundedCornerShape(7.dp)) {
+                                                            Column(Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 4.dp)) {
+                                                                Text("💰 ${if (item.optString("priceBasis") == "CART_CONDITIONAL") "سلة" else "السعر"}",
+                                                                    color = Color(0xFFBBF7D0),
+                                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = if (offersGridColumns == 4) 7.sp else 9.sp), maxLines = 1)
+                                                                Text(if (currentMinor > 0) String.format(java.util.Locale.US, "%.2f", currentMinor / 100.0) else "—",
+                                                                    color = Color(0xFF4ADE80), fontWeight = FontWeight.ExtraBold,
+                                                                    style = MaterialTheme.typography.titleSmall.copy(fontSize = if (offersGridColumns == 4) 10.sp else 13.sp), maxLines = 1, softWrap = false)
+                                                                if (oldPriceMinor > currentMinor && oldPriceMinor > 0) {
+                                                                    Text(String.format(java.util.Locale.US, "%.2f", oldPriceMinor / 100.0),
+                                                                        color = Muted, style = MaterialTheme.typography.labelSmall.copy(fontSize = if (offersGridColumns == 4) 7.sp else 9.sp),
+                                                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough, maxLines = 1)
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
-                                                }
                                             }
-                                            if (referenceMinor > currentMinor && currentMinor > 0 && oldPriceMinor != referenceMinor) Text(
+                                            if (offersGridColumns == 1 && referenceMinor > currentMinor && currentMinor > 0 && oldPriceMinor != referenceMinor) Text(
                                                 String.format(java.util.Locale.US, "السعر الأصلي: %.2f %s", referenceMinor / 100.0, item.optString("currency", "TRY")),
                                                 color = Muted, style = MaterialTheme.typography.bodySmall)
                                             val discovered = item.optString("firstSeenAt").replace('T', ' ').take(16)
                                             val lastObserved = item.optString("latestObservedAt").replace('T', ' ').take(16)
-                                            Text("تاريخ الاكتشاف: " + if (discovered.isBlank()) "غير متاح" else discovered, color = Muted, style = MaterialTheme.typography.labelSmall)
-                                            Text("آخر تحديث للسعر: " + if (lastObserved.isBlank()) item.optString("observedAt", "غير متاح") else lastObserved, color = Muted, style = MaterialTheme.typography.labelSmall)
-                                            Text(when {
+                                            if (offersGridColumns == 1) {
+                                                Text("تاريخ الاكتشاف: " + if (discovered.isBlank()) "غير متاح" else discovered, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                                Text("آخر تحديث للسعر: " + if (lastObserved.isBlank()) item.optString("observedAt", "غير متاح") else lastObserved, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                            } else {
+                                                Text("اكتشاف: " + if (discovered.isBlank()) "—" else discovered.take(10), color = Muted,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = if (offersGridColumns == 4) 7.sp else 9.sp), maxLines = 1)
+                                            }
+                                            if (offersGridColumns != 4) Text(when {
                                                 item.optBoolean("localOnly", false) -> "محفوظ على الهاتف فقط · محرك تجريبي بانتظار اعتماد مصدر المتجر"
                                                 item.optBoolean("localRejected", false) -> "محفوظ محليًا · رفض الخادم: " + item.optString("rejectionReason", "غير معروف")
                                                 item.optBoolean("localPending", false) -> "نتيجة محلية بانتظار التحقق والمزامنة"
@@ -2678,9 +2718,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 "لم يعثر Android على تطبيق أو متصفح لفتح رابط المنتج."
                                                         }
                                                     },
-                                                    modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 42.dp),
+                                                    modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = if (offersGridColumns == 4) 28.dp else 42.dp),
                                                     contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
-                                                ) { Text("فتح المنتج", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
+                                                ) { Text(if (offersGridColumns == 4) "↗" else "فتح المنتج", style = MaterialTheme.typography.labelSmall.copy(fontSize = if (offersGridColumns == 4) 11.sp else 10.sp), maxLines = 1, softWrap = false) }
                                                 TextButton(onClick = {
                                                     scope.launch {
                                                         if (listingKey.isBlank() || deviceToken.isNullOrBlank() || serverBase.isBlank()) {
@@ -2694,7 +2734,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     }
                                                 }, modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 42.dp),
                                                     contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
-                                                ) { Text("سجل الأسعار", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
+                                                ) { Text(if (offersGridColumns == 4) "▤" else "سجل الأسعار", style = MaterialTheme.typography.labelSmall.copy(fontSize = if (offersGridColumns == 4) 11.sp else 10.sp), maxLines = 1, softWrap = false) }
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                                                 if (listingKey.isNotBlank() && !deviceToken.isNullOrBlank() && !serverBase.isBlank()) {
@@ -2718,7 +2758,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     }, modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 46.dp),
                                                         contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
                                                     ) {
-                                                        Text(if (item.optBoolean("favorite", false)) "إزالة المفضلة" else "إضافة للمفضلة",
+                                                        Text(if (offersGridColumns == 4) { if (item.optBoolean("favorite", false)) "♥" else "♡" } else if (item.optBoolean("favorite", false)) "إزالة المفضلة" else "إضافة للمفضلة",
                                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                                                     }
@@ -2746,7 +2786,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     }, modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 46.dp),
                                                         contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
                                                     ) {
-                                                        Text(if (personalProductsMode == "archived") "استعادة" else "إزالة إلى الأرشيف",
+                                                        Text(if (offersGridColumns == 4) { if (personalProductsMode == "archived") "↩" else "▣" } else if (personalProductsMode == "archived") "استعادة" else "إزالة إلى الأرشيف",
                                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                                                     }
@@ -2775,7 +2815,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                         }
                                                     }
                                                 }, modifier = Modifier.fillMaxWidth()) {
-                                                    Text(if (item.optBoolean("alertsEnabled", true)) "إيقاف تنبيه هذا المنتج" else "تفعيل تنبيه هذا المنتج", style = MaterialTheme.typography.labelSmall)
+                                                    Text(
+                                                        if (offersGridColumns == 4) { if (item.optBoolean("alertsEnabled", true)) "🔔" else "🔕" }
+                                                        else if (item.optBoolean("alertsEnabled", true)) "إيقاف تنبيه هذا المنتج" else "تفعيل تنبيه هذا المنتج",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = if (offersGridColumns == 4) 10.sp else 12.sp)
+                                                    )
                                                 }
                                             }
                                         }
@@ -3451,6 +3495,40 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
                                     maxLines = 1
                                 )
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 24.dp),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box {
+                                    OutlinedButton(
+                                        onClick = { offersLayoutMenuExpanded = true },
+                                        modifier = Modifier.height(25.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF243B57), contentColor = Color(0xFFDBEAFE)),
+                                        shape = RoundedCornerShape(7.dp)
+                                    ) {
+                                        Text("▦ طريقة العرض · ${if (offersGridColumns == 4) "4 منتجات" else if (offersGridColumns == 2) "منتجان" else "قائمة"}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp), maxLines = 1)
+                                    }
+                                    DropdownMenu(expanded = offersLayoutMenuExpanded, onDismissRequest = { offersLayoutMenuExpanded = false }) {
+                                        listOf(1 to "☰ منتج واحد · قائمة", 2 to "▦ منتجان بجانب بعض", 4 to "▦▦ أربعة منتجات بجانب بعض").forEach { (columns, label) ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text((if (offersGridColumns == columns) "✓  " else "") + label,
+                                                        color = if (offersGridColumns == columns) Color(0xFF60A5FA) else Color.White,
+                                                        style = MaterialTheme.typography.bodySmall)
+                                                },
+                                                onClick = {
+                                                    offersGridColumns = columns
+                                                    offersUiPrefs.edit().putInt("grid_columns", columns).apply()
+                                                    offersLayoutMenuExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
