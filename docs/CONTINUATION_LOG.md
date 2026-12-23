@@ -534,3 +534,6 @@
 - تم تسجيل مفاتيح `KEY_LAST_STARTED_AT` و`KEY_NEXT_RUN_AT` وتحديثهما عند بدء دورة البحث وتغيير الفاصل/التفعيل/اكتمال الفحص.
 - أضيف مستقبل تحكم واختبارات وحدة لنص الإشعار المختصر وأسماء زر البدء/الإيقاف، وعقود تحقق static تغطي بقاء الإشعار، التوسيع، العدادات، الإجراء، الاستعادة بعد الإقلاع، واستخدام Worker دوري دون foreground service.
 - الإصدار المستهدف: `0.2.26`, versionCode `28`. يلزم استكمال GitHub Actions وبناء APK والتحقق من التوقيع. لم يُنفذ اختبار هاتف فعلي بعد؛ يلزم اختبار الشاشة المغلقة والتأكد من إشعار درج النظام على الجهاز.
+- النتيجة النهائية لـ GitHub Actions: Run `51344542918` (#677) = success لجميع الوظائف: Source and contract verification، Android debug APK build، Source and Cloudflare server packages. خطوة Android نجحت في `Build debug APK` و`Verify APK package metadata and signature` و`Generate APK checksum` و`Upload debug APK`.
+- APK artifact ID: `17666733889`; الملف المستخرج `Trend2-Next-0.2.26-debug.apk`، حجمه `20,182,655` بايت. SHA-256: `8c678a948ee16b6bc404a4b58b1a681475935c5679c369ce3180682a7f7bb5f7`، وتم مطابقة ملف `.sha256` المستخرج مع بصمة الملف.
+- قبول الجهاز الفعلي (ظهور الإشعار، زر Start/Stop من درج الإشعارات، تشغيل الشاشة المغلقة) ما زال مطلوبًا من المستخدم؛ CI لا يحاكي هاتفه. ملف APK Debug-signed؛ يجب تجربة التحديث فوق النسخة الموجودة أولًا وعدم حذف بياناتها عند تعارض التوقيع.
