@@ -105,10 +105,16 @@ internal class BackgroundSearchWorker(
         } catch (cancelled: CancellationException) {
             if (!BackgroundSearchScheduler.isEnabled(app)) {
                 BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_DISABLED, null)
-            } else {
-                BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_FAILED, "BACKGROUND_SCAN_CANCELLED_BY_ANDROID")
+                throw cancelled
             }
-            throw cancelled
+            if (isStopped) {
+                BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_FAILED, "BACKGROUND_SCAN_STOPPED_BY_ANDROID")
+                throw cancelled
+            }
+            // A scanner watchdog timeout is retryable; an explicit WorkManager stop is not.
+            BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_FAILED, "BACKGROUND_SCAN_TIMEOUT")
+            reportStatus()
+            Result.retry()
         } catch (error: Exception) {
             val message = (error.message ?: error.javaClass.simpleName).take(400)
             val protected = message.contains("403") || message.contains("429") || message.contains("CAPTCHA", true) || message.contains("CHALLENGE", true)
