@@ -111,6 +111,7 @@ internal object BackgroundSearchStatusNotification {
     fun diagnostics(context: Context): String {
         val app = context.applicationContext
         refresh(app, force = true)
+        Trend2NewProductNotifications.flushPending(app)
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val appEnabled = NotificationManagerCompat.from(app).areNotificationsEnabled()
         val runtimePermission = if (Build.VERSION.SDK_INT >= 33) {
