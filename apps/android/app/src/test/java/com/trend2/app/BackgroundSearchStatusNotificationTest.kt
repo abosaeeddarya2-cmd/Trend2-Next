@@ -7,9 +7,9 @@ import org.junit.Test
 
 class BackgroundSearchStatusNotificationTest {
     @Test
-    fun compactNotificationShowsScannedMatchedNewAndClockOnlyNextRun() {
+    fun compactNotificationShowsCountersAndNextRunOnReadableLines() {
         assertEquals(
-            "فحص 328 • مطابقة 314 • جديدة 9 • التالي 17:24",
+            "فحص 328 • مطابقة 314 • جديد 9\nالتالي 17:24",
             BackgroundSearchNotificationText.compact(328, 314, 9, "17:24")
         )
     }
@@ -17,16 +17,36 @@ class BackgroundSearchStatusNotificationTest {
     @Test
     fun compactNotificationNeverShowsNegativeCounters() {
         assertEquals(
-            "فحص 0 • مطابقة 0 • جديدة 4 • التالي غير مجدول",
+            "فحص 0 • مطابقة 0 • جديد 4\nالتالي غير مجدول",
             BackgroundSearchNotificationText.compact(-1, -9, 4, "غير مجدول")
         )
     }
 
     @Test
-    fun notificationActionsIncludeManualStartAndExplicitStop() {
+    fun notificationActionsUseShortLabelsThatFitTheButtons() {
         assertEquals("ابدأ الآن", BackgroundSearchNotificationText.START_COMPACT)
-        assertEquals("بدء فحص كامل الآن", BackgroundSearchNotificationText.START_EXPANDED)
-        assertEquals("إيقاف البحث", BackgroundSearchNotificationText.STOP)
+        assertEquals("ابدأ الآن", BackgroundSearchNotificationText.START_EXPANDED)
+        assertEquals("إيقاف", BackgroundSearchNotificationText.STOP_COMPACT)
+        assertEquals("إيقاف", BackgroundSearchNotificationText.STOP_EXPANDED)
+    }
+
+    @Test
+    fun backgroundWorkerUsesTemporaryForegroundNotificationButManualScanKeepsStatusNotification() {
+        assertTrue(
+            BackgroundSearchNotificationPolicy.useForegroundNotification(
+                BackgroundSearchScheduler.STATE_RUNNING, 5_000L, 1_000L
+            )
+        )
+        assertFalse(
+            BackgroundSearchNotificationPolicy.useForegroundNotification(
+                BackgroundSearchScheduler.STATE_RUNNING, 999L, 1_000L
+            )
+        )
+        assertFalse(
+            BackgroundSearchNotificationPolicy.useForegroundNotification(
+                BackgroundSearchScheduler.STATE_MANUAL_RUNNING, 5_000L, 1_000L
+            )
+        )
     }
 }
 
