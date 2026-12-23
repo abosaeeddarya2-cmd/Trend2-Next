@@ -121,7 +121,6 @@ internal object BackgroundSearchStatusNotification {
             .takeIf { it > 0L }
             ?: if (enabled) lastRunAt + BackgroundSearchScheduler.intervalMinutes(app) * 60_000L else 0L
         val nextLabel = when {
-            running || continuing -> "بعد اكتمال الرابط"
             !enabled -> "غير مجدول"
             blockedUntil > now -> formatTime(blockedUntil)
             nextRunAt > now -> formatTime(nextRunAt)
@@ -138,17 +137,17 @@ internal object BackgroundSearchStatusNotification {
             else -> "مفعّل وينتظر الموعد"
         }
         val title = "Trend2 · $stateLabel"
-        val summary = BackgroundSearchNotificationText.compact(scanned, matched, newFirstSeen, nextLabel)
+        val summary = BackgroundSearchNotificationText.metrics(scanned, matched, newFirstSeen, stored)
+        val footer = BackgroundSearchNotificationText.footer(nextLabel, pendingAlerts)
         val lastRunLabel = if (lastRunAt > 0L) formatTime(lastRunAt) else "لم يبدأ بعد"
+        val lastUrl = prefs.getString(BackgroundSearchScheduler.KEY_LAST_URL, null).orEmpty()
         val error = prefs.getString(BackgroundSearchScheduler.KEY_LAST_ERROR, null).orEmpty()
         val details = buildString {
             append("مستخرجة: ").append(extracted)
-            append(" • محفوظة: ").append(stored)
-            if (pendingAlerts > 0) append(" • تنبيهات معلقة: ").append(pendingAlerts)
-            append("\nآخر بحث: ").append(lastRunLabel)
-            append(" • التالي: ").append(nextLabel)
+            append(" • آخر بحث: ").append(lastRunLabel)
+            if (lastUrl.isNotBlank()) append("\nالرابط: ").append(lastUrl.take(90))
             if (error.isNotBlank() && (state == BackgroundSearchScheduler.STATE_FAILED || blockedUntil > now)) {
-                append("\nالتفاصيل: ").append(error.take(120))
+                append("\nالتفاصيل: ").append(error.take(100))
             }
         }
 
@@ -161,8 +160,10 @@ internal object BackgroundSearchStatusNotification {
         val stopIntent = actionPendingIntent(app, BackgroundSearchControlReceiver.ACTION_STOP_SEARCH, STOP_REQUEST_CODE)
 
         val compact = RemoteViews(app.packageName, R.layout.trend2_notification_compact).apply {
+            setImageViewResource(R.id.trend2_notification_icon, R.mipmap.ic_launcher)
             setTextViewText(R.id.trend2_notification_title, title)
             setTextViewText(R.id.trend2_notification_summary, summary)
+            setTextViewText(R.id.trend2_notification_footer, footer)
             setTextViewText(R.id.trend2_notification_start, BackgroundSearchNotificationText.START_COMPACT)
             setTextViewText(R.id.trend2_notification_stop, BackgroundSearchNotificationText.STOP_COMPACT)
             setOnClickPendingIntent(R.id.trend2_notification_start, startIntent)
@@ -170,8 +171,10 @@ internal object BackgroundSearchStatusNotification {
             setViewVisibility(R.id.trend2_notification_stop, android.view.View.VISIBLE)
         }
         val expanded = RemoteViews(app.packageName, R.layout.trend2_notification_expanded).apply {
+            setImageViewResource(R.id.trend2_notification_icon, R.mipmap.ic_launcher)
             setTextViewText(R.id.trend2_notification_title, title)
             setTextViewText(R.id.trend2_notification_summary, summary)
+            setTextViewText(R.id.trend2_notification_footer, footer)
             setTextViewText(R.id.trend2_notification_details, details)
             setTextViewText(R.id.trend2_notification_start, BackgroundSearchNotificationText.START_EXPANDED)
             setTextViewText(R.id.trend2_notification_stop, BackgroundSearchNotificationText.STOP_EXPANDED)
@@ -230,8 +233,12 @@ internal object BackgroundSearchNotificationText {
     const val STOP_COMPACT = "إيقاف"
     const val STOP_EXPANDED = "إيقاف"
 
-    fun compact(scanned: Int, matched: Int, newProducts: Int, nextRun: String): String =
-        "فحص ${scanned.coerceAtLeast(0)} • مطابقة ${matched.coerceAtLeast(0)} • جديد ${newProducts.coerceAtLeast(0)}\nالتالي $nextRun"
+    fun metrics(scanned: Int, matched: Int, newProducts: Int, stored: Int): String =
+        "مفحوصة ${scanned.coerceAtLeast(0)} • مطابقة ${matched.coerceAtLeast(0)}\\n" +
+            "جديدة ${newProducts.coerceAtLeast(0)} • محفوظة ${stored.coerceAtLeast(0)}"
+
+    fun footer(nextRun: String, pendingAlerts: Int): String =
+        "البحث القادم $nextRun • تنبيهات ${pendingAlerts.coerceAtLeast(0)}"
 }
 
 internal object BackgroundSearchNotificationPolicy {
