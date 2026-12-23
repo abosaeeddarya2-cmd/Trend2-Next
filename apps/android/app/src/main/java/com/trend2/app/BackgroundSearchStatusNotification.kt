@@ -140,16 +140,15 @@ internal object BackgroundSearchStatusNotification {
         val title = "Trend2 · $stateLabel"
         val summary = BackgroundSearchNotificationText.compact(scanned, matched, newFirstSeen, nextLabel)
         val lastRunLabel = if (lastRunAt > 0L) formatTime(lastRunAt) else "لم يبدأ بعد"
-        val lastUrl = prefs.getString(BackgroundSearchScheduler.KEY_LAST_URL, null).orEmpty()
         val error = prefs.getString(BackgroundSearchScheduler.KEY_LAST_ERROR, null).orEmpty()
         val details = buildString {
             append("مستخرجة: ").append(extracted)
             append(" • محفوظة: ").append(stored)
             if (pendingAlerts > 0) append(" • تنبيهات معلقة: ").append(pendingAlerts)
-            append("\\nآخر بحث: ").append(lastRunLabel)
+            append("\nآخر بحث: ").append(lastRunLabel)
             append(" • التالي: ").append(nextLabel)
             if (error.isNotBlank() && (state == BackgroundSearchScheduler.STATE_FAILED || blockedUntil > now)) {
-                append("\\nالتفاصيل: ").append(error.take(120))
+                append("\nالتفاصيل: ").append(error.take(120))
             }
         }
 
@@ -232,7 +231,7 @@ internal object BackgroundSearchNotificationText {
     const val STOP_EXPANDED = "إيقاف"
 
     fun compact(scanned: Int, matched: Int, newProducts: Int, nextRun: String): String =
-        "فحص ${scanned.coerceAtLeast(0)} • مطابقة ${matched.coerceAtLeast(0)} • جديد ${newProducts.coerceAtLeast(0)}\\nالتالي $nextRun"
+        "فحص ${scanned.coerceAtLeast(0)} • مطابقة ${matched.coerceAtLeast(0)} • جديد ${newProducts.coerceAtLeast(0)}\nالتالي $nextRun"
 }
 
 internal object BackgroundSearchNotificationPolicy {
