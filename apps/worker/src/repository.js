@@ -311,9 +311,15 @@ export class D1StoreRepository {
 
   async claimDeviceBackgroundCommand(deviceId) {
     const now = nowIso();
+    const reclaimBefore = new Date(Date.now() - 10 * 60 * 1000).toISOString();
     await this.db.prepare(`UPDATE device_background_commands SET status='expired',finished_at=?
       WHERE device_id=? AND status IN ('pending','claimed') AND expires_at<=?`)
       .bind(now,deviceId,now).run();
+    // A worker that died after claiming must not strand the command for its full seven-day expiry.
+    // Requeued actions are idempotent; "run_now" is deduplicated by unique WorkManager work.
+    await this.db.prepare(`UPDATE device_background_commands SET status='pending',claimed_at=NULL
+      WHERE device_id=? AND status='claimed' AND claimed_at<=? AND expires_at>?`)
+      .bind(deviceId,reclaimBefore,now).run();
     return await this.db.prepare(`UPDATE device_background_commands SET status='claimed',claimed_at=?
       WHERE command_id=(SELECT command_id FROM device_background_commands
         WHERE device_id=? AND status='pending' AND expires_at>?
