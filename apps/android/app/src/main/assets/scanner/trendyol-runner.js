@@ -726,7 +726,7 @@
       localStorage.setItem(state.checkpointStorageKey, JSON.stringify({
         version:3, sessionId:state.sessionId, startedAt:state.sessionStartedAt,
         scrollY:Math.max(0,Math.floor(window.scrollY || window.pageYOffset || 0)),
-        completed:Array.from(state.completed).slice(-5000),
+        completed:Array.from(state.durableCompleted || state.completed).slice(-5000),
         ignored:Array.from(state.ignored).slice(-2000),
         scanned:state.scanned, attempted:state.attempted, extracted:state.extracted,
         thresholdMatched:state.thresholdMatched, belowThreshold:state.belowThreshold,
@@ -805,6 +805,13 @@
     try {
       var outcome = await sendBatch(batch,state);
       buffer.splice(0,batch.length);
+      if (!state.durableCompleted) state.durableCompleted = new Set();
+      batch.forEach(function (item) {
+        var durableId = String(item && item.listingId || '');
+        if (durableId) state.durableCompleted.add(durableId);
+      });
+      state.checkpointDirty += batch.length;
+      persistScanCheckpoint(state,true);
       state.stored += Number(outcome.stored || 0);
       state.serverStored += Number(outcome.serverStored || 0);
       state.qualified += Number(outcome.qualified || 0);
@@ -1185,6 +1192,7 @@
       thresholdMatched:checkpointNumber('thresholdMatched'),belowThreshold:checkpointNumber('belowThreshold'),
       discountUnknownFiltered:checkpointNumber('discountUnknownFiltered'),
       discovered:new Set(),discoveredAt:new Map(),
+      durableCompleted:new Set(checkpointRaw && Array.isArray(checkpointRaw.completed) ? checkpointRaw.completed : []),
       completed:new Set(checkpointRaw && Array.isArray(checkpointRaw.completed) ? checkpointRaw.completed : []),
       ignored:new Set(checkpointRaw && Array.isArray(checkpointRaw.ignored) ? checkpointRaw.ignored : []),
       anchorById:new Map(),knownAnchors:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),
