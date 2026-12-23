@@ -1,3 +1,4 @@
+# Notification rendering assertions cover both the collapsed 48dp layout and expanded metrics/actions.
 # Notification delivery and rendering guards must remain independent of scanner contracts.
 # Regression guards for supported Compose previews and Android 12+ notification bounds.
 #!/usr/bin/env python3
