@@ -1,28 +1,47 @@
 package com.trend2.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackgroundSearchStatusNotificationTest {
     @Test
-    fun compactNotificationShowsScannedMatchedStoredAndNextRun() {
+    fun compactNotificationShowsScannedMatchedNewAndClockOnlyNextRun() {
         assertEquals(
-            "فحص: 123 • نتائج: 17 • حفظ: 12 • التالي: 14:45",
-            BackgroundSearchNotificationText.compact(123, 17, 12, "14:45")
+            "فحص 328 • مطابقة 314 • جديدة 9 • التالي 17:24",
+            BackgroundSearchNotificationText.compact(328, 314, 9, "17:24")
         )
     }
 
     @Test
     fun compactNotificationNeverShowsNegativeCounters() {
         assertEquals(
-            "فحص: 0 • نتائج: 0 • حفظ: 4 • التالي: غير مجدول",
+            "فحص 0 • مطابقة 0 • جديدة 4 • التالي غير مجدول",
             BackgroundSearchNotificationText.compact(-1, -9, 4, "غير مجدول")
         )
     }
 
     @Test
-    fun notificationActionChangesBetweenStartAndStop() {
+    fun notificationActionsIncludeManualStartAndExplicitStop() {
         assertEquals("إيقاف البحث", BackgroundSearchNotificationText.toggleAction(true))
         assertEquals("بدء البحث", BackgroundSearchNotificationText.toggleAction(false))
+    }
+}
+
+class BackgroundSearchSessionPolicyTest {
+    @Test
+    fun timeAndScrollBudgetsArePartialNotCompletedLinks() {
+        assertFalse(BackgroundScanSessionPolicy.isPageComplete("TIME_BUDGET_REACHED"))
+        assertFalse(BackgroundScanSessionPolicy.isPageComplete("SCROLL_BUDGET_REACHED"))
+        assertTrue(BackgroundScanSessionPolicy.needsContinuation("TIME_BUDGET_REACHED"))
+        assertTrue(BackgroundScanSessionPolicy.needsContinuation("SCROLL_BUDGET_REACHED"))
+    }
+
+    @Test
+    fun onlyExplicitPageEndCompletesTheSavedLink() {
+        assertTrue(BackgroundScanSessionPolicy.isPageComplete("PAGE_END_CONFIRMED"))
+        assertFalse(BackgroundScanSessionPolicy.isPageComplete("PRODUCT_LIST_NOT_READY"))
+        assertFalse(BackgroundScanSessionPolicy.isPageComplete("BATCH_UPLOAD_FAILED"))
     }
 }
