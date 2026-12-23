@@ -171,7 +171,7 @@ internal class BackgroundSearchWorker(
             .put("backgroundIntervalMinutes", BackgroundSearchScheduler.intervalMinutes(app))
             .put("speedLevel", settings.optInt("speedLevel", 6).coerceIn(1, 10))
             .put("maxScrollSteps", 120)
-            .put("maxDurationMs", 180_000)
+            .put("maxDurationMs", 150_000)
             .put("initialContentGraceMs", 18_000)
             .put("minimumDiscountPercent", threshold)
             .put("applyDiscountThreshold", settings.optString("monitorMode", "advertised_discount") == "advertised_discount")
@@ -310,7 +310,7 @@ internal class BackgroundSearchWorker(
                 }
             }
             if (!accepted) done.complete(JSONObject().put("reason", "BACKGROUND_MAIN_THREAD_UNAVAILABLE"))
-            return withTimeout(240_000L) { done.await() }
+            return withTimeout(180_000L) { done.await() }
         } finally {
             bridgeScope.cancel()
             withContext(NonCancellable + Dispatchers.Main.immediate) {
