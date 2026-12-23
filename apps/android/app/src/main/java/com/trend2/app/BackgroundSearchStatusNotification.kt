@@ -165,7 +165,7 @@ internal object BackgroundSearchStatusNotification {
             setTextViewText(R.id.trend2_notification_stop, BackgroundSearchNotificationText.STOP)
             setOnClickPendingIntent(R.id.trend2_notification_start, startIntent)
             setOnClickPendingIntent(R.id.trend2_notification_stop, stopIntent)
-            setViewVisibility(R.id.trend2_notification_stop, if (enabled) android.view.View.VISIBLE else android.view.View.GONE)
+            setViewVisibility(R.id.trend2_notification_stop, android.view.View.VISIBLE)
         }
         val expanded = RemoteViews(app.packageName, R.layout.trend2_notification_expanded).apply {
             setTextViewText(R.id.trend2_notification_title, title)
@@ -175,7 +175,7 @@ internal object BackgroundSearchStatusNotification {
             setTextViewText(R.id.trend2_notification_stop, BackgroundSearchNotificationText.STOP)
             setOnClickPendingIntent(R.id.trend2_notification_start, startIntent)
             setOnClickPendingIntent(R.id.trend2_notification_stop, stopIntent)
-            setViewVisibility(R.id.trend2_notification_stop, if (enabled) android.view.View.VISIBLE else android.view.View.GONE)
+            setViewVisibility(R.id.trend2_notification_stop, android.view.View.VISIBLE)
         }
 
         return NotificationCompat.Builder(app, CHANNEL_ID)
