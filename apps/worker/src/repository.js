@@ -348,7 +348,7 @@ export class D1StoreRepository {
     const now = nowIso();
     const row = await this.db.prepare(`UPDATE devices SET
       background_enabled=?,background_interval_minutes=?,background_state=?,
-      background_last_run_at=CASE WHEN ? IN ('running','completed','failed','waiting_for_approved_source') THEN ? ELSE background_last_run_at END,
+      background_last_run_at=CASE WHEN ? IN ('running','completed','failed') THEN ? ELSE background_last_run_at END,
       background_last_error=?,last_seen_at=?
       WHERE device_id=? AND owner_telegram_id=? AND status='active' AND expires_at>?
       RETURNING device_id,device_name,background_enabled,background_interval_minutes,background_state,
