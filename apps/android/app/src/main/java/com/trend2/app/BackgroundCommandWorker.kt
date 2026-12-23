@@ -20,14 +20,18 @@ internal class BackgroundCommandWorker(
         if (base.isBlank() || token.isNullOrBlank()) return@withContext Result.success()
 
         try {
-            val response = apiRequest(
-                base,
-                "/api/v1/device/background/commands",
-                "GET",
-                token
-            )
-            val command = response.optJSONObject("command")
-            if (command != null) processCommand(base, token, command)
+            var processed = 0
+            while (!isStopped && processed < MAX_COMMANDS_PER_RUN) {
+                val response = apiRequest(
+                    base,
+                    "/api/v1/device/background/commands",
+                    "GET",
+                    token
+                )
+                val command = response.optJSONObject("command") ?: break
+                processCommand(base, token, command)
+                processed += 1
+            }
             BackgroundSearchScheduler.updateState(
                 applicationContext,
                 BackgroundSearchScheduler.lastState(applicationContext),
@@ -45,6 +49,10 @@ internal class BackgroundCommandWorker(
                 Result.retry()
             }
         }
+    }
+
+    companion object {
+        private const val MAX_COMMANDS_PER_RUN = 10
     }
 
     private suspend fun processCommand(base: String, token: String, command: JSONObject) {
