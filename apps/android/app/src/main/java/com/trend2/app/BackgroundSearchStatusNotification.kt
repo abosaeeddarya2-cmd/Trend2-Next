@@ -1,0 +1,183 @@
+package com.trend2.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Small, silent, ongoing status notification for WorkManager-owned background search.
+ * It remains visible between scheduled runs and expands to show detailed progress.
+ * The scheduled worker is deliberately deferrable work, not a dataSync foreground service.
+ */
+internal object BackgroundSearchStatusNotification {
+    const val CHANNEL_ID = "trend2_background_status_v1"
+    const val STATUS_NOTIFICATION_ID = 23020
+    const val ACTION_REQUEST_CODE = 23022
+    private const val STATUS_LAST_UPDATE_KEY = "status_notification_updated_at"
+    private const val REFRESH_THROTTLE_MS = 1_800L
+
+    fun refresh(context: Context, force: Boolean = false) {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(BackgroundSearchScheduler.PREFS, Context.MODE_PRIVATE)
+        val enabled = BackgroundSearchScheduler.isEnabled(app)
+        var state = BackgroundSearchScheduler.lastState(app)
+        val now = System.currentTimeMillis()
+        val leaseUntil = prefs.getLong(BackgroundSearchScheduler.KEY_RUN_LEASE_UNTIL, 0L)
+
+        // Recover a stale RUNNING label if the worker process was killed before cleanup.
+        if (state == BackgroundSearchScheduler.STATE_RUNNING && leaseUntil <= now) {
+            state = if (enabled) BackgroundSearchScheduler.STATE_SCHEDULED else BackgroundSearchScheduler.STATE_DISABLED
+            prefs.edit().putString(BackgroundSearchScheduler.KEY_STATE, state).apply()
+        }
+
+        if (!NotificationManagerCompat.from(app).areNotificationsEnabled()) return
+        val lastPosted = prefs.getLong(STATUS_LAST_UPDATE_KEY, 0L)
+        if (!force && now - lastPosted < REFRESH_THROTTLE_MS) return
+        try {
+            ensureChannel(app)
+            NotificationManagerCompat.from(app).notify(
+                STATUS_NOTIFICATION_ID,
+                build(app)
+            )
+            prefs.edit().putLong(STATUS_LAST_UPDATE_KEY, now).apply()
+        } catch (_: SecurityException) {
+            // Android 13+ can deny notification drawer access independently of WorkManager.
+        } catch (_: RuntimeException) {
+            // A notification failure must never fail the background search worker.
+        }
+    }
+
+    fun cancel(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context.applicationContext).cancel(STATUS_NOTIFICATION_ID)
+        }
+    }
+
+    private fun build(context: Context): Notification {
+        ensureChannel(context)
+        val prefs = context.getSharedPreferences(BackgroundSearchScheduler.PREFS, Context.MODE_PRIVATE)
+        val enabled = BackgroundSearchScheduler.isEnabled(context)
+        val state = BackgroundSearchScheduler.lastState(context)
+        val now = System.currentTimeMillis()
+        val running = state == BackgroundSearchScheduler.STATE_RUNNING &&
+            prefs.getLong(BackgroundSearchScheduler.KEY_RUN_LEASE_UNTIL, 0L) > now
+        val progressJson = prefs.getString(
+            if (running) BackgroundSearchScheduler.KEY_PROGRESS else BackgroundSearchScheduler.KEY_LAST_RESULT,
+            null
+        )
+        val counts = runCatching { JSONObject(progressJson ?: "{}") }.getOrDefault(JSONObject())
+        val scanned = counts.optInt("scanned", 0).coerceAtLeast(0)
+        val matched = counts.optInt("thresholdMatched", counts.optInt("qualified", 0)).coerceAtLeast(0)
+        val stored = counts.optInt("stored", 0).coerceAtLeast(0)
+
+        val lastCompletedAt = prefs.getLong(BackgroundSearchScheduler.KEY_LAST_RUN_AT, 0L)
+        val lastStartedAt = prefs.getLong(BackgroundSearchScheduler.KEY_LAST_STARTED_AT, 0L)
+        val lastRunAt = if (running) lastStartedAt.takeIf { it > 0L } ?: lastCompletedAt
+            else lastCompletedAt.takeIf { it > 0L } ?: lastStartedAt
+        val blockedUntil = prefs.getLong(BackgroundSearchScheduler.KEY_CHALLENGE_BLOCKED_UNTIL, 0L)
+        val nextRunAt = prefs.getLong(BackgroundSearchScheduler.KEY_NEXT_RUN_AT, 0L)
+            .takeIf { it > 0L }
+            ?: if (enabled) lastRunAt + BackgroundSearchScheduler.intervalMinutes(context) * 60_000L else 0L
+        val lastRunLabel = if (lastRunAt > 0L) formatTime(lastRunAt) else "لم يبدأ بعد"
+        val nextRunLabel = when {
+            !enabled -> "غير مجدول"
+            blockedUntil > now -> "بعد انتهاء حماية الموقع: ${formatTime(blockedUntil)}"
+            nextRunAt > now -> formatTime(nextRunAt)
+            nextRunAt > 0L -> "مستحق الآن؛ قد يؤخره Android"
+            else -> "بعد ${BackgroundSearchScheduler.intervalMinutes(context)} دقيقة تقريبًا"
+        }
+        val stateLabel = when {
+            running -> "يبحث الآن"
+            !enabled -> "البحث متوقف"
+            blockedUntil > now -> "متوقف مؤقتًا بسبب حماية الموقع"
+            state == BackgroundSearchScheduler.STATE_FAILED -> "يحتاج إلى مراجعة"
+            else -> "مفعّل وينتظر الموعد"
+        }
+        val title = "Trend2 • ${stateLabel}"
+        val compact = BackgroundSearchNotificationText.compact(scanned, matched, stored, nextRunLabel)
+        val error = prefs.getString(BackgroundSearchScheduler.KEY_LAST_ERROR, null).orEmpty()
+        val lastUrl = prefs.getString(BackgroundSearchScheduler.KEY_LAST_URL, null).orEmpty()
+        val detail = buildString {
+            append("الحالة: ").append(stateLabel)
+            append("\nآخر بحث: ").append(lastRunLabel)
+            append("\nالمنتجات المفحوصة: ").append(scanned)
+            append("\nالنتائج المطابقة: ").append(matched)
+            append("\nالمنتجات المحفوظة محليًا: ").append(stored)
+            append("\nالبحث القادم المتوقع: ").append(nextRunLabel)
+            if (lastUrl.isNotBlank()) append("\nآخر رابط: ").append(lastUrl.take(120))
+            if (error.isNotBlank() && (state == BackgroundSearchScheduler.STATE_FAILED || blockedUntil > now)) {
+                append("\nالتفاصيل: ").append(error.take(180))
+            }
+            append("\nقد يؤخر Android موعد التنفيذ بسبب توفير الطاقة أو عدم توفر الإنترنت.")
+        }
+
+        val openIntent = PendingIntent.getActivity(
+            context,
+            STATUS_NOTIFICATION_ID,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val toggleIntent = PendingIntent.getBroadcast(
+            context,
+            ACTION_REQUEST_CODE,
+            Intent(context, BackgroundSearchControlReceiver::class.java)
+                .setAction(BackgroundSearchControlReceiver.ACTION_TOGGLE_SEARCH)
+                .setPackage(context.packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val actionLabel = BackgroundSearchNotificationText.toggleAction(enabled)
+        val actionIcon = if (enabled) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+
+        return NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+            .setContentTitle(title)
+            .setContentText(compact)
+            .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(title).bigText(detail))
+            .setContentIntent(openIntent)
+            .addAction(actionIcon, actionLabel, toggleIntent)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    private fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "حالة البحث في Trend2", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "إشعار صغير وصامت يعرض حالة البحث وآخر النتائج وموعد البحث المتوقع."
+                    setShowBadge(false)
+                    enableVibration(false)
+                    setSound(null, null)
+                }
+            )
+        }
+    }
+
+    private fun formatTime(timestamp: Long): String =
+        SimpleDateFormat("dd/MM HH:mm", Locale("ar")).format(Date(timestamp))
+}
+
+internal object BackgroundSearchNotificationText {
+    fun compact(scanned: Int, matched: Int, stored: Int, nextRun: String): String =
+        "فحص: ${scanned.coerceAtLeast(0)} • نتائج: ${matched.coerceAtLeast(0)} • حفظ: ${stored.coerceAtLeast(0)} • التالي: $nextRun"
+
+    fun toggleAction(enabled: Boolean): String = if (enabled) "إيقاف البحث" else "بدء البحث"
+}

@@ -274,6 +274,103 @@ export class D1StoreRepository {
     return (result.results ?? []).map(row => ({ ...row, diagnostics: parse(row.diagnostics_json, {}) }));
   }
 
+  async enqueueDeviceBackgroundCommand(ownerTelegramId, action, intervalMinutes = null) {
+    const allowed = new Set(['enable','disable','run_now','set_interval']);
+    if (!allowed.has(action)) return { ok: false, error: 'BACKGROUND_COMMAND_INVALID' };
+    if (action === 'set_interval') {
+      const minutes = Number(intervalMinutes);
+      if (![15,30,60].includes(minutes)) return { ok: false, error: 'BACKGROUND_INTERVAL_INVALID' };
+      intervalMinutes = minutes;
+    } else {
+      intervalMinutes = null;
+    }
+    const now = nowIso();
+    const device = await this.db.prepare(`SELECT device_id,device_name FROM devices
+      WHERE owner_telegram_id=? AND status='active' AND expires_at>?
+      ORDER BY COALESCE(last_seen_at,created_at) DESC LIMIT 1`)
+      .bind(String(ownerTelegramId),now).first();
+    if (!device) return { ok: false, error: 'DEVICE_NOT_PAIRED' };
+
+    await this.db.prepare(`UPDATE device_background_commands SET status='expired',finished_at=?
+      WHERE device_id=? AND status IN ('pending','claimed') AND expires_at<=?`)
+      .bind(now,device.device_id,now).run();
+    const backlog = await this.db.prepare(`SELECT COUNT(*) AS n FROM device_background_commands
+      WHERE device_id=? AND status IN ('pending','claimed') AND expires_at>?`)
+      .bind(device.device_id,now).first();
+    if (Number(backlog?.n ?? 0) >= 20) return { ok: false, error: 'BACKGROUND_COMMAND_BACKLOG_FULL' };
+
+    const commandId = crypto.randomUUID();
+    // Background commands survive app closure and intermittent connectivity for seven days.
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    await this.db.prepare(`INSERT INTO device_background_commands
+      (command_id,device_id,owner_telegram_id,action,interval_minutes,status,created_at,expires_at)
+      VALUES(?,?,?,?,?,'pending',?,?)`)
+      .bind(commandId,device.device_id,String(ownerTelegramId),action,intervalMinutes,now,expiresAt).run();
+    return { ok: true, commandId, deviceId: device.device_id, deviceName: device.device_name, expiresAt };
+  }
+
+  async claimDeviceBackgroundCommand(deviceId) {
+    const now = nowIso();
+    const reclaimBefore = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    await this.db.prepare(`UPDATE device_background_commands SET status='expired',finished_at=?
+      WHERE device_id=? AND status IN ('pending','claimed') AND expires_at<=?`)
+      .bind(now,deviceId,now).run();
+    // A worker that died after claiming must not strand the command for its full seven-day expiry.
+    // Requeued actions are idempotent; "run_now" is deduplicated by unique WorkManager work.
+    await this.db.prepare(`UPDATE device_background_commands SET status='pending',claimed_at=NULL
+      WHERE device_id=? AND status='claimed' AND claimed_at<=? AND expires_at>?`)
+      .bind(deviceId,reclaimBefore,now).run();
+    return await this.db.prepare(`UPDATE device_background_commands SET status='claimed',claimed_at=?
+      WHERE command_id=(SELECT command_id FROM device_background_commands
+        WHERE device_id=? AND status='pending' AND expires_at>?
+        ORDER BY created_at ASC LIMIT 1)
+        AND device_id=? AND status='pending'
+      RETURNING command_id,action,interval_minutes,expires_at`)
+      .bind(now,deviceId,now,deviceId).first();
+  }
+
+  async acknowledgeDeviceBackgroundCommand(deviceId, commandId, status, details = {}) {
+    if (!['completed','rejected','failed'].includes(status)) {
+      return { ok: false, error: 'BACKGROUND_COMMAND_STATUS_INVALID' };
+    }
+    const safe = details && typeof details === 'object' && !Array.isArray(details) ? details : {};
+    const now = nowIso();
+    const row = await this.db.prepare(`UPDATE device_background_commands
+      SET status=?,finished_at=?,result_json=?
+      WHERE command_id=? AND device_id=? AND status='claimed' AND expires_at>?
+      RETURNING command_id,action,status`)
+      .bind(status,now,JSON.stringify(safe).slice(0,1500),commandId,deviceId,now).first();
+    return row ? { ok: true, command: row } : { ok: false, error: 'BACKGROUND_COMMAND_NOT_CLAIMED_OR_EXPIRED' };
+  }
+
+  async updateDeviceBackgroundStatus(deviceId, ownerTelegramId, input) {
+    const states = new Set(['disabled','scheduled','waiting_for_approved_source','running','completed','failed']);
+    const state = String(input?.state ?? '');
+    const enabled = input?.enabled === true;
+    const intervalMinutes = Number(input?.intervalMinutes ?? 30);
+    if (!states.has(state)) return { ok: false, error: 'BACKGROUND_STATE_INVALID' };
+    if (![15,30,60].includes(intervalMinutes)) return { ok: false, error: 'BACKGROUND_INTERVAL_INVALID' };
+    const lastError = input?.lastError == null ? null : String(input.lastError).slice(0,180);
+    const now = nowIso();
+    const row = await this.db.prepare(`UPDATE devices SET
+      background_enabled=?,background_interval_minutes=?,background_state=?,
+      background_last_run_at=CASE WHEN ? IN ('running','completed','failed') THEN ? ELSE background_last_run_at END,
+      background_last_error=?,last_seen_at=?
+      WHERE device_id=? AND owner_telegram_id=? AND status='active' AND expires_at>?
+      RETURNING device_id,device_name,background_enabled,background_interval_minutes,background_state,
+        background_last_run_at,background_last_error,last_seen_at`)
+      .bind(enabled ? 1 : 0,intervalMinutes,state,state,now,lastError,now,deviceId,String(ownerTelegramId),now).first();
+    return row ? { ok: true, status: row } : { ok: false, error: 'DEVICE_NOT_FOUND' };
+  }
+
+  async listDeviceBackgroundStatuses(ownerTelegramId) {
+    const result = await this.db.prepare(`SELECT device_id,device_name,status AS device_status,last_seen_at,
+      background_enabled,background_interval_minutes,background_state,background_last_run_at,background_last_error
+      FROM devices WHERE owner_telegram_id=? ORDER BY COALESCE(last_seen_at,created_at) DESC LIMIT 10`)
+      .bind(String(ownerTelegramId)).all();
+    return result.results ?? [];
+  }
+
   async getDevicePreferences(deviceId) {
     const row = await this.db.prepare(`SELECT d.device_id,d.owner_telegram_id,d.status,d.expires_at,
       p.revision,p.preferences_json,p.updated_at
@@ -860,7 +957,9 @@ export class D1StoreRepository {
 
 
   async getPersonalPriceHistory(ownerTelegramId, listingKey, { days = 180, limit = 500, cursor = null } = {}) {
-    const owned = await this.db.prepare('SELECT 1 AS owned FROM personal_listing_state WHERE owner_telegram_id=? AND listing_key=?')
+    const owned = await this.db.prepare(`SELECT l.price_basis FROM personal_listing_state ps
+      JOIN listings l ON l.listing_key=ps.listing_key
+      WHERE ps.owner_telegram_id=? AND ps.listing_key=?`)
       .bind(String(ownerTelegramId), listingKey).first();
     if (!owned) return null;
     const safeDays = Math.max(1, Math.min(3650, Math.floor(Number(days) || 180)));
@@ -888,7 +987,7 @@ export class D1StoreRepository {
     const rows = hasMore ? rawRows.slice(0, safeLimit) : rawRows;
     const history = rows.map((row) => ({
       observationId: row.observation_id, observedAt: row.observed_at, priceMinor: Number(row.price_minor),
-      currency: row.currency, confirmed: Boolean(row.confirmed),
+      currency: row.currency, confirmed: Boolean(row.confirmed), priceBasis: owned.price_basis ?? '',
       referencePriceMinor: row.reference_price_minor == null ? null : Number(row.reference_price_minor),
       advertisedDiscountPercent: row.advertised_discount_percent == null ? null : Number(row.advertised_discount_percent),
     }));

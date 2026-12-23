@@ -8,7 +8,7 @@ import kotlin.math.abs
  * the size used by the offers card before falling back to the original full-size asset.
  */
 internal object ProductImageSourcePolicy {
-    private const val TARGET_WIDTH = 640
+    private const val TARGET_WIDTH = 900
 
     fun normalize(raw: String?): String? {
         val value = raw?.trim().orEmpty()
@@ -26,6 +26,12 @@ internal object ProductImageSourcePolicy {
             parsed.userInfo != null || parsed.port != -1) return null
         val path = parsed.path.lowercase()
         if (path.startsWith("/sfweb") || path.startsWith("/sfx/") || path.startsWith("/checkout/")) return null
+        // Reject only explicit badge/banner assets. Product names can legitimately
+        // contain words such as logo, star, discount or campaign; those are not evidence
+        // that the image is decorative.
+        val assetName = (parsed.path + "?" + (parsed.query ?: "")).lowercase()
+        if (Regex("(?:product[-_]?badge|campaign[-_]?badge|promo(?:tion)?[-_]?badge|advantage[-_]?badge|avantajl[ıi][-_]?[uü]r[uü]n(?:[-_]?badge)?|campaign[-_]?banner|promo[-_]?banner)")
+                .containsMatchIn(assetName)) return null
         val productPath = path.contains("/mnresize/") || path.contains("/pim/") ||
             path.contains("/product/") || path.contains("/prod/") ||
             path.matches(Regex(".*\\.(?:jpe?g|png|webp|avif|gif)$"))

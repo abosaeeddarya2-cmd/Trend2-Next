@@ -5,10 +5,22 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.os.Build
 import android.util.LruCache
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
+import java.io.IOException
+import java.net.ConnectException
 import java.net.URL
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
+import java.util.Locale
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
 
 internal data class ProductImageLoadResult(
     val bitmap: Bitmap?,
@@ -17,12 +29,83 @@ internal data class ProductImageLoadResult(
     val attemptedSources: Int = 0
 )
 
+/**
+ * Return a positive power-of-two sample size without integer overflow.
+ *
+ * The old implementation doubled BitmapFactory.Options.inSampleSize in a loop and
+ * divided by it on every pass. A malformed/extreme image dimension could overflow the
+ * Int to zero, causing the ArithmeticException seen in 0.2.8 diagnostics.
+ */
+internal fun calculateSafeProductImageSampleSize(
+    width: Int,
+    height: Int,
+    targetMaxDimension: Int = 960,
+    maxPixels: Long = 900_000L
+): Int? {
+    if (width <= 0 || height <= 0 || targetMaxDimension <= 0 || maxPixels <= 0L) return null
+    val sourceWidth = width.toLong()
+    val sourceHeight = height.toLong()
+
+    fun ceilDiv(value: Long, divisor: Long): Long =
+        value / divisor + if (value % divisor == 0L) 0L else 1L
+
+    var sample = 1L
+    while (true) {
+        val sampledWidth = ceilDiv(sourceWidth, sample)
+        val sampledHeight = ceilDiv(sourceHeight, sample)
+        // Each value is <= Int.MAX_VALUE, so their product is safely within Long.
+        val sampledPixels = sampledWidth * sampledHeight
+        if (max(sampledWidth, sampledHeight) <= targetMaxDimension.toLong() &&
+            sampledPixels <= maxPixels
+        ) return sample.toInt()
+
+        // More than enough for any Android Bitmap dimension; fail closed rather than overflow.
+        if (sample >= (1L shl 30)) return null
+        sample *= 2L
+    }
+}
+
+/** Classifies the underlying failure without exposing image URLs or seller data. */
+internal fun classifyProductImageFailure(stage: String, error: Throwable): String {
+    var root = error
+    while (root.cause != null && root.cause !== root) root = root.cause!!
+    val kind = when (root) {
+        is UnknownHostException -> "DNS_UNAVAILABLE"
+        is java.net.SocketTimeoutException -> "TIMEOUT"
+        is SSLHandshakeException -> "TLS_HANDSHAKE"
+        is SSLException -> "TLS"
+        is ConnectException -> "CONNECTION"
+        is IOException -> "IO_" + root.javaClass.simpleName.uppercase(Locale.US)
+            .replace(Regex("[^A-Z0-9_]"), "").take(32)
+        else -> "OTHER_" + root.javaClass.simpleName.uppercase(Locale.US)
+            .replace(Regex("[^A-Z0-9_]"), "").take(32)
+    }
+    return if (stage.equals("DECODE", ignoreCase = true)) {
+        "DECODE_$kind"
+    } else {
+        "NETWORK_" + stage.uppercase(Locale.US) + "_" + kind
+    }
+}
+
 /** One guarded image loader shared by Compose cards, launcher widgets and notifications. */
 internal object Trend2ProductImages {
     private const val MAX_BYTES = 8 * 1024 * 1024
     private const val MAX_REDIRECTS = 5
-    private const val TARGET_MAX_DIMENSION = 640
-    private val cache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
+    private const val TARGET_MAX_DIMENSION = 960
+    private const val MAX_DECODED_PIXELS = 900_000L
+    private const val MAX_CONCURRENT_DOWNLOADS = 4
+    private val imageLoadPermits = Semaphore(MAX_CONCURRENT_DOWNLOADS, true)
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+    private val cache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
     }
 
@@ -34,20 +117,24 @@ internal object Trend2ProductImages {
     fun loadFirst(rawUrls: List<String>): Bitmap? = loadFirstWithDiagnostics(rawUrls).bitmap
 
     /**
-     * Attempts all safe image variants, preferring a resized candidate suitable for the
-     * half-width Android offers card. The diagnostic code is returned to the app log when
-     * every candidate fails; no image URLs or seller data are logged.
+     * Requests image variants with an Android-compatible HTTP client, bounded redirects,
+     * retries on recoverable connection failures, and safe failure classification.
      */
     fun loadFirstWithDiagnostics(rawUrls: List<String>): ProductImageLoadResult {
         val candidates = ProductImageSourcePolicy.prioritize(rawUrls)
         if (candidates.isEmpty()) return ProductImageLoadResult(null, "NO_VALID_IMAGE_URL", attemptedSources = 0)
-        var last = ProductImageLoadResult(null, "IMAGE_LOAD_FAILED")
-        for (candidate in candidates) {
-            val result = loadSingle(candidate)
-            if (result.bitmap != null) return result.copy(attemptedSources = candidates.indexOf(candidate) + 1)
-            last = result
+        imageLoadPermits.acquireUninterruptibly()
+        try {
+            var last = ProductImageLoadResult(null, "IMAGE_LOAD_FAILED")
+            candidates.forEachIndexed { index, candidate ->
+                val result = loadSingle(candidate)
+                if (result.bitmap != null) return result.copy(attemptedSources = index + 1)
+                last = result
+            }
+            return last.copy(attemptedSources = candidates.size)
+        } finally {
+            imageLoadPermits.release()
         }
-        return last.copy(attemptedSources = candidates.size)
     }
 
     private fun loadSingle(rawUrl: String): ProductImageLoadResult {
@@ -58,119 +145,146 @@ internal object Trend2ProductImages {
         cache.get(cacheKey)?.let { return ProductImageLoadResult(it, "CACHE_HIT", current.host) }
 
         for (hop in 0..MAX_REDIRECTS) {
-            if (!isTrusted(current)) return ProductImageLoadResult(null, "REDIRECT_HOST_BLOCKED", current.host)
-            val connection = runCatching { current.openConnection() as? HttpURLConnection }.getOrNull()
-                ?: return ProductImageLoadResult(null, "CONNECTION_OPEN_FAILED", current.host)
+            if (!isTrusted(current)) {
+                return ProductImageLoadResult(null, "REDIRECT_HOST_BLOCKED", current.host)
+            }
+            var stage = "CONNECT"
             try {
-                connection.instanceFollowRedirects = false
-                connection.connectTimeout = 8_000
-                connection.readTimeout = 10_000
-                connection.useCaches = true
-                // Match a normal Trendyol image request. CDN hotlink rules may reject the old
-                // app-specific User-Agent or a request without the storefront Referer.
-                connection.setRequestProperty(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}; Mobile) AppleWebKit/537.36 " +
-                        "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-                )
-                connection.setRequestProperty("Referer", "https://www.trendyol.com/")
-                connection.setRequestProperty("Accept-Language", "tr-TR,tr;q=0.9,en-US;q=0.8")
-                connection.setRequestProperty("Accept-Encoding", "identity")
-                connection.setRequestProperty("Sec-Fetch-Dest", "image")
-                connection.setRequestProperty("Sec-Fetch-Mode", "no-cors")
-                connection.setRequestProperty("Sec-Fetch-Site", "cross-site")
-                connection.setRequestProperty(
-                    "Accept",
-                    if (Build.VERSION.SDK_INT >= 31) "image/avif,image/webp,image/jpeg,image/png"
-                    else "image/webp,image/jpeg,image/png"
-                )
+                val request = Request.Builder()
+                    .url(current)
+                    .get()
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android; Mobile) AppleWebKit/537.36 " +
+                            "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                    )
+                    .header("Referer", "https://www.trendyol.com/")
+                    .header("Accept-Language", "tr-TR,tr;q=0.9,en-US;q=0.8")
+                    .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                    .header("Cache-Control", "no-cache")
+                    .build()
 
-                val status = connection.responseCode
-                if (status in setOf(301, 302, 303, 307, 308)) {
-                    if (hop >= MAX_REDIRECTS) return ProductImageLoadResult(null, "REDIRECT_LIMIT", current.host)
-                    val location = connection.getHeaderField("Location")
-                        ?: return ProductImageLoadResult(null, "REDIRECT_LOCATION_MISSING", current.host)
-                    current = runCatching { URL(current, location) }.getOrNull()
-                        ?: return ProductImageLoadResult(null, "REDIRECT_URL_INVALID", current.host)
-                    continue
-                }
-                if (status !in 200..299) return ProductImageLoadResult(null, "HTTP_$status", current.host)
-                val contentType = connection.contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-                val supported = contentType in setOf(
-                    "image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif",
-                    "image/avif", "application/octet-stream"
-                )
-                if (!supported) return ProductImageLoadResult(
-                    null, "UNSUPPORTED_CONTENT_TYPE", current.host
-                )
-                if (connection.contentLengthLong > MAX_BYTES) {
-                    return ProductImageLoadResult(null, "IMAGE_TOO_LARGE", current.host)
-                }
-
-                val output = ByteArrayOutputStream()
-                connection.inputStream.use { input ->
-                    val buffer = ByteArray(16 * 1024)
-                    var total = 0
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > MAX_BYTES) return ProductImageLoadResult(null, "IMAGE_TOO_LARGE", current.host)
-                        output.write(buffer, 0, count)
+                stage = "RESPONSE"
+                val response = httpClient.newCall(request).execute()
+                try {
+                    val status = response.code
+                    if (status in setOf(301, 302, 303, 307, 308)) {
+                        if (hop >= MAX_REDIRECTS) {
+                            return ProductImageLoadResult(null, "REDIRECT_LIMIT", current.host)
+                        }
+                        val location = response.header("Location")
+                            ?: return ProductImageLoadResult(null, "REDIRECT_LOCATION_MISSING", current.host)
+                        current = runCatching { URL(current, location) }.getOrNull()
+                            ?: return ProductImageLoadResult(null, "REDIRECT_URL_INVALID", current.host)
+                        continue
                     }
+                    if (status !in 200..299) {
+                        return ProductImageLoadResult(null, "HTTP_$status", current.host)
+                    }
+
+                    val body = response.body
+                        ?: return ProductImageLoadResult(null, "EMPTY_IMAGE_BODY", current.host)
+                    val contentType = body.contentType()?.toString()?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+                    val supported = contentType.isBlank() || contentType in setOf(
+                        "image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif",
+                        "image/avif", "application/octet-stream"
+                    )
+                    if (!supported) {
+                        return ProductImageLoadResult(null, "UNSUPPORTED_CONTENT_TYPE", current.host)
+                    }
+                    if (body.contentLength() > MAX_BYTES) {
+                        return ProductImageLoadResult(null, "IMAGE_TOO_LARGE", current.host)
+                    }
+
+                    stage = "BODY"
+                    val output = ByteArrayOutputStream()
+                    body.byteStream().use { input ->
+                        val buffer = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            if (total > MAX_BYTES) {
+                                return ProductImageLoadResult(null, "IMAGE_TOO_LARGE", current.host)
+                            }
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                    val bytes = output.toByteArray()
+                    if (bytes.isEmpty()) {
+                        return ProductImageLoadResult(null, "EMPTY_IMAGE_BODY", current.host)
+                    }
+
+                    stage = "DECODE"
+                    val bitmap = decodeImage(bytes, contentType)
+                        ?: return ProductImageLoadResult(null, "IMAGE_DECODE_FAILED", current.host)
+                    cache.put(cacheKey, bitmap)
+                    return ProductImageLoadResult(bitmap, "LOADED", current.host)
+                } finally {
+                    response.close()
                 }
-                val bytes = output.toByteArray()
-                if (bytes.isEmpty()) return ProductImageLoadResult(null, "EMPTY_IMAGE_BODY", current.host)
-                val bitmap = decodeImage(bytes, contentType)
-                    ?: return ProductImageLoadResult(null, "IMAGE_DECODE_FAILED", current.host)
-                cache.put(cacheKey, bitmap)
-                return ProductImageLoadResult(bitmap, "LOADED", current.host)
             } catch (error: Exception) {
                 return ProductImageLoadResult(
                     null,
-                    when (error) {
-                        is java.net.SocketTimeoutException -> "NETWORK_TIMEOUT"
-                        is java.net.UnknownHostException -> "DNS_OR_NETWORK_UNAVAILABLE"
-                        else -> "NETWORK_OR_HTTP_ERROR"
-                    },
+                    classifyProductImageFailure(stage, error),
                     current.host
                 )
-            } finally {
-                connection.disconnect()
             }
         }
         return ProductImageLoadResult(null, "REDIRECT_LIMIT", current.host)
     }
 
+    /**
+     * Prefer ImageDecoder (Android 9+) for WebP/AVIF and modern CDN variants.
+     * If it rejects a file, fall back to BitmapFactory with a bounded, overflow-safe
+     * inSampleSize calculation. Decoder failures are never mislabeled as network errors.
+     */
     private fun decodeImage(bytes: ByteArray, contentType: String): Bitmap? {
-        if (contentType == "image/avif" && Build.VERSION.SDK_INT >= 31) {
-            return runCatching {
-                val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
-                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                    val scale = minOf(
-                        1.0,
-                        TARGET_MAX_DIMENSION.toDouble() / maxOf(info.size.width, info.size.height).coerceAtLeast(1)
-                    )
-                    decoder.setTargetSize(
-                        (info.size.width * scale).toInt().coerceAtLeast(1),
-                        (info.size.height * scale).toInt().coerceAtLeast(1)
-                    )
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                }
-            }.getOrNull()
+        if (Build.VERSION.SDK_INT >= 28) {
+            val modern = try {
+                decodeWithImageDecoder(bytes)
+            } catch (_: Exception) {
+                null
+            }
+            if (modern != null) return modern
         }
+        if (contentType == "image/avif" && Build.VERSION.SDK_INT < 31) return null
+        return decodeWithBitmapFactory(bytes)
+    }
 
+    private fun decodeWithImageDecoder(bytes: ByteArray): Bitmap? {
+        val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val width = info.size.width
+            val height = info.size.height
+            require(width > 0 && height > 0) { "INVALID_IMAGE_DIMENSIONS" }
+            val sourcePixels = width.toLong() * height.toLong()
+            val dimensionScale = TARGET_MAX_DIMENSION.toDouble() / max(width, height).toDouble()
+            val pixelScale = sqrt(MAX_DECODED_PIXELS.toDouble() / sourcePixels.toDouble())
+            val scale = min(1.0, min(dimensionScale, pixelScale))
+            decoder.setTargetSize(
+                (width * scale).toInt().coerceIn(1, TARGET_MAX_DIMENSION),
+                (height * scale).toInt().coerceIn(1, TARGET_MAX_DIMENSION)
+            )
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+    }
+
+    private fun decodeWithBitmapFactory(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sampleSize = calculateSafeProductImageSampleSize(
+            bounds.outWidth,
+            bounds.outHeight,
+            TARGET_MAX_DIMENSION,
+            MAX_DECODED_PIXELS
+        ) ?: return null
+
         val options = BitmapFactory.Options().apply {
+            inJustDecodeBounds = false
             inPreferredConfig = Bitmap.Config.RGB_565
-            while (bounds.outWidth / inSampleSize > TARGET_MAX_DIMENSION ||
-                bounds.outHeight / inSampleSize > TARGET_MAX_DIMENSION ||
-                (bounds.outWidth.toLong() / inSampleSize) * (bounds.outHeight.toLong() / inSampleSize) > 512_000L
-            ) {
-                inSampleSize *= 2
-            }
+            inSampleSize = sampleSize
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }

@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, fix/saved-link-scan-retry-cycle]
+    branches: [main, fix/saved-link-scan-retry-cycle, fix/image-diagnostics-persistent-new-offers-2026-12-22]
   workflow_dispatch:
 
 permissions:
@@ -50,7 +50,7 @@ jobs:
           else
             echo "Android/browser-only change set; running focused scanner verification."
             node --check apps/android/app/src/main/assets/scanner/trendyol-runner.js
-            node --test packages/core/test/trendyol-parser.test.js packages/core/test/trendyol-runner-price.test.js packages/core/test/trendyol-runner-runtime.test.js
+            node --test packages/core/test/trendyol-parser.test.js packages/core/test/trendyol-runner-price.test.js packages/core/test/trendyol-runner-runtime.test.js packages/core/test/trendyol-runner-readiness.test.js
             python3 tools/verify_trendyol_scan_contracts.py
             python3 tools/verify_android_contracts.py
           fi

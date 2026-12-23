@@ -110,7 +110,7 @@ class Trend2ProductsWidget : GlanceAppWidget() {
                                 Image(
                                     provider = ImageProvider(bitmap),
                                     contentDescription = "صورة ${item.optString("title", "المنتج")}",
-                                    modifier = GlanceModifier.size(70.dp).padding(end = 8.dp)
+                                    modifier = GlanceModifier.size(100.dp).padding(end = 8.dp)
                                 )
                             } else {
                                 Column(

@@ -1,28 +1,30 @@
 # Store Behavior Matrix — Trend2 Next
 
-| Store | Profile | Initial readiness | Current executable adapter | Configuration modes | Scanner mode | Approval needed |
+Updated: 2026-12-22 — reflects PR #15 (open; not merged into `main`).
+
+| Store | Profile | Current readiness | Adapter in source | Scanner mode | Remote sync / alerts | Remaining acceptance |
 |---|---|---|---|---|---|---|
-| Trendyol | Built-in | `FIXTURES_REQUIRED` | No production adapter in Next yet | Advertised discount + price history | Disabled | Route/source review, HTML fixtures, parser/evidence corpus, live low-rate validation |
-| Amazon Türkiye | Built-in | `SOURCE_APPROVAL_REQUIRED` | No production adapter in Next | Price history (discount config also visible) | Disabled | Exact permitted source, Associates/Creators/mobile policy review, offer identity and live validation |
-| Hepsiburada | Built-in | `SOURCE_APPROVAL_REQUIRED` | No production adapter in Next | Both settings modes configurable | Disabled | Approved consumer-price source and route policy; vendor APIs are not assumed consumer APIs |
-| Teknosa | Built-in | `SOURCE_APPROVAL_REQUIRED` | No production adapter in Next | Both settings modes configurable | Disabled | Approved source/route and fixture/live checks |
-| MediaMarkt Türkiye | Built-in | `SOURCE_APPROVAL_REQUIRED` | No production adapter in Next | Both settings modes configurable | Disabled | Approved source/route, marketplace seller semantics and fixture/live checks |
-| Custom profile | User-defined | `BROWSE_ONLY` | None | Both profile modes configurable | Disabled | Adapter package/release, source/route approval, fixtures and E2E |
+| Trendyol | Built-in | Foreground visible-page scan plus new Android WorkManager background scan; live device acceptance remains open | Shared `trendyol-runner.js` parser; background uses a dedicated Android WebView + Foreground Worker, no hidden WebView in the Activity | Manual visible scan and scheduled phone-owned scans at 15/30/60 minute WorkManager intervals (best-effort; Doze/OEM may delay); one saved URL per run; CAPTCHA/403/429 cooldown | Existing paired-device Worker batch-ingest path accepts visible and supported background modes; Room local-first, then Worker/Telegram sync | Physical handset scan with app closed, current live DOM selectors, Doze/battery/long-run tests, Cloudflare deployment and Telegram E2E |
+| Amazon Türkiye | Built-in | `SOURCE_APPROVAL_REQUIRED` | Dedicated `scanner/engines/amazon-tr.js` adapter | `LOCAL_CAPTURE_ONLY`; manual foreground scan and saved-link cycle | Local Room storage only; no Worker upload or Telegram alert | Review permitted source and applicable site policies; verify real search/detail DOM, seller/offer identity, prices and images |
+| Hepsiburada | Built-in | `SOURCE_APPROVAL_REQUIRED` | Dedicated `scanner/engines/hepsiburada.js` adapter | `LOCAL_CAPTURE_ONLY`; manual foreground scan and saved-link cycle | Local Room storage only; no Worker upload or Telegram alert | Verify real search/detail DOM, seller/offer identity, prices and images; approve the source and route |
+| Teknosa | Built-in | `SOURCE_APPROVAL_REQUIRED` | Dedicated `scanner/engines/teknosa.js` adapter | `LOCAL_CAPTURE_ONLY`; manual foreground scan and saved-link cycle | Local Room storage only; no Worker upload or Telegram alert | Verify real search/detail DOM, seller/offer identity, prices and images; approve the source and route |
+| MediaMarkt Türkiye | Built-in | `SOURCE_APPROVAL_REQUIRED` | Dedicated `scanner/engines/mediamarkt-tr.js` adapter | `LOCAL_CAPTURE_ONLY`; manual foreground scan and saved-link cycle | Local Room storage only; no Worker upload or Telegram alert | Verify real search/detail DOM, marketplace seller semantics, prices and images; approve the source and route |
+| Custom profile | User-defined | `BROWSE_ONLY` | No executable adapter | Browsing only | Not eligible | Adapter package/release, source and route approval, fixtures, integration tests and device/server E2E |
 
-## Important distinction
+## Operational boundary
 
-`configurationModes` is a settings capability. It does not grant permission or prove that an adapter can scan. `supportedModes` is empty for every store in this baseline. The Worker rejects `scan_start` until readiness is exactly `SCAN_READY`, the store is enabled, and a scan queue is configured.
+- The four additional adapters are present in the PR #15 source tree. Exact-host allowlists select one adapter for its matching store; they do not replace or modify the Trendyol runner.
+- These adapters extract visible product facts and submit batches to the Android native bridge for local Room persistence. Saved items are tagged `localOnly=true`, `serverSyncEligible=false`, and `SOURCE_APPROVAL_REQUIRED`.
+- The new adapters do not enqueue Trendyol outbox batches, call the Trendyol Worker ingest route, or create remote Telegram alerts.
+- A retailer challenge, hidden page, unsupported host or failed local acknowledgement stops the local scan. No CAPTCHA, anti-bot or access-control bypass is implemented.
+- Image URLs may be recorded by an adapter, but image display from another retailer is not guaranteed until its image host and live image behavior are separately reviewed.
+- The Worker continues to reject a remote scan command unless the store reaches the required approved readiness and a dedicated server runner is configured. A visible Android local-only adapter does not grant remote scan readiness.
 
-## Common store controls
+## Verification evidence and limits
 
-- Per-store enabled/disabled state.
-- Per-store link list, labels, ordering and cursor (durable implementation still pending).
-- Once/continuous cycle mode (domain coordinator model included; server persistence pending).
-- Discount percent, price-drop percent and amount, history window.
-- Speed level 1–10, cycle interval, max links/pages.
-- Seller and condition comparison policies.
-- Notifications and quiet hours.
-- Product image after-match only.
+PR #15 was built on 2026-12-22. Its CI run passed source/contract verification, source and Cloudflare package creation, Android debug build, package metadata and APK v2 signature checks. The PR includes adapter registration/path fixtures and a generalized DOM extraction fixture; these tests do not prove that the configured CSS selectors still match current live pages on all four retailers.
+
+The next readiness transition for each additional retailer requires independent live page evidence and an explicit source approval. Do not enable Worker sync or remote alerts as a shortcut.
 
 ## Readiness lifecycle
 

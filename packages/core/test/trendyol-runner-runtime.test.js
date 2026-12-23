@@ -71,7 +71,7 @@ test('product detail mode rejects a page with no identifiable product price scop
  assert.equal(result.otherRejected,1);
  assert.equal(e.batches.length,0);
 });
-test('extracts and prioritizes multiple product image sources without releasing deferred images',()=>{
+test('keeps image URLs from lazy DOM attributes while browser image requests are disabled',()=>{
  const root=new N('body');
  const wrapper=card('123456789',true,80,129990,649950);
  const anchorNode=wrapper.querySelector('a');
@@ -79,24 +79,86 @@ test('extracts and prioritizes multiple product image sources without releasing 
  image.attributes.src='';
  image.src='';
  image.currentSrc='';
+ image.attributes['data-zoom-image']='https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/large.webp';
+ image.attributes['data-srcset']='https://cdn.dsmcdn.com/mnresize/400/-/ty1/product/media/medium.jpg 1x';
  image.attributes['data-src']='https://cdn.dsmcdn.com/mnresize/128/192/ty1/product/media/tiny.jpg';
  root.append(wrapper);
  const e=env(root);
- const resized='https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/large.webp';
- const medium='https://cdn.dsmcdn.com/mnresize/400/-/ty1/product/media/medium.jpg';
- e.window.__TREND2_IMAGE_GATE_V1__={
-   getImageSources(candidate){return candidate===image
-     ? ['https://cdn.dsmcdn.com/mnresize/128/192/ty1/product/media/tiny.jpg',medium,resized]
-     : [];}
- };
  const extracted=e.window.Trend2TrendyolScanner.extractProductCardForTest(
    root.querySelector('a[href*="-p-"]'),'123456789'
  );
+ const resized='https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/large.webp';
+ const medium='https://cdn.dsmcdn.com/mnresize/400/-/ty1/product/media/medium.jpg';
  assert.equal(extracted.item.imageUrl,resized);
  assert.deepEqual(Array.from(extracted.item.imageUrls),[resized,medium,'https://cdn.dsmcdn.com/mnresize/128/192/ty1/product/media/tiny.jpg']);
  assert.equal(extracted.diagnostic.imageFound,true);
  assert.equal(extracted.diagnostic.imageSourceCount,3);
  assert.equal(extracted.diagnostic.imageSourceKind,'resized_cdn');
+});
+
+
+test('ignores promotional product-card artwork and keeps the actual product image',()=>{
+ const root=new N('body');
+ const wrapper=card('123456787',true,80,129990,649950);
+ const anchor=wrapper.querySelector('a');
+ anchor.append(new N('img',{src:'https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/avantajli-urun-badge.png',alt:'AVANTAJLI ÜRÜN',class:'product-badge'}));
+ root.append(wrapper);
+ const e=env(root);
+ const extracted=e.window.Trend2TrendyolScanner.extractProductCardForTest(
+   root.querySelector('a[href*="-p-"]'),'123456787'
+ );
+ assert.equal(extracted.item.imageUrl,'https://cdn.dsmcdn.com/product.jpg');
+ assert.equal(extracted.item.imageUrls.includes('https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/avantajli-urun-badge.png'),false);
+});
+
+test('keeps product photos when ancestor card metadata contains discount, star, shipping or logo',()=>{
+ const root=new N('body');
+ const wrapper=card('123456786',true,80,129990,649950);
+ const anchor=wrapper.querySelector('a');
+ anchor.attributes.class='product-link discount star shipping logo';
+ anchor.className=anchor.attributes.class;
+ const photoUrl='https://cdn.dsmcdn.com/mnresize/800/-/ty1/product/media/real-shirt-photo.webp';
+ const actual=anchor.append(new N('img',{src:photoUrl,alt:'Product photo'}));
+ root.append(wrapper);
+ const e=env(root);
+ const extracted=e.window.Trend2TrendyolScanner.extractProductCardForTest(
+   root.querySelector('a[href*="-p-"]'),'123456786'
+ );
+ assert.equal(extracted.item.imageUrls.includes(photoUrl),true);
+ assert.equal(extracted.diagnostic.imageFound,true);
+});
+
+test('uses the middle visible price candidate and rejects a conflicting badge percentage',async()=>{
+ const root=new N('body');
+ const wrapper=card('123456788',false,null);
+ wrapper.append(new N('span',{class:'legacy-amount'},'14.00 TL'));
+ wrapper.append(new N('span',{class:'legacy-amount'},'149.99 TL'));
+ wrapper.append(new N('span',{class:'legacy-amount'},'599.99 TL'));
+ wrapper.append(new N('span',{class:'discount-badge'},'-%98'));
+ root.append(wrapper);
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({
+   speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent:70,applyDiscountThreshold:true
+ }).ok,true);
+ const result=await done(e);
+ assert.equal(result.extracted,1);
+ const item=e.batches.flatMap(batch=>batch.items)[0];
+ assert.equal(item.currentPriceMinor,14999);
+ assert.equal(item.referencePriceMinor,59999);
+ assert.equal(item.advertisedDiscountPercent,null);
+ assert.equal(result.thresholdMatched,1);
+ assert.equal(e.events.find(event=>event.type==='product-extracted').badgePriceMismatch,true);
+});
+
+test('rejects ambiguous product-card discount percentages instead of taking the largest',()=>{
+ const root=new N('body');
+ const wrapper=new N('div',{class:'product-card'});
+ wrapper.append(new N('span',{class:'discount-badge'},'-%98'));
+ wrapper.append(new N('span',{class:'discount-badge'},'75%'));
+ root.append(wrapper);
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(wrapper),null);
+ assert.equal(e.window.Trend2TrendyolScanner.parseDiscountBadgeForTest('98% / 75%'),null);
 });
 
 test('extracts a product from current p-card Trendyol DOM',async()=>{
@@ -118,7 +180,7 @@ test('extracts a product from current p-card Trendyol DOM',async()=>{
 });
 test('reads wrapper-level discount attributes after card wrapper class changes',async()=>{
  const root=new N('body');
- const wrapper=card('765432101',true,null,129990,649950);
+ const wrapper=card('765432101',true,null,142989,649950);
  wrapper.className='campaign-product-shell';
  wrapper.attributes['data-discount-percent']='78';
  root.append(wrapper);
@@ -127,7 +189,7 @@ test('reads wrapper-level discount attributes after card wrapper class changes',
  const result=await done(e);
  assert.equal(result.extracted,1);
  assert.equal(result.thresholdMatched,1);
- assert.equal(e.batches[0].items[0].advertisedDiscountPercent,78);
+ assert.equal(e.batches[0].items[0].advertisedDiscountPercent,78,JSON.stringify({events:e.events,batches:e.batches}));
 });
 test('does not mistake shipping badge text for the product title',async()=>{
  const root=new N('body');
@@ -207,7 +269,7 @@ test('reads visible percentage text on an unknown badge class but ignores materi
  assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(material),null);
 });
 test('accepts every Trendyol discount from the configured minimum through 100 percent',async()=>{
- const products=Array.from({length:31},(_,i)=>[70+i,Math.max(1000,100000-(70+i)*800)]).concat([[69,31000]]);
+ const products=Array.from({length:31},(_,i)=>[70+i,Math.max(1000,Math.round(100000*(100-(70+i))/100))]).concat([[69,31000]]);
  async function scan(minimumDiscountPercent){
   const root=new N('body');products.forEach(([badge,price],i)=>root.append(card(String(700000000+i),true,badge,price,100000)));
   const e=env(root);assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent,applyDiscountThreshold:true}).ok,true);
@@ -235,12 +297,26 @@ test('scans more than 100 products in one visible-page session',async()=>{
  assert.equal(submitted.length,125);
  assert.equal(e.batches.length,13);
 });
+test('background worker scans while its dedicated WebView is hidden',async()=>{
+  const root=new N('body');root.append(card('987654321',true,80,10000,50000));
+  const e=env(root);
+  e.visibility('hidden');
+  const started=e.window.Trend2TrendyolScanner.start({backgroundMode:true,backgroundIntervalMinutes:15,speedLevel:10,maxScrollSteps:1,maxDurationMs:10000});
+  assert.equal(started.ok,true,JSON.stringify(started));
+  const result=await done(e);
+  assert.equal(result.reason,'SCROLL_BUDGET_REACHED');
+  assert.equal(result.extracted,1);
+  assert.equal(e.batches.length,1);
+  assert.equal(e.batches[0].mode,'background_periodic');
+  assert.equal(e.batches[0].pageVisible,false);
+  assert.equal(e.batches[0].backgroundIntervalMinutes,15);
+ });
 test('pauses hidden WebView then resumes pending extraction',async()=>{let e,hidden=false;e=env(new N('body').append(card('987654321',false)),()=>{if(hidden)return;hidden=true;e.visibility('hidden');setTimeout(()=>e.visibility('visible'),850);});assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:120000}).ok,true);await new Promise(r=>setTimeout(r,600));const s=e.window.Trend2TrendyolScanner.snapshot();assert.equal(s.running,true);assert.equal(s.paused,true);assert.equal(s.pauseReason,'PAGE_HIDDEN');const r=await done(e);assert.equal(r.reason,'SCROLL_BUDGET_REACHED');assert.equal(r.attempted,5);assert.equal(r.pendingRetry,0);assert.equal(r.priceNotFound,1);assert.equal(r.extracted,0);assert.ok(e.events.some(x=>x.type==='paused'&&x.pauseReason==='PAGE_HIDDEN'));assert.ok(e.events.some(x=>x.type==='resumed'));});
 
 
 test('finds renamed Trendyol product cards without counting hidden nested product links',async()=>{
  const root=new N('body');
- const wrapper=card('765432188',true,82,20000,100000);
+ const wrapper=card('765432188',true,82,18000,100000);
  wrapper.className='campaign-product-shell';
  const hiddenRail=wrapper.append(new N('div',{class:'hidden-recommendations'}));
  hiddenRail.hidden=true;
@@ -251,7 +327,7 @@ test('finds renamed Trendyol product cards without counting hidden nested produc
  const result=await done(e);
  assert.equal(result.extracted,1);
  assert.equal(result.cardNotFound,0);
- assert.equal(e.batches.flatMap(x=>x.items)[0].advertisedDiscountPercent,82);
+ assert.equal(e.batches.flatMap(x=>x.items)[0].advertisedDiscountPercent,82,JSON.stringify({events:e.events,batches:e.batches}));
 });
 
 test('recognizes a product anchor that is itself the card wrapper',async()=>{
@@ -291,4 +367,53 @@ test('reads a 70–99 percent badge from title text beside a long product name',
  wrapper.append(new N('span',{class:'product-title-extra',title:'خصم خاص -%97'},'اسم منتج طويل مع وصف إضافي'));
  const e=env(new N('body'));
  assert.equal(e.window.Trend2TrendyolScanner.readDiscountBadgeForTest(wrapper),97);
+});
+
+test('keeps the cart price and does not parse the 80 percent basket label as 80 TRY',async()=>{
+ const root=new N('body');
+ const scope=root.append(new N('section',{class:'product-detail-container'}));
+ scope.append(new N('h1',{},'Ojo Spirit Animal Tiger Temperst Kokulu Mum 650 gr'));
+ const price=scope.append(new N('div',{class:'product-price-container'}));
+ // Some Trendyol templates expose the basket-discount label inside a price-like wrapper.
+ // It must not win the current-price selector just because its class contains "prc".
+ price.append(new N('div',{class:'prc-box-dscntd',itemprop:'price',content:'80'},'Sepette %80 İndirim'));
+ price.append(new N('div',{class:'prc-box-dscntd'},'Sepette 499,80 TL'));
+ price.append(new N('div',{class:'prc-box-orgnl'},'2.499 TL'));
+ scope.append(new N('span',{class:'product-discount-badge'},'-%80'));
+ scope.append(new N('img',{src:'https://cdn.dsmcdn.com/product-detail.jpg',alt:'Ojo Spirit Animal Tiger Temperst'}));
+ const e=env(root,null,'https://www.trendyol.com/ojo/tiger-temperst-p-1205987790?merchantId=675777');
+ assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent:70,applyDiscountThreshold:true}).ok,true);
+ const result=await done(e);
+ assert.equal(result.extracted,1);
+ assert.equal(e.batches.length,1);
+ const item=e.batches[0].items[0];
+ assert.equal(item.currentPriceMinor,49980);
+ assert.equal(item.referencePriceMinor,249900);
+ assert.equal(item.advertisedDiscountPercent,80);
+ assert.equal(item.priceBasis,'CART_CONDITIONAL');
+ assert.match(item.priceContextText,/Sepette/i);
+ assert.match(item.priceLabelContextText,/%80/);
+ assert.equal(result.thresholdMatched,1);
+});
+
+test('does not accept numeric itemprop content when its parent contains a basket discount and a real currency price',async()=>{
+ const root=new N('body');
+ const scope=root.append(new N('section',{class:'product-detail-container'}));
+ scope.append(new N('h1',{},'Ojo Language Of Flowers Blissful Magnolia Kokulu Mum 650 gr'));
+ const price=scope.append(new N('div',{class:'product-price-container'}));
+ const currentWrap=price.append(new N('div',{class:'current-price-wrap'}));
+ currentWrap.append(new N('span',{class:'prc-box-dscntd',itemprop:'price',content:'80'},'80'));
+ currentWrap.append(new N('span',{class:'prc-box-dscntd'},'499.80 TL'));
+ price.append(new N('span',{class:'basket-discount-label'},'Sepette %80 İndirim'));
+ price.append(new N('span',{class:'prc-box-orgnl'},'2499 TL'));
+ const e=env(root,null,'https://www.trendyol.com/ojo/blissful-magnolia-p-1205987791?merchantId=675777');
+ assert.equal(e.window.Trend2TrendyolScanner.start({speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent:70,applyDiscountThreshold:true}).ok,true);
+ const result=await done(e);
+ assert.equal(result.extracted,1);
+ const item=e.batches[0].items[0];
+ assert.equal(item.currentPriceMinor,49980);
+ assert.equal(item.referencePriceMinor,249900);
+ assert.equal(item.advertisedDiscountPercent,80);
+ assert.equal(item.priceBasis,'CART_CONDITIONAL');
+ assert.match(item.priceLabelContextText,/%80/);
 });

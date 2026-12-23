@@ -115,7 +115,7 @@ test('personal price history uses owner checks and stable keyset pagination', as
         bind(...values) {
           capturedBinds = values;
           return {
-            async first() { return { owned: 1 }; },
+            async first() { return { price_basis: 'CART_CONDITIONAL' }; },
             async all() {
               return { results: [
                 { observation_id: 'obs-1', observed_at: '2026-12-20T10:00:00.000Z', price_minor: 10000, currency: 'TRY', confirmed: 1 },
@@ -131,6 +131,7 @@ test('personal price history uses owner checks and stable keyset pagination', as
   const page = await repository.getPersonalPriceHistory('owner-7', 'offer-x', { days: 3650, limit: 1 });
   assert.equal(calls, 2);
   assert.equal(page.length, 1);
+  assert.equal(page[0].priceBasis, 'CART_CONDITIONAL');
   assert.equal(capturedBinds.at(-1), 2);
   const cursor = decodeCursor(page.nextCursor);
   assert.deepEqual(cursor, { observedAt: '2026-12-20T10:00:00.000Z', observationId: 'obs-1' });

@@ -7,6 +7,47 @@ import java.time.ZoneOffset
 import org.json.JSONObject
 import kotlin.math.roundToLong
 
+internal data class PersonalProductDiscountBand(
+    val id: String,
+    val label: String,
+    val minimumPercent: Double? = null,
+    val maximumPercent: Double? = null,
+    val includeMaximum: Boolean = false
+) {
+    fun contains(percent: Double): Boolean {
+        if (id == "ALL") return true
+        if (!percent.isFinite()) return false
+        val minimum = minimumPercent ?: return false
+        val maximum = maximumPercent ?: return false
+        return percent >= minimum && if (includeMaximum) percent <= maximum else percent < maximum
+    }
+}
+
+internal val PERSONAL_PRODUCT_DISCOUNT_BANDS = listOf(
+    PersonalProductDiscountBand("ALL", "الكل"),
+    PersonalProductDiscountBand("70_75", "70–75%", 70.0, 75.0),
+    PersonalProductDiscountBand("75_80", "75–80%", 75.0, 80.0),
+    PersonalProductDiscountBand("80_85", "80–85%", 80.0, 85.0),
+    PersonalProductDiscountBand("85_90", "85–90%", 85.0, 90.0),
+    PersonalProductDiscountBand("90_95", "90–95%", 90.0, 95.0),
+    PersonalProductDiscountBand("95_100", "95–100%", 95.0, 100.0, includeMaximum = true)
+)
+
+/** Applies the same deterministic discount buckets to active, favorite, and new lists. */
+internal fun filterPersonalProductsByDiscountBand(
+    rows: List<JSONObject>,
+    selectedBandId: String
+): List<JSONObject> {
+    val band = PERSONAL_PRODUCT_DISCOUNT_BANDS.firstOrNull { it.id == selectedBandId }
+        ?: PERSONAL_PRODUCT_DISCOUNT_BANDS.first()
+    if (band.id == "ALL") return rows
+    return rows.filter { item ->
+        val latest = item.optLong("latestPriceMinor", 0L).takeIf { it > 0L }
+            ?: item.optLong("currentPriceMinor", 0L)
+        band.contains(personalProductDiscountPercent(item, latest))
+    }
+}
+
 /** Parses discovery timestamps from API ISO values, legacy ISO-offset values, or epoch seconds/millis. */
 internal fun parsePersonalProductTimestampMillis(value: String): Long? {
     val raw = value.trim()
@@ -154,4 +195,84 @@ internal fun isPersonalProductNotificationDue(
     val repeatDrop = alertCycleNumber >= 2 && latestAlertType == "PRICE_DROP" &&
         repeatDropAt != null && repeatDropAt > lastCheckedAt
     return newDiscovery || repeatDrop
+}
+
+internal data class PersonalProductSortOption(val id: String, val label: String)
+
+internal val PERSONAL_PRODUCT_SORT_OPTIONS = listOf(
+    PersonalProductSortOption("PRICE_ASC", "السعر: من الأقل إلى الأعلى"),
+    PersonalProductSortOption("PRICE_DESC", "السعر: من الأعلى إلى الأقل"),
+    PersonalProductSortOption("DISCOUNT_DESC", "الخصم: من الأعلى إلى الأقل"),
+    PersonalProductSortOption("DISCOUNT_ASC", "الخصم: من الأقل إلى الأعلى"),
+    PersonalProductSortOption("TIME_DESC", "الاكتشاف: الأحدث أولاً"),
+    PersonalProductSortOption("TIME_ASC", "الاكتشاف: الأقدم أولاً")
+)
+
+/** Sorts the already-filtered offers with one-time key extraction to keep large lists responsive. */
+internal fun sortPersonalProducts(
+    rows: List<JSONObject>,
+    selectedSortId: String
+): List<JSONObject> {
+    val option = PERSONAL_PRODUCT_SORT_OPTIONS.firstOrNull { it.id == selectedSortId }
+        ?: PERSONAL_PRODUCT_SORT_OPTIONS.first { it.id == "TIME_DESC" }
+
+    data class SortRow(
+        val item: JSONObject,
+        val price: Long?,
+        val discount: Double?,
+        val discoveredAt: Long?,
+        val stableKey: String,
+        val originalIndex: Int
+    )
+
+    val prepared = rows.mapIndexed { index, item ->
+        val price = item.optLong("latestPriceMinor", 0L).takeIf { it > 0L }
+            ?: item.optLong("currentPriceMinor", 0L).takeIf { it > 0L }
+        val discount = price?.let { personalProductDiscountPercent(item, it) }
+            ?.takeIf { it in 0.0..100.0 }
+        val discoveredAt = sequenceOf(
+            item.optString("personalFirstSeenAt"),
+            item.optString("firstSeenAt"),
+            item.optString("discoveredAt")
+        ).mapNotNull(::parsePersonalProductTimestampMillis).firstOrNull()
+        SortRow(
+            item = item,
+            price = price,
+            discount = discount,
+            discoveredAt = discoveredAt,
+            stableKey = item.optString("listingKey").ifBlank { item.optString("listingId") },
+            originalIndex = index
+        )
+    }
+
+    fun compareNullableLong(left: Long?, right: Long?, descending: Boolean): Int = when {
+        left == null && right == null -> 0
+        left == null -> 1
+        right == null -> -1
+        descending -> right.compareTo(left)
+        else -> left.compareTo(right)
+    }
+
+    fun compareNullableDouble(left: Double?, right: Double?, descending: Boolean): Int = when {
+        left == null && right == null -> 0
+        left == null -> 1
+        right == null -> -1
+        descending -> right.compareTo(left)
+        else -> left.compareTo(right)
+    }
+
+    return prepared.sortedWith { left, right ->
+        val primary = when (option.id) {
+            "PRICE_ASC" -> compareNullableLong(left.price, right.price, descending = false)
+            "PRICE_DESC" -> compareNullableLong(left.price, right.price, descending = true)
+            "DISCOUNT_DESC" -> compareNullableDouble(left.discount, right.discount, descending = true)
+            "DISCOUNT_ASC" -> compareNullableDouble(left.discount, right.discount, descending = false)
+            "TIME_ASC" -> compareNullableLong(left.discoveredAt, right.discoveredAt, descending = false)
+            else -> compareNullableLong(left.discoveredAt, right.discoveredAt, descending = true)
+        }
+        if (primary != 0) primary else {
+            val stable = left.stableKey.compareTo(right.stableKey)
+            if (stable != 0) stable else left.originalIndex.compareTo(right.originalIndex)
+        }
+    }.map { it.item }
 }

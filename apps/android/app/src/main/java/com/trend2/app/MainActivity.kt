@@ -39,8 +39,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -51,8 +49,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -115,6 +119,23 @@ private class Trend2NativeScannerBridge(
     }
 }
 
+private class Trend2NativeStoreScannerBridge(
+    private val onBatch: (String) -> Boolean,
+    private val onEvent: (String) -> Unit
+) {
+    @JavascriptInterface
+    fun onBatch(payload: String): Boolean {
+        if (payload.length > 32 * 1024) return false
+        return try { onBatch.invoke(payload) } catch (_: Exception) { false }
+    }
+
+    @JavascriptInterface
+    fun onEvent(payload: String) {
+        if (payload.length > 8192) return
+        try { onEvent.invoke(payload) } catch (_: Exception) { }
+    }
+}
+
 private val Navy = Color(0xFF0B1220)
 private val Panel = Color(0xFF142237)
 private val Orange = Color(0xFFFF8A36)
@@ -124,7 +145,7 @@ private data class PersonalListingsPage(val rows: List<JSONObject>, val nextCurs
 private data class PersonalHistoryPage(val rows: List<JSONObject>, val nextCursor: String?)
 
 
-private fun JSONObject.productImageUrls(): List<String> {
+internal fun JSONObject.productImageUrls(): List<String> {
     val candidates = linkedSetOf<String>()
     val scalarKeys = listOf("imageUrl", "image_url", "imageURL", "image", "thumbnailUrl", "thumbnail",
         "mainImageUrl", "pictureUrl", "productImageUrl", "originalImageUrl", "zoomImageUrl")
@@ -155,8 +176,11 @@ private fun JSONObject.productImageUrls(): List<String> {
     }
 
     collect(this)
+    val rawProduct = optJSONObject("rawProduct")
+    collect(rawProduct)
     listOf("evidence", "metadata", "product", "details", "listing").forEach { key ->
         collect(optJSONObject(key))
+        collect(rawProduct?.optJSONObject(key))
     }
     return ProductImageSourcePolicy.prioritize(candidates.toList())
 }
@@ -172,7 +196,9 @@ private fun ProductThumbnail(
 private fun ProductThumbnail(
     urls: List<String>,
     size: androidx.compose.ui.unit.Dp = 112.dp,
-    onLoadFailure: ((String) -> Unit)? = null
+    onLoadFailure: ((String) -> Unit)? = null,
+    width: androidx.compose.ui.unit.Dp = size,
+    height: androidx.compose.ui.unit.Dp = size
 ) {
     val normalizedUrls = ProductImageSourcePolicy.prioritize(urls)
     val imageKey = normalizedUrls.joinToString("|")
@@ -194,10 +220,10 @@ private fun ProductThumbnail(
     val bitmap = loadResult.bitmap
     if (bitmap != null) {
         Image(bitmap = bitmap.asImageBitmap(), contentDescription = "صورة المنتج",
-            modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp)).background(Color.White),
+            modifier = Modifier.size(width = width, height = height).clip(RoundedCornerShape(12.dp)).background(Color.White),
             contentScale = ContentScale.Fit)
     } else {
-        Box(modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp))
+        Box(modifier = Modifier.size(width = width, height = height).clip(RoundedCornerShape(12.dp))
             .background(Color(0xFF243448)), contentAlignment = Alignment.Center) {
             Text(
                 when {
@@ -206,6 +232,55 @@ private fun ProductThumbnail(
                     else -> "تعذر تحميل الصورة"
                 },
                 color = Muted, style = MaterialTheme.typography.labelSmall
+            )
+        }
+    }
+}
+
+private data class StoreBrandVisual(val label: String, val mark: String, val color: Color)
+
+private fun storeBrandVisual(storeId: String): StoreBrandVisual = when (storeId.lowercase()) {
+    "trendyol" -> StoreBrandVisual("Trendyol", "T", Color(0xFFF97316))
+    "amazon_tr" -> StoreBrandVisual("Amazon Türkiye", "a", Color(0xFF60A5FA))
+    "hepsiburada" -> StoreBrandVisual("Hepsiburada", "hb", Color(0xFFFB923C))
+    "teknosa" -> StoreBrandVisual("Teknosa", "T", Color(0xFFEF4444))
+    "mediamarkt_tr" -> StoreBrandVisual("MediaMarkt Türkiye", "MM", Color(0xFFEC4899))
+    else -> StoreBrandVisual("متجر آخر", "🛒", Color(0xFF94A3B8))
+}
+
+@Composable
+private fun StoreBrandBadge(storeId: String, compact: Boolean = false) {
+    val brand = storeBrandVisual(storeId)
+    Surface(
+        color = brand.color.copy(alpha = 0.15f),
+        shape = RoundedCornerShape(if (compact) 6.dp else 9.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 4.dp else 7.dp,
+                vertical = if (compact) 2.dp else 4.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(color = brand.color, shape = RoundedCornerShape(if (compact) 4.dp else 6.dp)) {
+                Text(
+                    brand.mark,
+                    modifier = Modifier.padding(
+                        horizontal = if (compact) 3.dp else 5.dp,
+                        vertical = if (compact) 1.dp else 2.dp
+                    ),
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = if (compact) 7.sp else 12.sp)
+                )
+            }
+            Text(
+                brand.label,
+                color = brand.color,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = if (compact) 8.sp else 12.sp),
+                maxLines = 1
             )
         }
     }
@@ -227,7 +302,7 @@ private fun PersonalProductActivityEvent(event: JSONObject, onImageLoadFailure: 
                     val old = personalProductPreviousPriceMinor(item, current)
                     val discount = personalProductDiscountPercent(item, current)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ProductThumbnail(item.productImageUrls(), size = 88.dp, onLoadFailure = onImageLoadFailure)
+                        ProductThumbnail(item.productImageUrls(), size = 128.dp, onLoadFailure = onImageLoadFailure)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(item.optString("title", "منتج").take(72), color = Color.White,
                                 fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
@@ -239,7 +314,7 @@ private fun PersonalProductActivityEvent(event: JSONObject, onImageLoadFailure: 
                                 }
                             }
                             if (current > 0L) Text(
-                                String.format(java.util.Locale.US, "السعر الجديد %.2f %s", current / 100.0, item.optString("currency", "TRY")),
+                                String.format(java.util.Locale.US, "%s %.2f %s", if (item.optString("priceBasis") == "CART_CONDITIONAL") "سعر السلة (مشروط)" else "السعر الجديد", current / 100.0, item.optString("currency", "TRY")),
                                 color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                             if (old > current && current > 0L) Text(
                                 String.format(java.util.Locale.US, "السابق %.2f %s", old / 100.0, item.optString("currency", "TRY")),
@@ -301,6 +376,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ScanOutboxScheduler.ensurePeriodic(this)
         ScanOutboxScheduler.ensureNotificationChecks(this)
+        BackgroundSearchScheduler.ensureCommandPolling(this)
+        BackgroundSearchScheduler.updateSearchSchedule(this)
+        BackgroundSearchStatusNotification.refresh(this, force = true)
         Trend2NewProductNotifications.flushPending(this)
         val savedServerBase = getSharedPreferences("trend2_server", Context.MODE_PRIVATE).getString("base", "").orEmpty()
         if (savedServerBase.isNotBlank() && !DeviceTokenVault(this).load().isNullOrBlank()) {
@@ -330,6 +408,15 @@ class MainActivity : ComponentActivity() {
 private fun Trend2Browser(startSavedLinksRequest: Int) {
     val context = LocalContext.current
     val notificationPrefs = remember(context) { context.getSharedPreferences("trend2_notification_state", Context.MODE_PRIVATE) }
+    var backgroundIntervalMinutes by remember(context) { mutableIntStateOf(BackgroundSearchScheduler.intervalMinutes(context)) }
+    var backgroundSearchEnabled by remember(context) { mutableStateOf(BackgroundSearchScheduler.isEnabled(context)) }
+    var backgroundIntervalMenuExpanded by remember { mutableStateOf(false) }
+    var backgroundSearchMessage by remember {
+        mutableStateOf(
+            if (BackgroundSearchScheduler.hasApprovedSource(context)) "محرك Trendyol الخلفي جاهز."
+            else "ملف محرك Trendyol الخلفي غير موجود."
+        )
+    }
     var notificationChecksEnabled by remember { mutableStateOf(notificationPrefs.getBoolean("enabled", true)) }
     var notificationPermissionMessage by remember { mutableStateOf("إشعارات الهاتف تعتمد على صلاحية Android وجدولة الخلفية.") }
     var localDiagnostics by remember { mutableStateOf<JSONObject?>(null) }
@@ -338,7 +425,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notificationPermissionMessage = if (granted) {
             Trend2NewProductNotifications.flushPending(context)
-            "تم السماح بإشعارات Trend2 على الهاتف؛ ستظهر المنتجات الجديدة المحفوظة أثناء الفحص."
+            BackgroundSearchStatusNotification.refresh(context, force = true)
+            "تم السماح بإشعارات Trend2 على الهاتف؛ سيظهر إشعار حالة البحث والمنتجات الجديدة."
         } else "لم تُمنح صلاحية الإشعارات؛ يمكنك تفعيلها من إعدادات Android."
     }
     val localFirstStore = remember(context) { LocalFirstStore(context) }
@@ -377,7 +465,45 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var linksBusy by remember { mutableStateOf(false) }
     var remoteLinks by remember(context) { mutableStateOf(localFirstStore.listLinks("trendyol")) }
     var remoteListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var personalProductsMode by remember { mutableStateOf("active") }
+    val offersUiPrefs = remember(context) { context.getSharedPreferences("trend2_offers_ui", Context.MODE_PRIVATE) }
+    val personalProductModeOptions = listOf(
+        "active" to "النشطة",
+        "new" to "الجديدة",
+        "favorites" to "المفضلة",
+        "all" to "الكل",
+        "archived" to "المؤرشفة"
+    )
+    var personalProductsMode by remember(context) {
+        mutableStateOf(
+            offersUiPrefs.getString("list_mode", "active")
+                ?.takeIf { saved -> personalProductModeOptions.any { it.first == saved } } ?: "active"
+        )
+    }
+    val personalProductModeCache = remember(context) {
+        mutableStateMapOf<String, List<JSONObject>>()
+    }
+    var productModeMenuExpanded by remember { mutableStateOf(false) }
+    var discountBandMenuExpanded by remember { mutableStateOf(false) }
+    var offersListZoom by remember(context) {
+        mutableFloatStateOf(offersUiPrefs.getFloat("list_zoom", 1f).coerceIn(0.75f, 1.50f))
+    }
+    var selectedDiscountBand by remember(context) {
+        mutableStateOf(offersUiPrefs.getString("discount_band", "ALL")
+            ?.takeIf { saved -> PERSONAL_PRODUCT_DISCOUNT_BANDS.any { it.id == saved } } ?: "ALL")
+    }
+    var selectedProductSort by remember(context) {
+        mutableStateOf(offersUiPrefs.getString("sort_order", "TIME_DESC")
+            ?.takeIf { saved -> PERSONAL_PRODUCT_SORT_OPTIONS.any { it.id == saved } } ?: "TIME_DESC")
+    }
+    var productSortMenuExpanded by remember { mutableStateOf(false) }
+    // Offers grid owns scrolling so sort/filter actions can return to its first product.
+    val offersGridState = rememberLazyGridState()
+    var offersGridColumns by remember(context) {
+        mutableIntStateOf(offersUiPrefs.getInt("grid_columns", 1).let { saved -> if (saved == 1 || saved == 2 || saved == 4) saved else 1 })
+    }
+    var offersLayoutMenuExpanded by remember { mutableStateOf(false) }
+    var displayedPersonalListingsCount by remember { mutableStateOf(0) }
+    var filteredPersonalListings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var productLibraryNewSinceMillis by remember {
         mutableStateOf(context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
             .getLong("new_since_millis", 0L))
@@ -397,6 +523,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
             .edit().putLong("new_since_millis", startedAt).apply()
         productLibraryNextCursor = null
+        // A new scan epoch invalidates cached list snapshots, especially the strict New list.
+        personalProductModeCache.clear()
         if (personalProductsMode == "new") {
             remoteListings = emptyList()
             productLibraryNextCursor = null
@@ -422,9 +550,12 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var scannerMessage by remember { mutableStateOf("افتح صفحة بحث Trendyol، فعّل المتجر، ثم ابدأ فحص الصفحة الظاهرة.") }
     var scannerBusy by remember { mutableStateOf(false) }
     var scannerPaused by remember { mutableStateOf(false) }
+    var lastStoreEngineInjectionKey by remember { mutableStateOf("") }
     var scannerSessionId by remember { mutableStateOf("") }
     var autoScanAfterNavigation by remember { mutableStateOf(false) }
     var autoScanStartInFlight by remember { mutableStateOf(false) }
+    var autoStartLocalEngineAfterNavigation by remember { mutableStateOf(false) }
+    var autoAdvanceLocalEngineCycle by remember { mutableStateOf(false) }
     var autoScanGeneration by remember { mutableIntStateOf(0) }
     var linkCursorMessage by remember { mutableStateOf("مؤشر الروابط المحفوظة: لم يبدأ بعد.") }
     var linkCursorBusy by remember { mutableStateOf(false) }
@@ -436,6 +567,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var showAppStepsSheet by remember { mutableStateOf(false) }
     var browserLogs by remember { mutableStateOf(loadBrowserLogs(context)) }
     var scannerDiagnosticLogs by remember { mutableStateOf(loadScannerDiagnosticLogs(context)) }
+    var imageLoadLogs by remember { mutableStateOf(loadImageLoadDiagnostics(context)) }
     val density = LocalDensity.current
     var stores by remember { mutableStateOf(loadStoreProfiles(context)) }
     var syncConflictIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -452,16 +584,146 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var updateBusy by remember { mutableStateOf(false) }
     var updateMessage by remember { mutableStateOf("تحقق من وجود تحديث جديد") }
     val scope = rememberCoroutineScope()
+    fun selectPersonalProductsMode(mode: String) {
+        val label = personalProductModeOptions.firstOrNull { it.first == mode }?.second ?: "المنتجات"
+        val cutoffMillis = if (mode == "new") ensureNewProductEpoch() else 0L
+        personalProductsMode = mode
+        offersUiPrefs.edit().putString("list_mode", mode).apply()
+        productLibraryNextCursor = null
+        productLibraryLocalOffset = 0
+        productLibraryHasMoreLocal = false
+
+        // Show a previously loaded list immediately. Switching tabs should not trigger
+        // another network round-trip or flash the "updating results" state.
+        val cached = personalProductModeCache[mode]
+        if (cached != null) {
+            remoteListings = cached
+            productLibraryMessage = "عرض النتائج المحفوظة لقائمة $label. استخدم زر التحديث عند الحاجة لجلب أحدث البيانات."
+            return
+        }
+
+        remoteListings = emptyList()
+        productLibraryMessage = "تحميل قائمة $label لأول مرة…"
+        scope.launch {
+            productLibraryBusy = true
+            try {
+                val loaded = loadAllStorePersonalListings(
+                    context, stores, mode, cutoffMillis, serverBase, deviceToken
+                )
+                remoteListings = loaded
+                personalProductModeCache[mode] = loaded
+                productLibraryNextCursor = null
+                productLibraryLocalOffset = 0
+                productLibraryHasMoreLocal = false
+                if (mode == "active") {
+                    savePersonalWidgetSnapshot(context, loaded)
+                    refreshTrend2ProductsWidget(context)
+                }
+                productLibraryMessage = "تم تحميل قائمة $label لجميع المتاجر."
+            } catch (error: Exception) {
+                productLibraryMessage = "تعذر تحميل القائمة؛ تحقق من الاتصال أو استخدم النتائج المحلية. " +
+                    (error.message ?: "خطأ")
+            } finally {
+                productLibraryBusy = false
+            }
+        }
+    }
+
+    fun refreshCurrentPersonalProducts() {
+        if (productLibraryBusy) return
+        scope.launch {
+            productLibraryBusy = true
+            try {
+                val cacheMode = personalProductsMode
+                val cutoffMillis = if (cacheMode == "new") ensureNewProductEpoch() else 0L
+                val refreshed = loadAllStorePersonalListings(
+                    context, stores, cacheMode, cutoffMillis, serverBase, deviceToken
+                )
+                remoteListings = refreshed
+                personalProductModeCache[cacheMode] = refreshed
+                productLibraryNextCursor = null
+                productLibraryLocalOffset = 0
+                productLibraryHasMoreLocal = false
+                if (cacheMode == "active") {
+                    savePersonalWidgetSnapshot(context, refreshed)
+                    refreshTrend2ProductsWidget(context)
+                }
+                productLibraryMessage = if (cacheMode == "new" && refreshed.isEmpty()) {
+                    "لم يُعثر على منتجات جديدة في هذا الفحص."
+                } else {
+                    "تم تحديث النتائج المحلية والخادم."
+                }
+            } catch (error: Exception) {
+                productLibraryMessage = "تعذر التحديث: " + (error.message ?: "خطأ اتصال")
+            } finally {
+                productLibraryBusy = false
+            }
+        }
+    }
+
+    fun refreshNewPersonalProductsFromLastSearch() {
+        if (productLibraryBusy) return
+        personalProductsMode = "new"
+        offersUiPrefs.edit().putString("list_mode", "new").apply()
+        productLibraryNextCursor = null
+        productLibraryLocalOffset = 0
+        productLibraryHasMoreLocal = false
+        remoteListings = emptyList()
+        productLibraryMessage = "جارٍ تحديث قائمة الجديدة من آخر بحث…"
+        scope.launch {
+            productLibraryBusy = true
+            try {
+                val cutoffMillis = productLibraryNewSinceMillis.takeIf { it > 0L } ?: ensureNewProductEpoch()
+                productLibraryNewSinceMillis = cutoffMillis
+                val refreshed = loadAllStorePersonalListings(
+                    context, stores, "new", cutoffMillis, serverBase, deviceToken
+                )
+                productLibraryNextCursor = null
+                productLibraryLocalOffset = 0
+                productLibraryHasMoreLocal = false
+                remoteListings = refreshed
+                personalProductModeCache["new"] = refreshed
+                productLibraryMessage = when {
+                    refreshed.isEmpty() && deviceToken.isNullOrBlank() ->
+                        "لا توجد اكتشافات جديدة محلية منذ آخر بحث."
+                    refreshed.isEmpty() ->
+                        "لا توجد منتجات جديدة في آخر بحث؛ بقيت المنتجات القديمة في النشطة."
+                    deviceToken.isNullOrBlank() ->
+                        "تم تحديث قائمة الجديدة من نتائج الهاتف المحلية."
+                    else ->
+                        "تم تحديث قائمة الجديدة من آخر بحث."
+                }
+            } catch (error: Exception) {
+                productLibraryMessage = "تعذر تحديث قائمة الجديدة: " + (error.message ?: "خطأ")
+            } finally {
+                productLibraryBusy = false
+            }
+        }
+    }
     val scannerScript = remember(context) {
         runCatching { context.assets.open("scanner/trendyol-runner.js").bufferedReader().use { it.readText() } }.getOrDefault("")
     }
-    val imageGateScript = remember(context) {
-        runCatching { context.assets.open("scanner/image-gate.js").bufferedReader().use { it.readText() } }.getOrDefault("")
+    val storeEngineRuntimeScript = remember(context) {
+        runCatching { context.assets.open("scanner/store-engine-runtime.js").bufferedReader().use { it.readText() } }.getOrDefault("")
     }
+    val storeEngineScripts = remember(context, storeEngineRuntimeScript) {
+        StoreEngineRegistry.localCaptureStoreIds().mapNotNull { storeId ->
+            val definition = StoreEngineRegistry.definition(storeId) ?: return@mapNotNull null
+            val adapter = runCatching { context.assets.open(definition.assetPath).bufferedReader().use { it.readText() } }.getOrDefault("")
+            if (storeEngineRuntimeScript.isBlank() || adapter.isBlank()) null
+            else storeId to (storeEngineRuntimeScript + "\n" + adapter)
+        }.toMap()
+    }
+    val pendingStoreScannerUploads = remember { AtomicInteger(0) }
     val browserConsoleDeduper = remember { BrowserConsoleDeduper() }
     val pendingScannerUploads = remember { AtomicInteger(0) }
     fun recordBrowserEvent(message: String) {
         browserLogs = saveBrowserLog(context, browserLogs, message)
+    }
+    fun recordImageLoadFailure(detail: String) {
+        val safeDetail = detail.take(240)
+        imageLoadLogs = saveImageLoadDiagnostic(context, imageLoadLogs, safeDetail)
+        recordBrowserEvent("فشل تحميل صورة المنتج: " + safeDetail)
     }
     fun recordScannerDiagnostic(event: JSONObject) {
         scannerDiagnosticLogs = saveScannerDiagnosticLog(context, scannerDiagnosticLogs, event, webView?.url ?: currentUrl)
@@ -601,7 +863,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             recordBrowserEvent("أُلغي تنزيل تقرير التشخيص؛ لم يُنشأ ملف.")
         } else scope.launch {
             try {
-                val report = buildDiagnosticExport(browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl)
+                val report = buildDiagnosticExport(context, browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl, imageLoadLogs)
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { it.write(report.toByteArray(Charsets.UTF_8)) }
                         ?: error("DIAGNOSTIC_EXPORT_DESTINATION_UNAVAILABLE")
@@ -718,33 +980,92 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     val selectedStore = stores.firstOrNull { it.id == selectedStoreId } ?: stores.firstOrNull() ?: StoreProfile(
         id = "trendyol", name = "Trendyol", readiness = "FIXTURES_REQUIRED",
         origins = listOf("https://www.trendyol.com"),
-        settingsJson = """{"enabled":false,"monitorMode":"advertised_discount","imageAfterMatch":true}""",
+        settingsJson = """{"enabled":false,"monitorMode":"advertised_discount"}""",
         settingsFields = emptyList(), configurationModes = listOf("advertised_discount", "price_history_drop"),
         supportedModes = emptyList()
     )
 
+    fun startOtherStoreLocalEngine() {
+        if (scannerBusy || pendingStoreScannerUploads.get() > 0) return
+        val view = webView
+        if (view == null) {
+            scannerMessage = "المتصفح غير جاهز بعد."
+            return
+        }
+        val pageUrl = view.url ?: currentUrl
+        val detectedStoreId = storeIdFor(pageUrl, stores)
+        if (detectedStoreId != selectedStore.id || !StoreEngineRegistry.isLocalCaptureOnly(selectedStore.id)) {
+            scannerMessage = "افتح رابطًا تابعًا للمتجر المحدد أولًا؛ لم يطابق الرابط هذا المحرك."
+            return
+        }
+        val script = storeEngineScripts[selectedStore.id]
+        if (script.isNullOrBlank()) {
+            scannerMessage = "ملف محرك هذا المتجر غير موجود في النسخة الحالية."
+            return
+        }
+        // Keep one shared "last search" cutoff across retailers; do not reset it when
+        // a saved-link cycle advances from one store to another.
+        ensureNewProductEpoch()
+        val options = JSONObject().put("maxScrollSteps", 120).put("maxDurationMs", 600000).put("initialContentGraceMs", 15000)
+        val safeOptions = JSONObject.quote(options.toString())
+        scannerBusy = true
+        scannerPaused = false
+        autoAdvanceLocalEngineCycle = false
+        scannerMessage = "جارٍ بدء محرك ${selectedStore.name}؛ يحفظ النتائج على الهاتف فقط."
+        view.evaluateJavascript(script) {
+            view.post {
+                view.evaluateJavascript(
+                    "window.Trend2StoreEngine ? window.Trend2StoreEngine.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'STORE_ENGINE_NOT_INJECTED'}"
+                ) { raw ->
+                    val started = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
+                    if (!started.optBoolean("ok", false)) {
+                        scannerBusy = false
+                        scannerMessage = "تعذر بدء محرك ${selectedStore.name}: " + started.optString("error", "STORE_ENGINE_NOT_READY")
+                        recordBrowserEvent(scannerMessage)
+                    } else {
+                        scannerMessage = "بدأ محرك ${selectedStore.name} المستقل؛ النتائج محلية فقط ولا تُرسل للخادم قبل اعتماد المصدر."
+                        recordBrowserEvent(scannerMessage)
+                    }
+                }
+            }
+        }
+    }
+
     fun startSavedLinkCycle() {
         if (linkCursorBusy || scannerBusy || autoScanAfterNavigation || autoScanStartInFlight) return
-        beginNewProductScanEpoch()
+        val targetStoreId = selectedStore.id
+        val isTrendyol = targetStoreId == "trendyol"
+        val isLocalEngine = StoreEngineRegistry.isLocalCaptureOnly(targetStoreId)
+        if (!isTrendyol && !isLocalEngine) {
+            scannerMessage = "لا يوجد محرك فحص معتمد لهذا المتجر حتى الآن."
+            return
+        }
+        if (isTrendyol) beginNewProductScanEpoch()
         scope.launch {
             linkCursorBusy = true
             try {
-                require(selectedStore.id == "trendyol") { "SCANNER_STORE_NOT_SUPPORTED" }
-                val cursor = advanceSavedSearchLink(selectedStore.id, "")
+                require(isTrendyol || storeEngineScripts[targetStoreId].isNullOrBlank().not()) {
+                    "STORE_ENGINE_SCRIPT_NOT_READY"
+                }
+                val cursor = advanceSavedSearchLink(targetStoreId, "")
                 val target = cursor.optString("url")
                 require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
-                autoScanAfterNavigation = true
+                autoScanAfterNavigation = isTrendyol
+                autoStartLocalEngineAfterNavigation = isLocalEngine
+                autoAdvanceLocalEngineCycle = isLocalEngine
                 autoScanStartInFlight = false
                 scannerMessage = "جارٍ فتح الرابط المحفوظ " + cursor.optInt("position") +
-                    " من " + cursor.optInt("total") + " لبدء الفحص تلقائيًا…"
+                    " من " + cursor.optInt("total") + " لبدء محرك " + selectedStore.name + "…"
                 linkCursorMessage = scannerMessage
                 withContext(Dispatchers.Main.immediate) {
                     require(webView != null) { "WEBVIEW_NOT_READY" }
                     webView?.loadUrl(target)
-                    armAutoScanWatchdog()
+                    if (isTrendyol) armAutoScanWatchdog()
                 }
             } catch (error: Exception) {
                 autoScanAfterNavigation = false
+                autoStartLocalEngineAfterNavigation = false
+                autoAdvanceLocalEngineCycle = false
                 linkCursorMessage = "تعذر بدء دورة الروابط: " + (error.message ?: "خطأ")
                 scannerMessage = linkCursorMessage
             } finally {
@@ -846,11 +1167,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             return
         }
         val options=JSONObject().put("speedLevel",settings.optInt("speedLevel",5).coerceIn(1,10))
-            .put("maxScrollSteps",50).put("maxDurationMs",600000)
+            .put("maxScrollSteps",200).put("maxDurationMs",600000).put("initialContentGraceMs",18000)
             .put("minimumDiscountPercent",normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
             .put("applyDiscountThreshold",settings.optString("monitorMode","advertised_discount") == "advertised_discount")
-
-            .put("imageAfterMatch",settings.optBoolean("imageAfterMatch",true))
         val safe=JSONObject.quote(options.toString())
         val js=when(action) {
             "scan_start" -> "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safe + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
@@ -900,10 +1219,16 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 val cutoff = productLibraryNewSinceMillis
                                 val localRows = withContext(Dispatchers.IO) {
                                     loadLocalPendingListings(context, "trendyol", 0)
-                                }.let { filterNewPersonalProducts(it, cutoff) }
+                                }
+                                val cachedNewRows = withContext(Dispatchers.IO) {
+                                    loadPersonalProductsCache(context, "trendyol", "new")
+                                }
                                 remoteListings = filterNewPersonalProducts(
-                                    mergeLocalPendingListings(remoteListings, localRows), cutoff
+                                    mergePersonalProductSources(cachedNewRows, remoteListings, localRows), cutoff
                                 )
+                                withContext(Dispatchers.IO) {
+                                    savePersonalProductsCache(context, "trendyol", "new", remoteListings)
+                                }
                                 productLibraryNextCursor = null
                             }
                             val activeCacheForWidget = withContext(Dispatchers.IO) {
@@ -947,12 +1272,22 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 fetchPersonalListingsPage(serverBase, deviceToken!!, "trendyol", "active", false,
                                                     discoveredAfter = discoveredAfter)
                                             }
-                                            val localNewRows = withContext(Dispatchers.IO) { loadLocalPendingListings(context, "trendyol", 0) }
-                                            remoteListings = filterNewPersonalProducts(
-                                                mergeLocalPendingListings(page.rows, localNewRows), productLibraryNewSinceMillis
-                                            )
+                                            val localNewRows = withContext(Dispatchers.IO) {
+                                                loadLocalPendingListings(context, "trendyol", 0)
+                                            }
+                                            val cachedNewRows = withContext(Dispatchers.IO) {
+                                                loadPersonalProductsCache(context, "trendyol", "new")
+                                            }
+                                            val cachedActiveRows = withContext(Dispatchers.IO) {
+                                                loadPersonalProductsCache(context, "trendyol", "active")
+                                            }
+                                            val cachedRows = mergeLocalPendingListings(cachedNewRows, cachedActiveRows)
+                                            val mergedNewRows = mergePersonalProductSources(cachedRows, page.rows, localNewRows)
+                                            remoteListings = filterNewPersonalProducts(mergedNewRows, productLibraryNewSinceMillis)
                                             productLibraryNextCursor = page.nextCursor
-                                            withContext(Dispatchers.IO) { savePersonalProductsCache(context, "trendyol", "new", page.rows) }
+                                            withContext(Dispatchers.IO) {
+                                                savePersonalProductsCache(context, "trendyol", "new", remoteListings)
+                                            }
                                         }
                                     }
                                     scannerMessage = "حُفظ محليًا " + storedLocal + "؛ قبله الخادم " + serverStored +
@@ -1052,6 +1387,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     "PAGE_HIDDEN" -> "توقّف لأن الصفحة أصبحت مخفية"
                                     "CHALLENGE_DETECTED" -> "توقّف بسبب صفحة تحقق/حماية"
                                     "BATCH_UPLOAD_FAILED" -> "فشل حفظ دفعة؛ لم تُحسب كمنتجات محفوظة"
+                                    "PRODUCT_LIST_NOT_READY" -> "لم تظهر بطاقات منتجات Trendyol بعد انتظار اكتمال تحميل الصفحة؛ راجع خطأ React في سجل المتصفح أو أعد تحميل الرابط يدويًا"
                                     "USER_STOP" -> "أوقفته يدويًا"
                                     else -> event.optString("reason", "اكتمل الفحص")
                                 }
@@ -1120,6 +1456,165 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    } catch (_: Exception) { }
+                }
+            }
+        )
+    }
+
+    val storeScannerBridge = remember {
+        Trend2NativeStoreScannerBridge(
+            onBatch = { rawPayload ->
+                if (pendingStoreScannerUploads.incrementAndGet() > 1) {
+                    pendingStoreScannerUploads.decrementAndGet()
+                    false
+                } else {
+                    scope.launch {
+                        var batchId = ""
+                        val acknowledgement = JSONObject().put("ok", false).put("error", "LOCAL_ONLY_BATCH_SAVE_FAILED")
+                        try {
+                            val batch = JSONObject(rawPayload)
+                            batchId = batch.optString("batchId")
+                            val storeId = batch.optString("storeId")
+                            val currentPageUrl = webView?.url ?: currentUrl
+                            val currentStoreId = storeIdFor(currentPageUrl, stores)
+                            if (!scannerBusy || storeId != currentStoreId ||
+                                !StoreEngineRegistry.isLocalCaptureOnly(storeId)) {
+                                error("LOCAL_ONLY_SCANNER_CONTEXT_CHANGED")
+                            }
+                            val items = batch.optJSONArray("items") ?: JSONArray()
+                            val saved = withContext(Dispatchers.IO) {
+                                localFirstStore.saveLocalOnlyProducts(storeId, items)
+                            }
+                            val count = saved.optInt("stored")
+                            if (selectedPanelTab == "offers") {
+                                val cached = withContext(Dispatchers.IO) {
+                                    loadPersonalProductsCache(context, storeId, personalProductsMode)
+                                }
+                                val localRows = withContext(Dispatchers.IO) {
+                                    loadLocalPendingListings(context, storeId, 0)
+                                }
+                                val otherStoreRows = remoteListings.filter { it.optString("storeId") != storeId }
+                                val sameStoreRows = remoteListings.filter { it.optString("storeId") == storeId }
+                                val mergedStoreRows = mergePersonalProductSources(cached, sameStoreRows, localRows)
+                                val mergedAllStores = mergePersonalProductSources(otherStoreRows, mergedStoreRows, emptyList())
+                                remoteListings = if (personalProductsMode == "new" && productLibraryNewSinceMillis > 0L) {
+                                    filterNewPersonalProducts(mergedAllStores, productLibraryNewSinceMillis)
+                                } else mergedAllStores
+                            }
+                            acknowledgement.put("ok", true)
+                                .put("storeId", storeId)
+                                .put("stored", count)
+                                .put("localOnly", true)
+                                .put("serverStored", 0)
+                                .put("sourceApprovalState", "SOURCE_APPROVAL_REQUIRED")
+                            scannerMessage = "حُفظ محليًا في ${StoreEngineRegistry.definition(storeId)?.displayName ?: storeId}: $count منتجًا. لم تُرسل الأسعار إلى الخادم أو Telegram قبل اعتماد مصدر المتجر."
+                        } catch (error: Exception) {
+                            val reason = error.message ?: "LOCAL_ONLY_BATCH_SAVE_FAILED"
+                            acknowledgement.put("ok", false).put("error", reason.take(180))
+                            scannerMessage = "تعذر حفظ نتائج المحرك المحلي: " + reason
+                            recordBrowserEvent(scannerMessage)
+                        } finally {
+                            pendingStoreScannerUploads.decrementAndGet()
+                            if (batchId.isNotBlank()) {
+                                webView?.post {
+                                    val safeBatch = JSONObject.quote(batchId)
+                                    val safeResult = JSONObject.quote(acknowledgement.toString())
+                                    webView?.evaluateJavascript(
+                                        "window.Trend2StoreEngine && window.Trend2StoreEngine.ackBatch(" +
+                                            safeBatch + ", JSON.parse(" + safeResult + "));",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    true
+                }
+            },
+            onEvent = { rawEvent ->
+                scope.launch {
+                    try {
+                        val event = JSONObject(rawEvent)
+                        val storeId = event.optString("storeId")
+                        val storeName = StoreEngineRegistry.definition(storeId)?.displayName ?: storeId
+                        when (event.optString("type")) {
+                            "scan-start" -> {
+                                scannerBusy = true
+                                scannerSessionId = event.optString("sessionId")
+                                scannerMessage = "بدأ محرك $storeName المستقل؛ الحفظ محلي فقط إلى حين اعتماد مصدر المتجر."
+                                recordBrowserEvent(scannerMessage)
+                            }
+                            "scan-waiting" -> {
+                                scannerMessage = "ينتظر محرك $storeName ظهور بطاقات المنتجات بعد تحميل الموقع؛ لا يعتبر الصفحة فارغة فورًا."
+                            }
+                            "scan-diagnostic" -> {
+                                recordBrowserEvent("تشخيص محرك $storeName: " + event.toString())
+                            }
+                            "scan-progress" -> {
+                                scannerMessage = "$storeName · تمرير ${event.optInt("step")} · مستخرج ${event.optInt("extracted")}"
+                            }
+                            "scan-complete" -> {
+                                scannerBusy = false
+                                scannerPaused = false
+                                val reason = when (event.optString("reason")) {
+                                    "PAGE_END_CONFIRMED" -> "اكتمل المرور حتى نهاية الصفحة"
+                                    "PRODUCT_CARDS_NOT_FOUND" -> "لم تظهر بطاقات منتجات مطابقة لمحددات هذا المتجر بعد انتظار تحميل الصفحة؛ راجع تشخيص المحددات"
+                                    "SCROLL_BUDGET_REACHED" -> "اكتملت ميزانية التمرير"
+                                    "TIME_BUDGET_REACHED" -> "انتهت مهلة الفحص"
+                                    "CHALLENGE_DETECTED" -> "توقف عند صفحة تحقق/حماية"
+                                    "PAGE_HIDDEN" -> "أوقف لأن التطبيق أصبح مخفيًا"
+                                    "USER_STOP" -> "أوقف يدويًا"
+                                    "LOCAL_SAVE_FAILED" -> "تعذر حفظ الدفعة محليًا"
+                                    else -> event.optString("reason", "اكتمل الفحص")
+                                }
+                                scannerMessage = "$storeName · $reason · إجمالي مستخرج ${event.optInt("extracted")} · النتائج محلية فقط"
+                                recordBrowserEvent("انتهى محرك $storeName: " + scannerMessage)
+                                if (event.optString("reason") == "PAGE_END_CONFIRMED" && autoAdvanceLocalEngineCycle) {
+                                    scope.launch {
+                                        linkCursorBusy = true
+                                        try {
+                                            val profile = stores.firstOrNull { it.id == storeId } ?: error("STORE_NOT_FOUND")
+                                            val settings = runCatching { JSONObject(profile.settingsJson) }.getOrDefault(JSONObject())
+                                            val cycleMode = settings.optString("cycleMode", "once")
+                                            if (cycleMode !in setOf("once", "continuous")) {
+                                                autoAdvanceLocalEngineCycle = false
+                                                return@launch
+                                            }
+                                            val currentPageUrl = withContext(Dispatchers.Main.immediate) { webView?.url ?: currentUrl }
+                                            val cursor = advanceSavedSearchLink(storeId, currentPageUrl)
+                                            val wrapped = cursor.optBoolean("wrapped", false)
+                                            if (cycleMode == "once" && wrapped) {
+                                                autoAdvanceLocalEngineCycle = false
+                                                scannerMessage = "اكتملت دورة روابط $storeName مرة واحدة؛ بقيت المنتجات محفوظة محليًا."
+                                                recordBrowserEvent(scannerMessage)
+                                            } else {
+                                                if (wrapped && cycleMode == "continuous") {
+                                                    val interval = settings.optInt("scanIntervalMinutes", 15).coerceIn(5, 10080)
+                                                    scannerMessage = "اكتملت دورة $storeName؛ استراحة $interval دقيقة قبل الدورة التالية."
+                                                    recordBrowserEvent(scannerMessage)
+                                                    delay(interval * 60_000L)
+                                                    if (!autoAdvanceLocalEngineCycle) return@launch
+                                                }
+                                                val target = cursor.optString("url")
+                                                require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
+                                                autoStartLocalEngineAfterNavigation = true
+                                                withContext(Dispatchers.Main.immediate) { webView?.loadUrl(target) }
+                                            }
+                                        } catch (nextError: Exception) {
+                                            autoAdvanceLocalEngineCycle = false
+                                            autoStartLocalEngineAfterNavigation = false
+                                            scannerMessage = "انتهى فحص $storeName؛ تعذر الانتقال للرابط التالي: " + (nextError.message ?: "خطأ")
+                                            recordBrowserEvent(scannerMessage)
+                                        } finally {
+                                            linkCursorBusy = false
+                                        }
+                                    }
+                                } else if (autoAdvanceLocalEngineCycle && event.optString("reason") != "PAGE_END_CONFIRMED") {
+                                    autoAdvanceLocalEngineCycle = false
                                 }
                             }
                         }
@@ -1245,16 +1740,14 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             linkCursorMessage = "المؤشر المحلي: " + localCursor.optInt("position") + " من " +
                 localCursor.optInt("total") + " · الدورة " + localCursor.optLong("cycleCount")
         }
-        if (selectedPanelTab == "offers") {
-            // Offline-first: use cached personal products and pending scan results before any server request.
-            val status = when (personalProductsMode) { "archived" -> "archived"; "all" -> "all"; else -> "active" }
-            val cached = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, personalProductsMode) }
-            val pending = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
-            val merged = mergeLocalPendingListings(cached, pending)
-            remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(merged, productLibraryNewSinceMillis) else merged
-            val activeCache = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, "active") }
-            val activeLocal = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
-            savePersonalWidgetSnapshot(context, mergeLocalPendingListings(activeCache, activeLocal))
+        if (selectedPanelTab == "offers" && (serverBase.isBlank() || deviceToken.isNullOrBlank())) {
+            // Offline-first: aggregate the local cache and Room rows for every configured store.
+            val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
+            remoteListings = loadAllStorePersonalListings(context, stores, personalProductsMode, cutoff)
+            personalProductModeCache[personalProductsMode] = remoteListings
+            val activeRows = if (personalProductsMode == "active") remoteListings else
+                loadAllStorePersonalListings(context, stores, "active", 0L)
+            savePersonalWidgetSnapshot(context, activeRows)
             scope.launch { runCatching { refreshTrend2ProductsWidget(context) } }
         }
         if (serverBase.isBlank() || deviceToken.isNullOrBlank() || deviceToken == pairingSyncToken) return@LaunchedEffect
@@ -1279,25 +1772,18 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         localCursor.optInt("total") + " · الدورة " + localCursor.optInt("cycleCount")
                 }
                 "offers" -> {
-                    val status = when (personalProductsMode) { "archived" -> "archived"; "all" -> "all"; else -> "active" }
-                    val favorite = personalProductsMode == "favorites"
-                    val discoveredAfter = if (personalProductsMode == "new") {
-                        val cutoff = productLibraryNewSinceMillis.takeIf { it > 0L }
-                            ?: (System.currentTimeMillis() - PERSONAL_PRODUCT_NEW_WINDOW_MILLIS)
-                        java.time.Instant.ofEpochMilli(cutoff).toString()
-                    } else null
-                    val page = withContext(Dispatchers.IO) {
-                        fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId, status, favorite,
-                            discoveredAfter = discoveredAfter)
-                    }
-                    productLibraryNextCursor = page.nextCursor
-                    productLibraryLocalOffset = 100
-                    val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
-                    val merged = mergeLocalPendingListings(page.rows, local)
-                    remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(merged, productLibraryNewSinceMillis) else merged
-                    withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, page.rows) }
-                    savePersonalWidgetSnapshot(context, page.rows)
-                    productLibraryMessage = "تم تحديث مكتبة منتجاتك من سجل الأسعار المؤكد."
+                    val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
+                    remoteListings = loadAllStorePersonalListings(
+                        context, stores, personalProductsMode, cutoff, serverBase, deviceToken
+                    )
+                    personalProductModeCache[personalProductsMode] = remoteListings
+                    productLibraryNextCursor = null
+                    productLibraryLocalOffset = 0
+                    productLibraryHasMoreLocal = false
+                    val activeRows = if (personalProductsMode == "active") remoteListings else
+                        loadAllStorePersonalListings(context, stores, "active", 0L, serverBase, deviceToken)
+                    savePersonalWidgetSnapshot(context, activeRows)
+                    productLibraryMessage = "تم تحميل منتجات جميع المتاجر من الذاكرة المحلية وسجل الأسعار المتاح."
                     scope.launch { runCatching { refreshTrend2ProductsWidget(context) } }
                 }
                 "monitor" -> {
@@ -1322,6 +1808,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Navy)) {
             val viewportWidth = maxWidth
             val viewportHeight = maxHeight
+            val browserChromeHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
             val minPanelWidthDp = 190f
             val minPanelHeightDp = 220f
             val maxPanelWidthDp = 420f
@@ -1389,11 +1876,16 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
 
             key(webViewGeneration) {
             AndroidView(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().padding(top = browserChromeHeight),
                 factory = { ctx ->
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        // Keep product image URLs in the DOM for the scanner, but do not
+                        // download/render retailer images inside WebView. Offer thumbnails
+                        // are fetched separately by Trend2ProductImages for the control panel.
+                        settings.loadsImagesAutomatically = false
+                        settings.blockNetworkImage = true
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
                         settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -1405,21 +1897,21 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = false
                         settings.userAgentString = if (desktopMode) desktopUserAgent(ctx) else WebSettings.getDefaultUserAgent(ctx)
-                        if (imageGateScript.isNotBlank() &&
-                            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                            runCatching {
-                                WebViewCompat.addDocumentStartJavaScript(
-                                    this,
-                                    imageGateScript,
-                                    setOf("https://www.trendyol.com", "https://trendyol.com")
-                                )
-                            }.onFailure { recordBrowserEvent("تعذر تفعيل تأجيل صور المنتجات: " + (it.message ?: "DOCUMENT_START_SCRIPT_UNAVAILABLE")) }
-                        }
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                // A new main-frame navigation gets one engine injection. Repeated
+                                // onPageFinished callbacks for that same navigation must not reset
+                                // the local scanner instance or start the same search twice.
+                                lastStoreEngineInjectionKey = ""
+                                if (autoAdvanceLocalEngineCycle && !autoStartLocalEngineAfterNavigation && !scannerBusy) {
+                                    // A navigation not started by the local cycle cancels its pending continuation.
+                                    autoAdvanceLocalEngineCycle = false
+                                }
                                 if (scannerBusy) {
-                                    view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('PAGE_NAVIGATED')", null)
+                                    view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('PAGE_NAVIGATED'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
                                     scannerBusy = false
+                                    autoStartLocalEngineAfterNavigation = false
+                                    autoAdvanceLocalEngineCycle = false
                                     scannerMessage = "توقف الفحص بسبب الانتقال إلى صفحة أخرى."
                                 }
                                 loading = true
@@ -1444,16 +1936,15 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             autoScanAfterNavigation = false
                                             autoScanStartInFlight = true
                                             scannerBusy = true
-                                            scannerMessage = "تم تحميل رابط البحث المحفوظ؛ جارٍ تهيئة الماسح وبدء قراءة المنتجات والخصومات…"
+                                            armAutoScanWatchdog()
+                                            scannerMessage = "تم تحميل رابط البحث المحفوظ؛ جارٍ انتظار ظهور بطاقات المنتجات وتهيئة الماسح…"
                                             recordBrowserEvent(scannerMessage)
                                             val profile = stores.firstOrNull { it.id == "trendyol" }
                                             val settings = runCatching { JSONObject(profile?.settingsJson ?: "{}") }.getOrDefault(JSONObject())
                                             val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
-                                                .put("maxScrollSteps", 50).put("maxDurationMs", 600000)
+                                                .put("maxScrollSteps", 200).put("maxDurationMs", 600000).put("initialContentGraceMs", 18000)
                                                 .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
                                                 .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
-
-                                                .put("imageAfterMatch", settings.optBoolean("imageAfterMatch",true))
                                             val safeOptions = JSONObject.quote(options.toString())
                                             view?.evaluateJavascript(scannerScript) {
                                                 view?.postDelayed({
@@ -1481,13 +1972,47 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         } else {
                                             view?.evaluateJavascript(scannerScript, null)
                                         }
-                                    } else if (autoScanAfterNavigation) {
-                                        autoScanAfterNavigation = false
-                                        autoScanStartInFlight = false
-                                        autoScanGeneration += 1
-                                        scannerBusy = false
-                                        scannerMessage = "تعذر متابعة الدورة لأن الرابط التالي ليس صفحة بحث Trendyol."
-                                        linkCursorMessage = scannerMessage
+                                    } else {
+                                        val detectedStoreId = storeIdFor(url, stores)
+                                        val otherEngineScript = detectedStoreId?.let { storeEngineScripts[it] }
+                                        if (otherEngineScript != null) {
+                                            val storeEngineInjectionKey = "$detectedStoreId|$url"
+                                            if (lastStoreEngineInjectionKey == storeEngineInjectionKey) {
+                                                recordBrowserEvent("تم تجاهل حدث اكتمال تحميل مكرر للمحرك ${StoreEngineRegistry.definition(detectedStoreId)?.displayName ?: detectedStoreId}.")
+                                            } else {
+                                                lastStoreEngineInjectionKey = storeEngineInjectionKey
+                                                view?.evaluateJavascript(otherEngineScript) {
+                                                    if (autoStartLocalEngineAfterNavigation) {
+                                                        autoStartLocalEngineAfterNavigation = false
+                                                        val safeOptions = JSONObject.quote(JSONObject().put("maxScrollSteps", 120)
+                                                            .put("maxDurationMs", 600000).put("initialContentGraceMs", 15000).toString())
+                                                        view?.postDelayed({
+                                                            scannerBusy = true
+                                                            view?.evaluateJavascript(
+                                                                "window.Trend2StoreEngine ? window.Trend2StoreEngine.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'STORE_ENGINE_NOT_INJECTED'}"
+                                                            ) { raw ->
+                                                                val started = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
+                                                                if (!started.optBoolean("ok", false)) {
+                                                                    scannerBusy = false
+                                                                    scannerMessage = "تعذر بدء محرك المتجر المحفوظ: " + started.optString("error", "STORE_ENGINE_NOT_READY")
+                                                                } else {
+                                                                    scannerMessage = "بدأ محرك ${StoreEngineRegistry.definition(detectedStoreId)?.displayName ?: detectedStoreId} تلقائيًا بعد فتح رابط البحث المحفوظ؛ النتائج محلية فقط."
+                                                                }
+                                                            }
+                                                        }, 900L)
+                                                    } else {
+                                                        scannerMessage = "تم التعرف تلقائيًا على ${StoreEngineRegistry.definition(detectedStoreId)?.displayName ?: detectedStoreId} وتحميل محركه المستقل. اضغط بدء الفحص للبدء؛ الحفظ محلي فقط."
+                                                    }
+                                                }
+                                            }
+                                        } else if (autoScanAfterNavigation) {
+                                            autoScanAfterNavigation = false
+                                            autoScanStartInFlight = false
+                                            autoScanGeneration += 1
+                                            scannerBusy = false
+                                            scannerMessage = "تعذر متابعة الدورة لأن الرابط التالي ليس صفحة بحث Trendyol."
+                                            linkCursorMessage = scannerMessage
+                                        }
                                     }
                                     recordBrowserEvent("اكتمل التحميل ${safeHostLabel(url)}")
                                 }
@@ -1500,7 +2025,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     loading = false
                                     navigationError = "تعذر تحميل الصفحة: ${error?.description ?: "خطأ اتصال"}"
                                     if (scannerBusy) {
-                                        view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('MAIN_FRAME_LOAD_ERROR')", null)
+                                        view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('MAIN_FRAME_LOAD_ERROR'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
+                                        autoStartLocalEngineAfterNavigation = false
+                                        autoAdvanceLocalEngineCycle = false
                                         scannerBusy = false
                                         autoScanAfterNavigation = false
                                         autoScanStartInFlight = false
@@ -1546,18 +2073,22 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         android.webkit.ConsoleMessage.MessageLevel.ERROR,
                         android.webkit.ConsoleMessage.MessageLevel.WARNING
                     )) {
-                    val level = consoleMessage.messageLevel().name
-                    browserConsoleDeduper.next(
-                        level = level,
-                        message = consoleMessage.message(),
-                        source = consoleMessage.sourceId(),
-                        line = consoleMessage.lineNumber()
-                    )?.let(::recordBrowserEvent)
+                    val message = consoleMessage.message()
+                    if (!shouldIgnoreExpectedWebViewNoise(message)) {
+                        val level = consoleMessage.messageLevel().name
+                        browserConsoleDeduper.next(
+                            level = level,
+                            message = message,
+                            source = consoleMessage.sourceId(),
+                            line = consoleMessage.lineNumber()
+                        )?.let(::recordBrowserEvent)
+                    }
                 }
                 return true
             }
         }
                         addJavascriptInterface(scannerBridge, "Trend2NativeScanner")
+                        addJavascriptInterface(storeScannerBridge, "Trend2NativeStoreScanner")
                         loadUrl(currentUrl)
                         webView = this
                     }
@@ -1584,55 +2115,30 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                 Box(Modifier.fillMaxSize()) {
                     val panelUiScale = (panelUiScalePercent / 100f).coerceIn(0.65f, 1f)
                     CompositionLocalProvider(LocalDensity provides Density(density.density * panelUiScale, fontScale = density.fontScale * 0.90f)) {
+                    Box(Modifier.fillMaxSize()) {
+                    val tabs = listOf("control" to "التحكم", "links" to "الروابط", "offers" to "العروض", "monitor" to "المراقبة", "more" to "المزيد", "backup" to "النسخ", "stores" to "المتاجر")
+                    val tabVisuals = mapOf(
+                        "control" to ("⚙️" to Color(0xFF38BDF8)),
+                        "links" to ("🔗" to Color(0xFF34D399)),
+                        "offers" to ("🛍️" to Color(0xFFF59E0B)),
+                        "monitor" to ("📊" to Color(0xFFA78BFA)),
+                        "more" to ("🧭" to Color(0xFF60A5FA)),
+                        "backup" to ("🔐" to Color(0xFF2DD4BF)),
+                        "stores" to ("🏬" to Color(0xFFF472B6))
+                    )
+                    val offersOwnScroll = expanded && selectedPanelTab == "offers"
                     Column(
                         Modifier.fillMaxSize()
-                            .verticalScroll(rememberScrollState())
+                            .then(if (offersOwnScroll) Modifier else Modifier.verticalScroll(rememberScrollState()))
                             .padding(
                                 start = 9.dp,
-                                top = if (expanded) 30.dp else 8.dp,
+                                top = if (expanded) { if (selectedPanelTab == "offers") 272.dp else 133.dp } else 8.dp,
                                 end = 9.dp,
                                 bottom = if (expanded) 28.dp else 8.dp
                             ),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.weight(1f)) {
-                            Text("TREND2 NEXT", color = Orange, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            Text(selectedStore.name, color = Color.White, fontWeight = FontWeight.Bold)
-                        }
-                        if (!expanded) {
-                            IconButton(
-                                onClick = { startSavedLinkCycle() },
-                                enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight && selectedStore.id == "trendyol",
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = "بدء دورة الروابط المحفوظة", tint = if (linkCursorBusy) Muted else Orange)
-                            }
-                        }
-                        Box(
-                            Modifier.size(30.dp).pointerInput(viewportWidth,viewportHeight) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    val dx=with(density) { dragAmount.x.toDp().value }
-                                    val dy=with(density) { dragAmount.y.toDp().value }
-                                    val maxLeft=(viewportWidth.value-panelWidth-12f).coerceAtLeast(12f)
-                                    val maxTop=(viewportHeight.value-(if(expanded) panelHeightDp else 68f)-12f).coerceAtLeast(72f)
-                                    panelLeftDp=(panelLeftDp+dx).coerceIn(12f,maxLeft)
-                                    panelTopDp=(panelTopDp+dy).coerceIn(72f,maxTop)
-                                    panelPrefs.edit().putFloat("leftDp",panelLeftDp).putFloat("topDp",panelTopDp).apply()
-                                }
-                            },
-                            contentAlignment=Alignment.Center
-                        ) { Text("⠿",color=Orange,fontSize=17.sp,fontWeight=FontWeight.Bold) }
-                        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "طي" else "فتح") }
-                    }
                     if (expanded) {
-                        val tabs = listOf("control" to "التحكم", "links" to "الروابط", "offers" to "العروض", "monitor" to "المراقبة", "more" to "المزيد", "backup" to "النسخ", "stores" to "المتاجر")
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            tabs.forEach { (id, label) ->
-                                FilterChip(selected = selectedPanelTab == id, onClick = { selectedPanelTab = id }, label = { Text(label, maxLines = 1, softWrap = false) })
-                            }
-                        }
                         when (selectedPanelTab) {
                             "control" -> {
                                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF283342)), modifier = Modifier.fillMaxWidth()) {
@@ -1641,58 +2147,84 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         Text("يفحص الصفحة المفتوحة داخل WebView على الهاتف فقط. الخادم لا يفتح المتجر ولا يشغّل متصفحًا؛ بل يتحقق من البيانات ويحفظها ويرسل التنبيهات.", color = Muted, style = MaterialTheme.typography.bodySmall)
                                         Button(
                                             onClick = { startSavedLinkCycle() },
-                                            enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight && selectedStore.id == "trendyol",
+                                            enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight &&
+                                        (selectedStore.id == "trendyol" || StoreEngineRegistry.isLocalCaptureOnly(selectedStore.id)),
                                             modifier = Modifier.fillMaxWidth()
                                         ) { Text(if (linkCursorBusy) "جارٍ فتح الرابط المحفوظ…" else "بدء دورة الروابط المحفوظة") }
                                         Button(onClick = {
-                                            val host = try { URI(webView?.url ?: "").host?.lowercase() } catch (_: Exception) { null }
-                                            val settings = runCatching { JSONObject(selectedStore.settingsJson) }.getOrDefault(JSONObject())
-                                            when {
-                                                selectedStore.id != "trendyol" -> scannerMessage = "الماسح الحالي مخصص لـ Trendyol فقط."
-                                                host !in setOf("www.trendyol.com", "trendyol.com") -> scannerMessage = "افتح صفحة بحث أو تصنيف Trendyol أولًا."
-                                                scannerScript.isBlank() -> scannerMessage = "ملف ماسح Trendyol غير موجود داخل التطبيق؛ أعد تثبيت إصدار يحتوي عليه."
-                                                else -> {
-                                                    scannerBusy = true
-                                                    scannerMessage = "جارٍ بدء فحص الصفحة الظاهرة…"
-                                                    val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
-                                                        .put("maxScrollSteps", 50).put("maxDurationMs", 600000)
-                                                        .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
-                                                        .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
-
-                                                        .put("imageAfterMatch", settings.optBoolean("imageAfterMatch",true))
-                                                    val safeOptions = JSONObject.quote(options.toString())
-                                                    webView?.evaluateJavascript(
-                                                        "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
-                                                    ) { result ->
-                                                        val response = runCatching { JSONObject(result ?: "{}") }.getOrDefault(JSONObject())
-                                                        if (!response.optBoolean("ok", false)) {
-                                                            scannerBusy = false
-                                                            scannerMessage = "تعذر بدء الماسح: " + response.optString("error", "الصفحة غير جاهزة")
+                                            if (selectedStore.id != "trendyol") {
+                                                startOtherStoreLocalEngine()
+                                            } else {
+                                                val host = try { URI(webView?.url ?: "").host?.lowercase() } catch (_: Exception) { null }
+                                                val settings = runCatching { JSONObject(selectedStore.settingsJson) }.getOrDefault(JSONObject())
+                                                when {
+                                                    host !in setOf("www.trendyol.com", "trendyol.com") -> scannerMessage = "افتح صفحة بحث أو تصنيف Trendyol أولًا."
+                                                    scannerScript.isBlank() -> scannerMessage = "ملف ماسح Trendyol غير موجود داخل التطبيق؛ أعد تثبيت إصدار يحتوي عليه."
+                                                    else -> {
+                                                        val view = webView
+                                                        if (view == null) {
+                                                            scannerMessage = "المتصفح غير جاهز بعد."
                                                         } else {
-                                                            beginNewProductScanEpoch()
+                                                            scannerBusy = true
+                                                            autoScanStartInFlight = true
+                                                            scannerMessage = "جارٍ تهيئة ماسح Trendyol والتحقق من جاهزية الصفحة…"
+                                                            armAutoScanWatchdog()
+                                                            val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
+                                                                .put("maxScrollSteps", 200).put("maxDurationMs", 600000).put("initialContentGraceMs", 18000)
+                                                                .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
+                                                                .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
+                                                            val safeOptions = JSONObject.quote(options.toString())
+                                                            // A page can finish before React has mounted; reinject the versioned runner
+                                                            // immediately before starting instead of assuming the prior page callback ran.
+                                                            view.evaluateJavascript(scannerScript) {
+                                                                view.postDelayed({
+                                                                    view.evaluateJavascript(
+                                                                        "window.Trend2TrendyolScanner ? window.Trend2TrendyolScanner.start(JSON.parse(" + safeOptions + ")) : {ok:false,error:'SCANNER_NOT_INJECTED'}"
+                                                                    ) { result ->
+                                                                        val response = runCatching { JSONObject(result ?: "{}") }.getOrDefault(JSONObject())
+                                                                        if (!response.optBoolean("ok", false)) {
+                                                                            scannerBusy = false
+                                                                            autoScanStartInFlight = false
+                                                                            autoScanGeneration += 1
+                                                                            scannerMessage = "تعذر بدء الماسح: " + response.optString("error", "الصفحة غير جاهزة")
+                                                                            recordBrowserEvent(scannerMessage)
+                                                                        } else {
+                                                                            beginNewProductScanEpoch()
+                                                                        }
+                                                                    }
+                                                                }, 500L)
+                                                            }
                                                         }
                                                     }
                                                 }
                                             }
                                         }, enabled = !scannerBusy, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9F3336))) {
-                                            Text(if (scannerBusy) "Hunter يعمل على الصفحة…" else "بدء فحص الصفحة المفتوحة")
+                                            Text(if (scannerBusy) "المحرك يعمل على الصفحة…" else "بدء فحص الصفحة المفتوحة")
                                         }
-                                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.fillMaxWidth()) {
-                                            OutlinedButton(onClick={ webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.pause()",null) },
-                                                enabled=scannerBusy && !scannerPaused,modifier=Modifier.weight(1f)) { Text("إيقاف مؤقت") }
-                                            OutlinedButton(onClick={ webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.resume()",null) },
-                                                enabled=scannerBusy && scannerPaused,modifier=Modifier.weight(1f)) { Text("استئناف") }
+                                        if (selectedStore.id == "trendyol") {
+                                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.fillMaxWidth()) {
+                                                OutlinedButton(onClick={ webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.pause()",null) },
+                                                    enabled=scannerBusy && !scannerPaused,modifier=Modifier.weight(1f)) { Text("إيقاف مؤقت") }
+                                                OutlinedButton(onClick={ webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.resume()",null) },
+                                                    enabled=scannerBusy && scannerPaused,modifier=Modifier.weight(1f)) { Text("استئناف") }
+                                            }
                                         }
                                         OutlinedButton(onClick = {
-                                            webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('USER_STOP')", null)
+                                            webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('USER_STOP'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
+                                            if (linkCursorBusy && autoAdvanceLocalEngineCycle) webView?.stopLoading()
                                             scannerBusy = false; scannerPaused=false
+                                            autoStartLocalEngineAfterNavigation = false
+                                            autoAdvanceLocalEngineCycle = false
                                             scannerMessage = "تم إرسال أمر الإيقاف."
-                                        }, enabled = scannerBusy, modifier = Modifier.fillMaxWidth()) { Text("إيقاف Hunter") }
+                                        }, enabled = scannerBusy || autoAdvanceLocalEngineCycle, modifier = Modifier.fillMaxWidth()) { Text("إيقاف Hunter") }
                                         Text(scannerMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                         Text("المتجر الحالي: " + selectedStore.name + " · فحص مرئي يدوي فقط · بلا حد ثابت لعدد المنتجات · حد التمرير والوقت فقط", color = Muted, style = MaterialTheme.typography.labelSmall)
                                         Text("جاهزية التشغيل المجدول فقط: " + readinessArabic(selectedStore.readiness), color = Muted, style = MaterialTheme.typography.labelSmall)
-                                        if (selectedStore.readiness == "FIXTURES_REQUIRED") {
+                                        if (selectedStore.id == "trendyol" && selectedStore.readiness == "FIXTURES_REQUIRED") {
                                             Text("هذه الحالة لا تمنع الفحص اليدوي. ابدأ الفحص ما دامت صفحة Trendyol والتطبيق ظاهرين على الشاشة.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        if (StoreEngineRegistry.isLocalCaptureOnly(selectedStore.id)) {
+                                            Text("هذا محرك مستقل ويحفظ النتائج على الهاتف فقط. لن يرسل الأسعار أو التنبيهات للخادم قبل اعتماد مصدر المتجر واختبارات المطابقة.", color = Orange, style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
                                 }
@@ -1741,7 +2273,103 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("إعدادات البطارية والأذونات للتطبيق") }
-                                Text("الفحص بالخلفية غير متاح في هذا الإصدار؛ إعداد البطارية لا ينشئ Runner ولا يتجاوز Doze.", color = Orange, style = MaterialTheme.typography.labelSmall)
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1B2B40)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text("البحث التلقائي في الخلفية", color = Color.White, fontWeight = FontWeight.Bold,
+                                                    style = MaterialTheme.typography.bodySmall)
+                                                Text("الهاتف هو محرك البحث والخادم المحلي؛ Cloudflare يبقى وسيط Telegram ولا ينفذ البحث.",
+                                                    color = Color(0xFF93C5FD), style = MaterialTheme.typography.labelSmall)
+                                                Text("تُحفظ النتائج على الهاتف أولًا ثم تُرسل إلى Cloudflare عند توفر الإنترنت.",
+                                                    color = Muted, style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            Switch(
+                                                checked = backgroundSearchEnabled,
+                                                onCheckedChange = { requested ->
+                                                    val accepted = BackgroundSearchScheduler.setEnabled(context, requested)
+                                                    if (!accepted) {
+                                                        backgroundSearchEnabled = false
+                                                        backgroundSearchMessage = "تعذر التفعيل: ملف محرك Trendyol الخلفي غير موجود."
+                                                    } else {
+                                                        backgroundSearchEnabled = requested
+                                                        backgroundSearchMessage = if (requested) "تم تفعيل البحث؛ بدأ فحص أول رابط محفوظ الآن." else "تم إيقاف البحث الخلفي."
+                                                        if (requested && Build.VERSION.SDK_INT >= 33 &&
+                                                            !NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                        }
+                                                    }
+                                                },
+                                                enabled = BackgroundSearchScheduler.hasApprovedSource(context)
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text("الفاصل بين عمليات البحث", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                                Text("يُحفظ على الهاتف؛ يحاول Android تنفيذ الفحص بهذا الفاصل وقد يؤخر النظام وقت التشغيل.",
+                                                    color = Muted, style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            Box {
+                                                OutlinedButton(
+                                                    onClick = { backgroundIntervalMenuExpanded = true },
+                                                    modifier = Modifier.height(34.dp),
+                                                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        containerColor = Color(0xFF1D4ED8).copy(alpha = 0.24f),
+                                                        contentColor = Color(0xFFDBEAFE)
+                                                    ),
+                                                    shape = RoundedCornerShape(8.dp)
+                                                ) {
+                                                    Text("⏱ $backgroundIntervalMinutes دقيقة",
+                                                        style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                                }
+                                                DropdownMenu(
+                                                    expanded = backgroundIntervalMenuExpanded,
+                                                    onDismissRequest = { backgroundIntervalMenuExpanded = false }
+                                                ) {
+                                                    listOf(15, 30, 60).forEach { minutes ->
+                                                        DropdownMenuItem(
+                                                            text = {
+                                                                Text(
+                                                                    (if (backgroundIntervalMinutes == minutes) "✓  " else "") + "$minutes دقيقة",
+                                                                    color = if (backgroundIntervalMinutes == minutes) Color(0xFF60A5FA) else Color.White,
+                                                                    style = MaterialTheme.typography.bodySmall
+                                                                )
+                                                            },
+                                                            onClick = {
+                                                                backgroundIntervalMinutes = minutes
+                                                                BackgroundSearchScheduler.saveInterval(context, minutes)
+                                                                backgroundIntervalMenuExpanded = false
+                                                                backgroundSearchMessage = "تم حفظ الفاصل: $minutes دقيقة."
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            backgroundSearchMessage,
+                                            color = if (BackgroundSearchScheduler.hasApprovedSource(context)) Color(0xFF4ADE80) else Orange,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Text(
+                                            "يعمل البحث في WebView منفصلة ويظهر إشعارًا مستمرًا أثناء التشغيل. يعيد استخدام محلل Trendyol نفسه ولا يتجاوز CAPTCHA أو حماية الموقع، ويتوقف مؤقتًا 6 ساعات عند اكتشافها.",
+                                            color = Muted, style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Text(
+                                            "يفحص كل تشغيل رابط Trendyol محفوظًا واحدًا ثم ينتقل إلى الرابط التالي في التشغيل اللاحق. تُحفظ النتائج في Room وتظهر في قائمة المنتجات مع إشعار Android، ثم تزامن إلى Cloudflare وTelegram عند توفر الخادم.",
+                                            color = Muted, style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(
                                         onClick = {
@@ -1785,10 +2413,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 }
                                 Button(
                                     onClick = { startSavedLinkCycle() },
-                                    enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight && selectedStore.id == "trendyol",
+                                    enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight &&
+                                        (selectedStore.id == "trendyol" || StoreEngineRegistry.isLocalCaptureOnly(selectedStore.id)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text(if (linkCursorBusy) "جارٍ فتح الرابط المحفوظ…" else "بدء دورة الروابط المحفوظة") }
-                                Text("يفتح رابط البحث المحفوظ ثم يبدأ فحصه تلقائيًا، وينتقل إلى الرابط التالي عند اكتمال الصفحة. هذا الإصدار يفحص Trendyol فقط؛ المتاجر الأخرى للتصفح وحفظ الروابط حاليًا.",
+                                Text("يتعرف التطبيق على نطاق الرابط ويحفظه للمتجر الصحيح. دورة Trendyol تستخدم محركها المعتاد؛ المتاجر الأخرى تستخدم محركات مستقلة بحفظ محلي فقط حتى اعتماد مصادرها.",
                                     color = Muted, style = MaterialTheme.typography.labelSmall)
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(enabled = !linkCursorBusy, onClick = {
@@ -1814,6 +2443,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 }
                                                 val target = cursor.optString("url")
                                                 require(target.startsWith("https://")) { "NEXT_SAVED_LINK_INVALID" }
+                                                val targetStoreId = storeIdFor(target, stores)
+                                                autoAdvanceLocalEngineCycle = false
+                                                autoStartLocalEngineAfterNavigation = targetStoreId != null &&
+                                                    StoreEngineRegistry.isLocalCaptureOnly(targetStoreId)
                                                 withContext(Dispatchers.Main.immediate) { webView?.loadUrl(target) }
                                                 linkCursorMessage = "فتح الرابط " + cursor.optInt("position") + " من " +
                                                     cursor.optInt("total") + " · الدورة " + cursor.optLong("cycleCount")
@@ -1834,30 +2467,36 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     scope.launch {
                                         val labelLines = bulkLinkLabels.lines()
                                         val entries = SavedLinkInputParser.parse(bulkLinkUrls, bulkLinkLabels)
-                                        val targetStore = selectedStore
-                                        val targetStoreId = targetStore.id
+                                        val fallbackStoreId = selectedStore.id
+                                        val profilesById = stores.associateBy { it.id }
+                                        val profileOrigins = stores.associate { it.id to it.origins }
                                         if (entries.isEmpty()) { linksMessage = "أدخل رابطًا واحدًا على الأقل."; return@launch }
                                         if (entries.size > 50) { linksMessage = "الحد الأقصى 50 رابطًا في العملية الواحدة."; return@launch }
-                                        val allowedHosts = targetStore.origins.mapNotNull { origin ->
-                                            try { URI(origin).host?.lowercase() } catch (_: Exception) { null }
-                                        }.toSet()
                                         linksBusy = true
-                                        linksMessage = "جارٍ تحليل الروابط وحفظها على الجهاز…"
+                                        linksMessage = "جارٍ التعرف على المتاجر وتحليل الروابط وحفظها…"
                                         var saved = 0
                                         var duplicates = 0
                                         var synced = 0
                                         val errors = mutableListOf<String>()
                                         val failedEntries = mutableListOf<Pair<Int, String>>()
+                                        val detectedStoreCounts = linkedMapOf<String, Int>()
                                         try {
                                             for (entry in entries) {
                                                 val originalLine = entry.lineIndex
                                                 val rawUrl = entry.url
                                                 try {
+                                                    val targetStoreId = StoreEngineRegistry.detectStoreId(rawUrl, profileOrigins)
+                                                        ?: fallbackStoreId
+                                                    val targetStore = profilesById[targetStoreId] ?: selectedStore
+                                                    val allowedHosts = targetStore.origins.mapNotNull { origin ->
+                                                        try { URI(origin).host?.lowercase() } catch (_: Exception) { null }
+                                                    }.toSet()
                                                     val normalized = SearchUrlPolicy.validate(targetStoreId, rawUrl, allowedHosts)
                                                     val label = entry.label
                                                     val local = withContext(Dispatchers.IO) {
                                                         localFirstStore.addLink(targetStoreId, normalized, label, allowedHosts)
                                                     }
+                                                    detectedStoreCounts[targetStoreId] = (detectedStoreCounts[targetStoreId] ?: 0) + 1
                                                     if (local.optBoolean("duplicate", false)) duplicates++ else saved++
                                                     val localId = local.optString("localId")
                                                     val remoteId = local.optString("remoteId")
@@ -1872,9 +2511,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             if (id.isNotBlank() && withContext(Dispatchers.IO) {
                                                                 localFirstStore.markLinkSynced(targetStoreId, localId, id)
                                                             }) synced++
-                                                        } catch (syncError: Exception) {
-                                                            // The local record is durable and remains pending; retry after reconnect.
-                                                            errors += "السطر " + (originalLine + 1) + " محفوظ محليًا وينتظر المزامنة."
+                                                        } catch (_: Exception) {
+                                                            errors += "السطر " + (originalLine + 1) + " محفوظ محليًا في " + targetStore.name + " وينتظر المزامنة."
                                                         }
                                                     }
                                                 } catch (error: Exception) {
@@ -1882,14 +2520,21 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     errors += "السطر " + (originalLine + 1) + ": " + (error.message ?: "فشل التحقق")
                                                 }
                                             }
-                                            remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(targetStoreId) }
+                                            val singleDetectedStore = detectedStoreCounts.keys.singleOrNull()
+                                            val listStoreId = singleDetectedStore ?: fallbackStoreId
+                                            if (singleDetectedStore != null) selectedStoreId = singleDetectedStore
+                                            remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(listStoreId) }
                                             bulkLinkUrls = failedEntries.joinToString("\n") { it.second }
                                             bulkLinkLabels = failedEntries.joinToString("\n") { (line, _) -> labelLines.getOrNull(line).orEmpty() }
+                                            val storeSummary = detectedStoreCounts.entries.joinToString("، ") { (id, count) ->
+                                                (profilesById[id]?.name ?: id) + ": " + count
+                                            }
                                             linksMessage = "حُفظ محليًا: $saved · مكرر: $duplicates" +
+                                                (if (storeSummary.isNotBlank()) " · المتاجر المتعرّف عليها: $storeSummary" else "") +
                                                 (if (synced > 0) " · تزامن مع الخادم: $synced" else "") +
-                                                (if (serverBase.isBlank() || deviceToken.isNullOrBlank()) " · سيُزامن بعد الإقران" else "") +
+                                                (if (serverBase.isBlank() || deviceToken.isNullOrBlank()) " · ستتم المزامنة بعد الإقران" else "") +
                                                 (if (errors.isNotEmpty()) " · ملاحظات: " + errors.take(4).joinToString("؛ ") else "")
-                                            recordBrowserEvent("حُفظت روابط بحث محليًا للمتجر " + targetStoreId)
+                                            recordBrowserEvent("حُفظت روابط البحث بعد التعرف التلقائي على المتاجر: " + storeSummary)
                                         } finally { linksBusy = false }
                                     }
                                 }, enabled = !linksBusy, modifier = Modifier.fillMaxWidth()) {
@@ -1971,232 +2616,288 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 }
                             }
                             "offers" -> {
-                                Text("منتجاتي · سجل الأسعار الشخصي", color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("كل منتج محفوظ له سجل مستقل. إزالة المنتج تنقله إلى الأرشيف ولا تمسح الأسعار أو تاريخ التنبيهات.", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                val offerModes = listOf(
-                                    "active" to "النشطة",
-                                    "new" to "الجديدة",
-                                    "favorites" to "المفضلة",
-                                    "all" to "الكل",
-                                    "archived" to "المؤرشفة"
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                                    listOf(offerModes.take(3), offerModes.drop(3)).forEach { rowModes ->
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                                            rowModes.forEach { (mode, label) ->
-                                                val selected = personalProductsMode == mode
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        val newCutoff = if (mode == "new") ensureNewProductEpoch() else productLibraryNewSinceMillis
-                                                        personalProductsMode = mode
-                                                        if (mode == "new") productLibraryNewSinceMillis = newCutoff
-                                                        if (mode == "new") {
-                                                            // Never leave the previous Active results visible while the New query is loading.
-                                                            remoteListings = emptyList()
-                                                            productLibraryMessage = "جارٍ تحميل المنتجات الجديدة لهذا الفحص فقط…"
-                                                        }
-                                                        productLibraryNextCursor = null
-                                                        productLibraryLocalOffset = 0
-                                                        productLibraryHasMoreLocal = false
-                                                        scope.launch {
-                                                            productLibraryBusy = true
-                                                            try {
-                                                                val cached = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, mode) }
-                                                                val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
-                                                                productLibraryHasMoreLocal = local.size == 100
-                                                                productLibraryLocalOffset = local.size
-                                                                val merged = mergeLocalPendingListings(cached, local)
-                                                                remoteListings = if (mode == "new") filterNewPersonalProducts(merged, newCutoff) else merged
-                                                                if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
-                                                                    val discoveredAfter = newCutoff.takeIf { mode == "new" && it > 0L }
-                                                                        ?.let { java.time.Instant.ofEpochMilli(it).toString() }
-                                                                    val page = withContext(Dispatchers.IO) {
-                                                                        fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId,
-                                                                            when (mode) { "archived" -> "archived"; "all" -> "all"; else -> "active" },
-                                                                            mode == "favorites", discoveredAfter = discoveredAfter)
-                                                                    }
-                                                                    productLibraryNextCursor = page.nextCursor
-                                                                    val merged = mergeLocalPendingListings(page.rows, local)
-                                                                    remoteListings = if (mode == "new") filterNewPersonalProducts(merged, newCutoff) else merged
-                                                                    withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, mode, page.rows) }
-                                                                    if (mode == "active") {
-                                                                        savePersonalWidgetSnapshot(context, page.rows)
-                                                                        refreshTrend2ProductsWidget(context)
-                                                                    }
-                                                                    productLibraryMessage = "تم تحديث قائمة " + label
-                                                                }
-                                                            } catch (error: Exception) {
-                                                                productLibraryMessage = "تعذر تحديث المكتبة؛ تظهر النتائج المحلية المطابقة: " + (error.message ?: "خطأ")
-                                                            } finally { productLibraryBusy = false }
-                                                        }
-                                                    },
-                                                    enabled = !productLibraryBusy,
-                                                    modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 42.dp),
-                                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
-                                                    colors = if (selected) ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF263B51)) else ButtonDefaults.outlinedButtonColors()
-                                                ) {
-                                                    Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                                }
-                                            }
-                                            repeat(3 - rowModes.size) { Spacer(Modifier.weight(1f)) }
-                                        }
-                                    }
-                                }
-                                OutlinedButton(onClick = {
-                                    scope.launch {
-                                        productLibraryBusy = true
-                                        try {
-                                            val cacheMode = personalProductsMode
-                                            val cutoffMillis = if (cacheMode == "new") ensureNewProductEpoch() else 0L
-                                            val discoveredAfter = cutoffMillis.takeIf { it > 0L }
-                                                ?.let { java.time.Instant.ofEpochMilli(it).toString() }
-                                            val cached = withContext(Dispatchers.IO) { loadPersonalProductsCache(context, selectedStoreId, cacheMode) }
-                                            val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
-                                            productLibraryHasMoreLocal = local.size == 100
-                                            productLibraryLocalOffset = local.size
-                                            val localMerged = mergeLocalPendingListings(cached, local)
-                                            remoteListings = if (cacheMode == "new") filterNewPersonalProducts(localMerged, cutoffMillis) else localMerged
-                                            if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
-                                                val page = withContext(Dispatchers.IO) {
-                                                    fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId,
-                                                        when (cacheMode) { "archived" -> "archived"; "all" -> "all"; else -> "active" },
-                                                        cacheMode == "favorites", discoveredAfter = discoveredAfter)
-                                                }
-                                                productLibraryNextCursor = page.nextCursor
-                                                val merged = mergeLocalPendingListings(page.rows, local)
-                                                remoteListings = if (cacheMode == "new") filterNewPersonalProducts(merged, cutoffMillis) else merged
-                                                withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, cacheMode, page.rows) }
-                                                if (cacheMode == "active") {
-                                                    savePersonalWidgetSnapshot(context, page.rows)
-                                                    refreshTrend2ProductsWidget(context)
-                                                }
-                                            }
-                                            productLibraryMessage = if (cacheMode == "new") {
-                                                if (remoteListings.isEmpty()) "لم يُعثر على منتجات جديدة في هذا الفحص؛ بقيت قائمة الجديدة فارغة كما ينبغي."
-                                                else "تظهر هنا المنتجات التي أُضيفت إلى مكتبتك منذ بداية آخر فحص أو عادت أسعارها للانخفاض بعد ارتفاعها."
-                                            } else "تم تحديث منتجاتك. يمكنك إضافة أداة Trend2 من قائمة أدوات الشاشة الرئيسية في Android."
-                                        } catch (error: Exception) {
-                                            productLibraryMessage = "تعذر التحديث: " + (error.message ?: "خطأ اتصال")
-                                        } finally { productLibraryBusy = false }
-                                    }
-                                }, enabled = !productLibraryBusy, modifier = Modifier.fillMaxWidth()) { Text(if (productLibraryBusy) "جارٍ تحديث النتائج…" else "تحديث النتائج المحلية / الخادم") }
-                                if (personalProductsMode == "new") OutlinedButton(
-                                    onClick = {
-                                        scope.launch {
-                                            if (productLibraryBusy) return@launch
-                                            productLibraryBusy = true
-                                            remoteListings = emptyList()
-                                            productLibraryNextCursor = null
-                                            productLibraryLocalOffset = 0
-                                            productLibraryHasMoreLocal = false
-                                            productLibraryMessage = "جارٍ إعادة بناء قائمة الجديدة من آخر بحث…"
-                                            try {
-                                                val cutoffMillis = productLibraryNewSinceMillis.takeIf { it > 0L } ?: ensureNewProductEpoch()
-                                                productLibraryNewSinceMillis = cutoffMillis
-                                                val discoveredAfter = java.time.Instant.ofEpochMilli(cutoffMillis).toString()
-                                                val local = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId, 0) }
-                                                productLibraryHasMoreLocal = local.size == 100
-                                                productLibraryLocalOffset = local.size
-                                                val page = if (!deviceToken.isNullOrBlank() && serverBase.isNotBlank()) {
-                                                    withContext(Dispatchers.IO) {
-                                                        fetchPersonalListingsPage(serverBase, deviceToken!!, selectedStoreId,
-                                                            "active", false, discoveredAfter = discoveredAfter)
-                                                    }
-                                                } else PersonalListingsPage(emptyList(), null)
-                                                productLibraryNextCursor = page.nextCursor
-                                                val mergedPage = mergeLocalPendingListings(page.rows, local)
-                                                val refreshed = filterNewPersonalProducts(mergedPage, cutoffMillis)
-                                                remoteListings = refreshed
-                                                withContext(Dispatchers.IO) {
-                                                    savePersonalProductsCache(context, selectedStoreId, "new", refreshed)
-                                                }
-                                                productLibraryMessage = when {
-                                                    refreshed.isEmpty() && deviceToken.isNullOrBlank() ->
-                                                        "لا توجد اكتشافات جديدة محلية منذ آخر بحث. اربط الخادم لمزامنة النتائج المؤكدة."
-                                                    refreshed.isEmpty() ->
-                                                        "تم تحديث القائمة: لا توجد منتجات جديدة في آخر بحث. المنتجات القديمة بقيت في «النشطة»."
-                                                    deviceToken.isNullOrBlank() ->
-                                                        "تم تحديث القائمة من نتائج الهاتف المحلية فقط؛ لم تُعرض المنتجات القديمة."
-                                                    else ->
-                                                        "تم تحديث القائمة من آخر بحث فقط؛ أُزيلت النتائج القديمة وبقيت المنتجات الجديدة."
-                                                }
-                                            } catch (error: Exception) {
-                                                productLibraryMessage = "تعذر تحديث قائمة الجديدة: " + (error.message ?: "خطأ")
-                                            } finally { productLibraryBusy = false }
-                                        }
-                                    },
-                                    enabled = !productLibraryBusy,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(if (productLibraryBusy) "جارٍ تحديث قائمة الجديدة…" else "تحديث قائمة الجديدة من آخر بحث")
-                                }
-                                Text(productLibraryMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
-                                if (deviceToken.isNullOrBlank()) Text("اربط الجهاز بالخادم لمزامنة الأرشيف وسجل الأسعار بين الهاتف وتيليجرام. تبقى نتائج الفحص المحلي ظاهرة هنا.", color = Orange, style = MaterialTheme.typography.labelSmall)
                                 val newCutoffMillis = productLibraryNewSinceMillis.takeIf { it > 0L } ?: 0L
-                                val displayedPersonalListings = if (personalProductsMode == "new") {
-                                    filterNewPersonalProducts(remoteListings, newCutoffMillis)
-                                } else remoteListings
-                                if (displayedPersonalListings.isEmpty()) Text(
-                                    when (personalProductsMode) {
-                                        "archived" -> "لا توجد منتجات مؤرشفة."
-                                        "new" -> "لا توجد منتجات جديدة في هذا الفحص. المنتجات النشطة تظهر في قائمة «النشطة» ولا تُعرض هنا."
-                                        else -> "لا توجد منتجات في هذه القائمة بعد. ستضاف المنتجات التي يكتشفها الماسح تلقائيًا."
+                                LaunchedEffect(remoteListings, personalProductsMode, newCutoffMillis, selectedDiscountBand, selectedProductSort) {
+                                    // Filtering and sorting thousands of cached offers must not block Compose's UI thread.
+                                    val rowsSnapshot = remoteListings
+                                    val modeSnapshot = personalProductsMode
+                                    val cutoffSnapshot = newCutoffMillis
+                                    val bandSnapshot = selectedDiscountBand
+                                    val sortSnapshot = selectedProductSort
+                                    val prepared = withContext(Dispatchers.Default) {
+                                        val displayed = if (modeSnapshot == "new") filterNewPersonalProducts(rowsSnapshot, cutoffSnapshot)
+                                            else rowsSnapshot
+                                        displayed.size to sortPersonalProducts(
+                                            filterPersonalProductsByDiscountBand(displayed, bandSnapshot),
+                                            sortSnapshot
+                                        )
+                                    }
+                                    displayedPersonalListingsCount = prepared.first
+                                    filteredPersonalListings = prepared.second
+                                }
+                                LaunchedEffect(selectedProductSort, selectedDiscountBand, personalProductsMode, filteredPersonalListings) {
+                                    if (offersGridState.firstVisibleItemIndex > 0 || offersGridState.firstVisibleItemScrollOffset > 0) {
+                                        offersGridState.animateScrollToItem(0)
+                                    }
+                                }
+                                if (filteredPersonalListings.isEmpty()) Text(
+                                    if (displayedPersonalListingsCount == 0) {
+                                        when (personalProductsMode) {
+                                            "archived" -> "لا توجد منتجات مؤرشفة."
+                                            "new" -> "لا توجد منتجات جديدة في هذا الفحص. المنتجات النشطة تظهر في قائمة «النشطة» ولا تُعرض هنا."
+                                            else -> "لا توجد منتجات في هذه القائمة بعد."
+                                        }
+                                    } else {
+                                        val selectedLabel = PERSONAL_PRODUCT_DISCOUNT_BANDS
+                                            .firstOrNull { it.id == selectedDiscountBand }?.label ?: "الكل"
+                                        "لا توجد منتجات ضمن نطاق الخصم $selectedLabel."
                                     },
                                     color = Muted, style = MaterialTheme.typography.bodySmall
                                 )
-                                displayedPersonalListings.forEach { item ->
+                                val offersBaseDensity = LocalDensity.current
+                                CompositionLocalProvider(
+                                    LocalDensity provides Density(
+                                        offersBaseDensity.density * offersListZoom,
+                                        fontScale = offersBaseDensity.fontScale * offersListZoom
+                                    )
+                                ) {
+                                    LazyVerticalGrid(
+                                        state = offersGridState,
+                                        columns = GridCells.Fixed(offersGridColumns),
+                                        modifier = Modifier.fillMaxWidth().weight(1f)
+                                            // Keep the LazyColumn viewport and its measured bounds in sync.
+                                            // Pinch changes are accumulated locally and committed once on gesture end;
+                                            // scaling the whole LazyColumn layer clips rows at the viewport edge.
+                                            .pointerInput(offersListZoom) {
+                                                awaitEachGesture {
+                                                    awaitFirstDown(requireUnconsumed = false)
+                                                    var committedGestureScale = offersListZoom
+                                                    do {
+                                                        val event = awaitPointerEvent()
+                                                        val pressedChanges = event.changes.filter { it.pressed }
+                                                        if (pressedChanges.size >= 2) {
+                                                            val previousCenterX = pressedChanges.map { it.previousPosition.x }.average().toFloat()
+                                                            val previousCenterY = pressedChanges.map { it.previousPosition.y }.average().toFloat()
+                                                            val currentCenterX = pressedChanges.map { it.position.x }.average().toFloat()
+                                                            val currentCenterY = pressedChanges.map { it.position.y }.average().toFloat()
+                                                            val previousSpan = pressedChanges.map { change ->
+                                                                val dx = change.previousPosition.x - previousCenterX
+                                                                val dy = change.previousPosition.y - previousCenterY
+                                                                kotlin.math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
+                                                            }.average().toFloat()
+                                                            val currentSpan = pressedChanges.map { change ->
+                                                                val dx = change.position.x - currentCenterX
+                                                                val dy = change.position.y - currentCenterY
+                                                                kotlin.math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
+                                                            }.average().toFloat()
+                                                            val gestureZoom = if (previousSpan > 0.1f) currentSpan / previousSpan else 1f
+                                                            if (gestureZoom.isFinite() && kotlin.math.abs(gestureZoom - 1f) > 0.001f) {
+                                                                val currentScale = committedGestureScale
+                                                                val nextScale = (currentScale * gestureZoom).coerceIn(0.75f, 1.50f)
+                                                                if (kotlin.math.abs(nextScale - currentScale) > 0.001f) {
+                                                                    committedGestureScale = nextScale
+                                                                    pressedChanges.forEach { it.consume() }
+                                                                }
+                                                            }
+                                                        }
+                                                    } while (event.changes.any { it.pressed })
+                                                    // Commit once when the gesture finishes. Compose remeasures the list only once.
+                                                    if (kotlin.math.abs(committedGestureScale - offersListZoom) > 0.001f) {
+                                                        offersListZoom = committedGestureScale
+                                                        offersUiPrefs.edit().putFloat("list_zoom", committedGestureScale).apply()
+                                                    }
+                                                }
+                                            },
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        contentPadding = PaddingValues(bottom = 8.dp)
+                                    ) {
+                                gridItems(
+                                    items = filteredPersonalListings,
+                                    key = { item -> item.optString("listingKey").ifBlank {
+                                        (item.optString("storeId") + ":" + item.optString("listingId")).ifBlank { "row-${item.hashCode()}" }
+                                    } }
+                                ) { item ->
                                     val listingKey = item.optString("listingKey")
                                     val currentMinor = item.optLong("latestPriceMinor", -1L)
                                     val referenceMinor = item.optLong("referencePriceMinor", -1L)
-                                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)), modifier = Modifier.fillMaxWidth()) {
-                                        Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1A29)),
+                                        shape = RoundedCornerShape(if (offersGridColumns == 4) 10.dp else 14.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            Modifier.padding(when (offersGridColumns) { 4 -> 3.dp; 2 -> 4.dp; else -> 9.dp }),
+                                            verticalArrangement = Arrangement.spacedBy(if (offersGridColumns == 1) 5.dp else 2.dp)
+                                        ) {
                                             // Use one shared price resolver so cards never silently lose the old price
                                             // when only the advertised percentage or reference price is available.
                                             val oldPriceMinor = personalProductPreviousPriceMinor(item, currentMinor)
                                             val visibleDiscount = personalProductDiscountPercent(item, currentMinor)
                                             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                                val thumbnailSize = (maxWidth * 0.48f).coerceAtMost(240.dp)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
-                                                ProductThumbnail(item.productImageUrls(), size = thumbnailSize, onLoadFailure = { recordBrowserEvent("تعذر تحميل صورة العرض: $it") })
-                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
-                                                    if (visibleDiscount in 1.0..100.0) {
-                                                        Surface(color = Color(0xFF14532D), shape = RoundedCornerShape(9.dp)) {
-                                                            Text("🏷 خصم ${String.format(java.util.Locale.US, "%.0f", visibleDiscount)}%",
-                                                                color = Color(0xFFBBF7D0), fontWeight = FontWeight.ExtraBold,
-                                                                style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp), modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                                                if (offersGridColumns == 1) {
+                                                    val thumbnailWidth = (maxWidth * 0.54f).coerceIn(124.dp, 184.dp)
+                                                    val thumbnailHeight = (thumbnailWidth * 1.28f).coerceIn(174.dp, 236.dp)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+                                                        ProductThumbnail(item.productImageUrls(), size = thumbnailWidth, width = thumbnailWidth, height = thumbnailHeight,
+                                                            onLoadFailure = { recordImageLoadFailure(it) })
+                                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            StoreBrandBadge(item.optString("storeId").ifBlank { "trendyol" })
+                                                            Text(item.optString("title", item.optString("listingId")), color = Color.White, fontWeight = FontWeight.Bold)
+                                                            if (visibleDiscount in 1.0..100.0) {
+                                                                Surface(color = Color(0xFF14532D), shape = RoundedCornerShape(9.dp)) {
+                                                                    Text("🏷 خصم ${String.format(java.util.Locale.US, "%.0f", visibleDiscount)}%",
+                                                                        color = Color(0xFFBBF7D0), fontWeight = FontWeight.ExtraBold,
+                                                                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
+                                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                                                                }
+                                                            }
+                                                            Surface(color = Color(0xFF123B32), shape = RoundedCornerShape(10.dp)) {
+                                                                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                                                                    horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                                    Text("💰", style = MaterialTheme.typography.titleMedium)
+                                                                    Column {
+                                                                        Text(if (item.optString("priceBasis") == "CART_CONDITIONAL") "سعر السلة (مشروط)" else "السعر الجديد",
+                                                                            color = Color(0xFFBBF7D0), style = MaterialTheme.typography.labelSmall)
+                                                                        Text(if (currentMinor > 0) String.format(java.util.Locale.US, "%.2f %s", currentMinor / 100.0, item.optString("currency", "TRY")) else "غير متاح",
+                                                                            color = Color(0xFF4ADE80), fontWeight = FontWeight.ExtraBold,
+                                                                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp))
+                                                                    }
+                                                                }
+                                                            }
+                                                            if (oldPriceMinor > currentMinor && oldPriceMinor > 0) {
+                                                                Text(String.format(java.util.Locale.US, "السعر السابق: %.2f %s", oldPriceMinor / 100.0, item.optString("currency", "TRY")),
+                                                                    color = Muted, style = MaterialTheme.typography.titleSmall,
+                                                                    textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+                                                            }
                                                         }
                                                     }
-                                                    Text(if (currentMinor > 0) String.format(java.util.Locale.US, "السعر الجديد: %.2f %s", currentMinor / 100.0, item.optString("currency", "TRY")) else "السعر غير متاح",
-                                                        color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                                                    if (oldPriceMinor > currentMinor && oldPriceMinor > 0) {
-                                                        Text(String.format(java.util.Locale.US, "السعر السابق: %.2f %s", oldPriceMinor / 100.0, item.optString("currency", "TRY")),
-                                                            color = Muted, style = MaterialTheme.typography.titleSmall,
-                                                            textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+                                                } else {
+                                                    // Compact grid cards keep the product photo dominant and move all key
+                                                    // facts into short, single-line rows beneath it.
+                                                    val fourColumnGrid = offersGridColumns == 4
+                                                    val infoFont = if (fourColumnGrid) 7.sp else 9.sp
+                                                    val imageWidth = maxWidth
+                                                    val imageHeight = imageWidth * if (fourColumnGrid) 0.94f else 0.98f
+                                                    val discoveredCompact = item.optString("firstSeenAt").take(10).ifBlank { "—" }
+                                                    val compactStatus = when {
+                                                        item.optBoolean("localOnly", false) -> "محلي فقط"
+                                                        item.optBoolean("localRejected", false) -> "مرفوض للمزامنة"
+                                                        item.optBoolean("localPending", false) -> "بانتظار المزامنة"
+                                                        item.optBoolean("latestConfirmed", false) -> "سعر مؤكد"
+                                                        else -> "غير مؤكد"
+                                                    }
+                                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                        ProductThumbnail(item.productImageUrls(), size = imageWidth, width = imageWidth, height = imageHeight,
+                                                            onLoadFailure = { recordImageLoadFailure(it) })
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            StoreBrandBadge(item.optString("storeId").ifBlank { "trendyol" }, compact = true)
+                                                            if (visibleDiscount in 1.0..100.0) {
+                                                                Surface(color = Color(0xFF14532D), shape = RoundedCornerShape(6.dp)) {
+                                                                    Text("−" + String.format(java.util.Locale.US, "%.0f", visibleDiscount) + "%",
+                                                                        color = Color(0xFFBBF7D0), fontWeight = FontWeight.ExtraBold,
+                                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = infoFont),
+                                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp), maxLines = 1)
+                                                                }
+                                                            }
+                                                        }
+                                                        Text(
+                                                            item.optString("title", item.optString("listingId")),
+                                                            color = Color.White,
+                                                            fontWeight = FontWeight.Bold,
+                                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = if (fourColumnGrid) 7.5.sp else 9.5.sp),
+                                                            maxLines = 2,
+                                                            minLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Surface(color = Color(0xFF123B32), shape = RoundedCornerShape(6.dp)) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth().padding(
+                                                                    horizontal = if (fourColumnGrid) 3.dp else 5.dp,
+                                                                    vertical = if (fourColumnGrid) 2.dp else 3.dp
+                                                                ),
+                                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Text(
+                                                                    if (item.optString("priceBasis") == "CART_CONDITIONAL") "سلة" else "السعر",
+                                                                    color = Color(0xFFBBF7D0),
+                                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = if (fourColumnGrid) 6.sp else 7.5.sp),
+                                                                    maxLines = 1
+                                                                )
+                                                                Spacer(Modifier.weight(1f))
+                                                                Text(
+                                                                    if (currentMinor > 0) String.format(java.util.Locale.US, "%.2f", currentMinor / 100.0) else "—",
+                                                                    color = Color(0xFF4ADE80),
+                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                    style = MaterialTheme.typography.titleSmall.copy(fontSize = if (fourColumnGrid) 8.5.sp else 11.sp),
+                                                                    maxLines = 1,
+                                                                    softWrap = false
+                                                                )
+                                                                if (oldPriceMinor > currentMinor && oldPriceMinor > 0) {
+                                                                    Text(
+                                                                        String.format(java.util.Locale.US, "%.2f", oldPriceMinor / 100.0),
+                                                                        color = Muted,
+                                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = if (fourColumnGrid) 6.sp else 7.5.sp),
+                                                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
+                                                                        maxLines = 1,
+                                                                        softWrap = false
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text("📅 " + discoveredCompact, color = Muted,
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = infoFont), maxLines = 1)
+                                                            Text(compactStatus, color = if (item.optBoolean("latestConfirmed", false)) Color(0xFF86EFAC) else Orange,
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = infoFont), maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis)
+                                                        }
                                                     }
                                                 }
-                                                }
                                             }
-                                            if (referenceMinor > currentMinor && currentMinor > 0 && oldPriceMinor != referenceMinor) Text(
-                                                String.format(java.util.Locale.US, "السعر الأصلي: %.2f %s", referenceMinor / 100.0, item.optString("currency", "TRY")),
-                                                color = Muted, style = MaterialTheme.typography.bodySmall)
-                                            val discovered = item.optString("firstSeenAt").replace('T', ' ').take(16)
-                                            val lastObserved = item.optString("latestObservedAt").replace('T', ' ').take(16)
-                                            Text("تاريخ الاكتشاف: " + if (discovered.isBlank()) "غير متاح" else discovered, color = Muted, style = MaterialTheme.typography.labelSmall)
-                                            Text("آخر تحديث للسعر: " + if (lastObserved.isBlank()) item.optString("observedAt", "غير متاح") else lastObserved, color = Muted, style = MaterialTheme.typography.labelSmall)
-                                            Text(when {
-                                                item.optBoolean("localRejected", false) -> "محفوظ محليًا · رفض الخادم: " + item.optString("rejectionReason", "غير معروف")
-                                                item.optBoolean("localPending", false) -> "نتيجة محلية بانتظار التحقق والمزامنة"
-                                                item.optBoolean("latestConfirmed", false) -> "سعر مؤكد · دورة تنبيه " + item.optInt("alertCycleNumber", 0) + " · " + item.optString("alertCyclePhase", "غير مسلحة")
-                                                else -> "السعر غير مؤكد؛ لا يُستخدم لإرسال تنبيه"
-                                            }, color = if (item.optBoolean("latestConfirmed", false)) Muted else Orange, style = MaterialTheme.typography.labelSmall)
+                                            if (offersGridColumns == 1) {
+                                                if (referenceMinor > currentMinor && currentMinor > 0 && oldPriceMinor != referenceMinor) Text(
+                                                    String.format(java.util.Locale.US, "السعر الأصلي: %.2f %s", referenceMinor / 100.0, item.optString("currency", "TRY")),
+                                                    color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                val discovered = item.optString("firstSeenAt").replace('T', ' ').take(16)
+                                                val lastObserved = item.optString("latestObservedAt").replace('T', ' ').take(16)
+                                                Text("تاريخ الاكتشاف: " + if (discovered.isBlank()) "غير متاح" else discovered, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                                Text("آخر تحديث للسعر: " + if (lastObserved.isBlank()) item.optString("observedAt", "غير متاح") else lastObserved, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                                Text(when {
+                                                    item.optBoolean("localOnly", false) -> "محفوظ على الهاتف فقط · محرك تجريبي بانتظار اعتماد مصدر المتجر"
+                                                    item.optBoolean("localRejected", false) -> "محفوظ محليًا · رفض الخادم: " + item.optString("rejectionReason", "غير معروف")
+                                                    item.optBoolean("localPending", false) -> "نتيجة محلية بانتظار التحقق والمزامنة"
+                                                    item.optBoolean("latestConfirmed", false) -> "سعر مؤكد · دورة تنبيه " + item.optInt("alertCycleNumber", 0) + " · " + item.optString("alertCyclePhase", "غير مسلحة")
+                                                    else -> "السعر غير مؤكد؛ لا يُستخدم لإرسال تنبيه"
+                                                }, color = if (item.optBoolean("localOnly", false)) Orange else if (item.optBoolean("latestConfirmed", false)) Muted else Orange, style = MaterialTheme.typography.labelSmall)
+                                            }
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                                                 TextButton(
-                                                    onClick = { loadAddress(webView, item.optString("url")) },
-                                                    modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 42.dp),
-                                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
-                                                ) { Text("فتح المنتج", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
+                                                    onClick = {
+                                                        val storeId = item.optString("storeId", selectedStoreId)
+                                                        productLibraryMessage = when (openStoreProduct(context, item, storeId)) {
+                                                            StoreProductOpenResult.OPENED_IN_TRENDYOL ->
+                                                                "تم فتح المنتج مباشرة في تطبيق Trendyol."
+                                                            StoreProductOpenResult.OPENED_BY_ANDROID ->
+                                                                "أُرسل رابط المنتج إلى تطبيق المتجر أو المتصفح الذي يدعمه Android."
+                                                            StoreProductOpenResult.INVALID_PRODUCT_URL ->
+                                                                "تعذر فتح المنتج: رابط صفحة المنتج غير صالح أو لا يطابق متجره."
+                                                            StoreProductOpenResult.NO_HANDLER_AVAILABLE ->
+                                                                "لم يعثر Android على تطبيق أو متصفح لفتح رابط المنتج."
+                                                        }
+                                                    },
+                                                    modifier = Modifier.weight(1f).then(if (offersGridColumns == 1) Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 42.dp) else Modifier.height(if (offersGridColumns == 4) 24.dp else 30.dp)),
+                                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = if (offersGridColumns == 1) 4.dp else 1.dp)
+                                                ) { Text(if (offersGridColumns == 4) "↗" else "فتح المنتج", style = MaterialTheme.typography.labelSmall.copy(fontSize = if (offersGridColumns == 4) 8.sp else 8.5.sp), maxLines = 1, softWrap = false) }
                                                 TextButton(onClick = {
                                                     scope.launch {
                                                         if (listingKey.isBlank() || deviceToken.isNullOrBlank() || serverBase.isBlank()) {
@@ -2208,9 +2909,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             productHistoryNextCursor = page.nextCursor
                                                         } catch (error: Exception) { productLibraryMessage = "تعذر تحميل التاريخ: " + (error.message ?: "خطأ") }
                                                     }
-                                                }, modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 42.dp),
-                                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
-                                                ) { Text("سجل الأسعار", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
+                                                }, modifier = Modifier.weight(1f).then(if (offersGridColumns == 1) Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 42.dp) else Modifier.height(if (offersGridColumns == 4) 24.dp else 30.dp)),
+                                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = if (offersGridColumns == 1) 4.dp else 1.dp)
+                                                ) { Text(if (offersGridColumns == 4) "▤" else "سجل الأسعار", style = MaterialTheme.typography.labelSmall.copy(fontSize = if (offersGridColumns == 4) 11.sp else 10.sp), maxLines = 1, softWrap = false) }
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                                                 if (listingKey.isNotBlank() && !deviceToken.isNullOrBlank() && !serverBase.isBlank()) {
@@ -2220,27 +2921,23 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 val updated = withContext(Dispatchers.IO) { updatePersonalListing(serverBase, deviceToken!!, listingKey,
                                                                     JSONObject().put("favorite", !item.optBoolean("favorite", false))) }
                                                                 productLibraryMessage = if (updated) "تم تحديث المفضلة." else "تعذر تحديث المفضلة."
-                                                                val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
-                                                                    ?.let { java.time.Instant.ofEpochMilli(it).toString() }
-                                                                val latest = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
-                                                                    if (personalProductsMode == "archived") "archived" else "active",
-                                                                    personalProductsMode == "favorites", newSince) }
-                                                                remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(latest, productLibraryNewSinceMillis) else latest
-                                                                withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest) }
-                                                                val activeRows = if (personalProductsMode == "active") latest else withContext(Dispatchers.IO) {
-                                                                    fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", false)
-                                                                }
-                                                                if (personalProductsMode != "active") savePersonalProductsCache(context, selectedStoreId, "active", activeRows)
-                                                                savePersonalWidgetSnapshot(context, activeRows)
-                                                                refreshTrend2ProductsWidget(context)
+                                                                personalProductModeCache.clear()
+                                                                val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
+                                                                 remoteListings = loadAllStorePersonalListings(
+                                                                     context, stores, personalProductsMode, cutoff, serverBase, deviceToken
+                                                                 )
+                                                                 val activeRows = if (personalProductsMode == "active") remoteListings else
+                                                                     loadAllStorePersonalListings(context, stores, "active", 0L, serverBase, deviceToken)
+                                                                 savePersonalWidgetSnapshot(context, activeRows)
+                                                                 refreshTrend2ProductsWidget(context)
                                                             } catch (error: Exception) { productLibraryMessage = "تعذر تحديث المفضلة: " + (error.message ?: "خطأ") }
                                                         }
-                                                    }, modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 46.dp),
-                                                        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
+                                                    }, modifier = Modifier.weight(1f).then(if (offersGridColumns == 1) Modifier.defaultMinSize(minWidth = 0.dp, minHeight = 46.dp) else Modifier.height(if (offersGridColumns == 4) 24.dp else 28.dp)),
+                                                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = if (offersGridColumns == 1) 4.dp else 1.dp)
                                                     ) {
-                                                        Text(if (item.optBoolean("favorite", false)) "إزالة المفضلة" else "إضافة للمفضلة",
-                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                        Text(if (offersGridColumns == 4) { if (item.optBoolean("favorite", false)) "♥" else "♡" } else if (item.optBoolean("favorite", false)) "إزالة المفضلة" else "إضافة للمفضلة",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     }
                                                     OutlinedButton(onClick = {
                                                         scope.launch {
@@ -2250,33 +2947,23 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                     updatePersonalListing(serverBase, deviceToken!!, listingKey, JSONObject().put("status", target))
                                                                 }
                                                                 if (!statusSaved) error("PERSONAL_LISTING_STATUS_NOT_SAVED")
-                                                                val currentModeStatus = when (personalProductsMode) {
-                                                                    "archived" -> "archived"
-                                                                    "all" -> "all"
-                                                                    else -> "active"
-                                                                }
-                                                                val currentModeCutoff = if (personalProductsMode == "new") productLibraryNewSinceMillis.takeIf { it > 0L }
-                                                                    ?.let { java.time.Instant.ofEpochMilli(it).toString() } else null
-                                                                val refreshedModeRows = withContext(Dispatchers.IO) {
-                                                                    fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
-                                                                        currentModeStatus, personalProductsMode == "favorites", currentModeCutoff)
-                                                                }
-                                                                remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(refreshedModeRows, productLibraryNewSinceMillis)
-                                                                    else refreshedModeRows
-                                                                withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, refreshedModeRows) }
-                                                                val activeRows = if (target == "active") remoteListings else withContext(Dispatchers.IO) {
-                                                                    fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId, "active", false)
-                                                                }
-                                                                if (target == "archived") savePersonalProductsCache(context, selectedStoreId, "active", activeRows)
-                                                                savePersonalWidgetSnapshot(context, activeRows)
-                                                                refreshTrend2ProductsWidget(context)
+                                                                personalProductModeCache.clear()
+                                                                val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
+                                                                 remoteListings = loadAllStorePersonalListings(
+                                                                     context, stores, personalProductsMode, cutoff, serverBase, deviceToken
+                                                                 )
+                                                                 val activeRows = loadAllStorePersonalListings(
+                                                                     context, stores, "active", 0L, serverBase, deviceToken
+                                                                 )
+                                                                 savePersonalWidgetSnapshot(context, activeRows)
+                                                                 refreshTrend2ProductsWidget(context)
                                                                 productLibraryMessage = if (target == "archived") "نُقل المنتج إلى الأرشيف وأُوقفت تنبيهاته؛ تاريخه محفوظ." else "تمت استعادة المنتج إلى القائمة النشطة؛ التنبيهات تبقى متوقفة حتى تفعيلها يدويًا."
                                                             } catch (error: Exception) { productLibraryMessage = "تعذر تغيير حالة المنتج: " + (error.message ?: "خطأ") }
                                                         }
                                                     }, modifier = Modifier.weight(1f).defaultMinSize(minWidth = 0.dp, minHeight = 46.dp),
                                                         contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp)
                                                     ) {
-                                                        Text(if (personalProductsMode == "archived") "استعادة" else "إزالة إلى الأرشيف",
+                                                        Text(if (offersGridColumns == 4) { if (personalProductsMode == "archived") "↩" else "▣" } else if (personalProductsMode == "archived") "استعادة" else "إزالة إلى الأرشيف",
                                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                                                     }
@@ -2290,26 +2977,34 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             val updated = withContext(Dispatchers.IO) { updatePersonalListing(serverBase, deviceToken!!, listingKey,
                                                                 JSONObject().put("alertsEnabled", nextEnabled)) }
                                                             if (!updated) error("PERSONAL_ALERT_SETTING_NOT_SAVED")
-                                                            val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
-                                                                ?.let { java.time.Instant.ofEpochMilli(it).toString() }
-                                                            val latest = withContext(Dispatchers.IO) { fetchPersonalListings(serverBase, deviceToken!!, selectedStoreId,
-                                                                "active", personalProductsMode == "favorites", newSince) }
-                                                            remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(latest, productLibraryNewSinceMillis) else latest
-                                                            withContext(Dispatchers.IO) { savePersonalProductsCache(context, selectedStoreId, personalProductsMode, latest) }
-                                                            if (personalProductsMode == "active") {
-                                                                savePersonalWidgetSnapshot(context, latest)
-                                                                refreshTrend2ProductsWidget(context)
-                                                            }
-                                                            productLibraryMessage = if (nextEnabled) "تم تفعيل تنبيه هذا المنتج." else "تم إيقاف تنبيه هذا المنتج؛ سجل الأسعار محفوظ."
+                                                            personalProductModeCache.clear()
+                                                            val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
+                                                             remoteListings = loadAllStorePersonalListings(
+                                                                 context, stores, personalProductsMode, cutoff, serverBase, deviceToken
+                                                             )
+                                                             if (personalProductsMode == "active") {
+                                                                 savePersonalWidgetSnapshot(context, remoteListings)
+                                                                 refreshTrend2ProductsWidget(context)
+                                                             }
+                                                             productLibraryMessage = if (nextEnabled) "تم تفعيل تنبيه هذا المنتج." else "تم إيقاف تنبيه هذا المنتج؛ سجل الأسعار محفوظ."
                                                         } catch (error: Exception) {
                                                             productLibraryMessage = "تعذر تغيير التنبيه: " + (error.message ?: "خطأ")
                                                         }
                                                     }
-                                                }, modifier = Modifier.fillMaxWidth()) {
-                                                    Text(if (item.optBoolean("alertsEnabled", true)) "إيقاف تنبيه هذا المنتج" else "تفعيل تنبيه هذا المنتج", style = MaterialTheme.typography.labelSmall)
+                                                }, modifier = Modifier.fillMaxWidth().then(if (offersGridColumns == 1) Modifier.defaultMinSize(minHeight = 48.dp) else Modifier.height(if (offersGridColumns == 4) 23.dp else 27.dp)),
+                                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = if (offersGridColumns == 1) 6.dp else 1.dp)) {
+                                                    Text(
+                                                        if (offersGridColumns == 4) { if (item.optBoolean("alertsEnabled", true)) "🔔" else "🔕" }
+                                                        else if (offersGridColumns == 2) { if (item.optBoolean("alertsEnabled", true)) "🔔 التنبيه" else "🔕 التنبيه" }
+                                                        else if (item.optBoolean("alertsEnabled", true)) "إيقاف تنبيه هذا المنتج" else "تفعيل تنبيه هذا المنتج",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = if (offersGridColumns == 4) 8.sp else if (offersGridColumns == 2) 8.sp else 12.sp),
+                                                        maxLines = 1
+                                                    )
                                                 }
                                             }
                                         }
+                                    }
+                                }
                                     }
                                 }
                                 if (productLibraryNextCursor != null || productLibraryHasMoreLocal) {
@@ -2334,6 +3029,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 val mergedPage = mergeLocalPendingListings(remoteListings + page.rows, local)
                                                 remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedPage, productLibraryNewSinceMillis)
                                                     else mergedPage
+                                                personalProductModeCache[personalProductsMode] = remoteListings
                                                 if (page.rows.isEmpty() && local.isEmpty()) productLibraryMessage = "لا توجد صفحات إضافية."
                                             } catch (error: Exception) {
                                                 productLibraryMessage = "تعذر تحميل الصفحة التالية: " + (error.message ?: "خطأ")
@@ -2350,7 +3046,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         text = {
                                             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 productHistoryListing?.let { selected ->
-                                                    ProductThumbnail(selected.productImageUrls(), size = 176.dp, onLoadFailure = { recordBrowserEvent("تعذر تحميل صورة سجل السعر: $it") })
+                                                    ProductThumbnail(selected.productImageUrls(), size = 224.dp, onLoadFailure = { recordImageLoadFailure(it) })
                                                     Text(selected.optString("title", "المنتج"), fontWeight = FontWeight.Bold)
                                                 }
                                                 if (productHistoryRows.isEmpty()) Text("لا توجد ملاحظات أسعار محفوظة خلال الفترة المحددة.", color = Muted)
@@ -2360,6 +3056,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                     val historyPriceData = JSONObject()
                                                         .put("referencePriceMinor", observation.optLong("referencePriceMinor", 0L))
                                                         .put("advertisedDiscountPercent", observation.optDouble("advertisedDiscountPercent", -1.0))
+                                                        .put("priceBasis", observation.optString("priceBasis"))
                                                     val referenceMinor = personalProductPreviousPriceMinor(historyPriceData, amountMinor)
                                                     val discount = personalProductDiscountPercent(historyPriceData, amountMinor)
                                                     if (discount in 1.0..100.0) {
@@ -2369,7 +3066,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp), modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
                                                         }
                                                     }
-                                                    Text(String.format(java.util.Locale.US, "السعر الجديد: %.2f %s", amountMinor / 100.0, currency),
+                                                    Text(String.format(java.util.Locale.US, "%s: %.2f %s",
+                                                        if (observation.optString("priceBasis") == "CART_CONDITIONAL") "سعر السلة (مشروط)" else "السعر الجديد",
+                                                        amountMinor / 100.0, currency),
                                                         color = if (observation.optBoolean("confirmed", false)) Color(0xFF4ADE80) else Orange,
                                                         fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                                                     if (referenceMinor > amountMinor && amountMinor > 0L) Text(
@@ -2446,7 +3145,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 if (serverEvents.isEmpty()) Text("لا توجد أحداث مسجلة بعد.", color = Muted, style = MaterialTheme.typography.bodySmall)
                                 serverEvents.take(30).forEach { event ->
                                     PersonalProductActivityEvent(event) { detail ->
-                                        recordBrowserEvent("تعذر تحميل صورة النشاط: $detail")
+                                        recordImageLoadFailure(detail)
                                     }
                                 }
                             }
@@ -2620,7 +3319,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 }
                                 serverEvents.take(15).forEach { event ->
                                     PersonalProductActivityEvent(event) { detail ->
-                                        recordBrowserEvent("تعذر تحميل صورة النشاط: $detail")
+                                        recordImageLoadFailure(detail)
                                     }
                                 }
                             }
@@ -2715,7 +3414,344 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 }, enabled = !deviceToken.isNullOrBlank(), modifier = Modifier.fillMaxWidth()) { Text("تحديث المتاجر") }
                             }
                         }
-                        Text("اسحب ⠿ لتحريك اللوحة، أو اسحب أي زاوية لتغيير حجمها. تم تصغير النصوص لتناسب الهاتف.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    }
+                    }
+                    // Fixed navigation stays outside the vertical scroll container.
+                    if (expanded) {
+                        Row(
+                            Modifier.align(Alignment.TopStart)
+                                .fillMaxWidth()
+                                .padding(start = 9.dp, top = 78.dp, end = 9.dp)
+                                .background(Panel.copy(alpha = 0.99f))
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            tabs.forEach { (id, label) ->
+                                val visual = tabVisuals.getValue(id)
+                                FilterChip(
+                                    selected = selectedPanelTab == id,
+                                    onClick = { selectedPanelTab = id },
+                                    label = {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Text(visual.first, style = MaterialTheme.typography.labelMedium)
+                                            Text(label, maxLines = 1, softWrap = false,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp))
+                                        }
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = visual.second.copy(alpha = 0.30f),
+                                        selectedLabelColor = visual.second,
+                                        containerColor = Color(0xFF17283D),
+                                        labelColor = Muted
+                                    ),
+                                    modifier = Modifier.height(50.dp)
+                                )
+                            }
+                        }
+                    }
+                    // Fixed offers filters stay visible while only the product list scrolls.
+                    if (expanded && selectedPanelTab == "offers") {
+                        Column(
+                            Modifier.align(Alignment.TopStart)
+                                .fillMaxWidth()
+                                .padding(start = 9.dp, top = 133.dp, end = 9.dp)
+                                .background(Panel.copy(alpha = 0.99f))
+                                .padding(horizontal = 2.dp, vertical = 3.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.weight(1f)) {
+                                    OutlinedButton(
+                                        onClick = { productModeMenuExpanded = true },
+                                        enabled = !productLibraryBusy,
+                                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = Color(0xFF087E72).copy(alpha = 0.36f),
+                                            contentColor = Color.White
+                                        ),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("📁 قائمة المنتجات", color = Color(0xFF5EEAD4),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp), maxLines = 1)
+                                            Text(personalProductModeOptions.firstOrNull { it.first == personalProductsMode }?.second ?: "النشطة",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = productModeMenuExpanded,
+                                        onDismissRequest = { productModeMenuExpanded = false }
+                                    ) {
+                                        personalProductModeOptions.forEach { (mode, label) ->
+                                            val modeColor = when (mode) {
+                                                "active" -> Color(0xFF14B8A6)
+                                                "new" -> Color(0xFFFB923C)
+                                                "favorites" -> Color(0xFFF472B6)
+                                                "all" -> Color(0xFF60A5FA)
+                                                else -> Color(0xFF94A3B8)
+                                            }
+                                            val modeIcon = when (mode) {
+                                                "active" -> "●"
+                                                "new" -> "✦"
+                                                "favorites" -> "♥"
+                                                "all" -> "▦"
+                                                else -> "▣"
+                                            }
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        "$modeIcon  " + (if (personalProductsMode == mode) "✓  " else "") + label,
+                                                        color = if (personalProductsMode == mode) modeColor else Color.White,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                },
+                                                onClick = {
+                                                    productModeMenuExpanded = false
+                                                    if (mode != personalProductsMode) selectPersonalProductsMode(mode)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(Modifier.weight(1f)) {
+                                    OutlinedButton(
+                                        onClick = { discountBandMenuExpanded = true },
+                                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = Color(0xFF6D28D9).copy(alpha = 0.34f),
+                                            contentColor = Color.White
+                                        ),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("🏷 نطاق الخصم", color = Color(0xFFE0D4FF),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp), maxLines = 1)
+                                            Text(PERSONAL_PRODUCT_DISCOUNT_BANDS.firstOrNull { it.id == selectedDiscountBand }?.label ?: "الكل",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = discountBandMenuExpanded,
+                                        onDismissRequest = { discountBandMenuExpanded = false }
+                                    ) {
+                                        PERSONAL_PRODUCT_DISCOUNT_BANDS.forEach { band ->
+                                            val bandColor = when (band.id) {
+                                                "ALL" -> Color(0xFF94A3B8)
+                                                "70_75" -> Color(0xFFFBBF24)
+                                                "75_80" -> Color(0xFFFB923C)
+                                                "80_85" -> Color(0xFFF472B6)
+                                                "85_90" -> Color(0xFFA78BFA)
+                                                "90_95" -> Color(0xFF60A5FA)
+                                                else -> Color(0xFF34D399)
+                                            }
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        "●  " + (if (selectedDiscountBand == band.id) "✓  " else "") + band.label,
+                                                        color = if (selectedDiscountBand == band.id) bandColor else Color.White,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                },
+                                                onClick = {
+                                                    selectedDiscountBand = band.id
+                                                    offersUiPrefs.edit().putString("discount_band", band.id).apply()
+                                                    discountBandMenuExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(Modifier.weight(1f)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch { offersGridState.animateScrollToItem(0) }
+                                            productSortMenuExpanded = true
+                                        },
+                                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = Color(0xFF1D4ED8).copy(alpha = 0.36f),
+                                            contentColor = Color.White
+                                        ),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("↕ فرز العروض", color = Color(0xFFC7E0FF),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp), maxLines = 1)
+                                            Text(PERSONAL_PRODUCT_SORT_OPTIONS.firstOrNull { it.id == selectedProductSort }?.label ?: "الأحدث",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = productSortMenuExpanded,
+                                        onDismissRequest = { productSortMenuExpanded = false }
+                                    ) {
+                                        PERSONAL_PRODUCT_SORT_OPTIONS.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        "↕  " + (if (selectedProductSort == option.id) "✓  " else "") + option.label,
+                                                        color = if (selectedProductSort == option.id) Color(0xFF93C5FD) else Color.White,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                },
+                                                onClick = {
+                                                    selectedProductSort = option.id
+                                                    offersUiPrefs.edit().putString("sort_order", option.id).apply()
+                                                    productSortMenuExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = { refreshCurrentPersonalProducts() },
+                                    enabled = !productLibraryBusy,
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    contentPadding = PaddingValues(horizontal = 5.dp, vertical = 1.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color(0xFF087A42).copy(alpha = 0.36f),
+                                        contentColor = Color(0xFFBBF7D0)
+                                    ),
+                                    shape = RoundedCornerShape(7.dp)
+                                ) {
+                                    Text(
+                                        if (productLibraryBusy) "جارٍ التحديث…" else "⟳ تحديث المحلي / الخادم",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { refreshNewPersonalProductsFromLastSearch() },
+                                    enabled = !productLibraryBusy,
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    contentPadding = PaddingValues(horizontal = 5.dp, vertical = 1.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color(0xFF9A3412).copy(alpha = 0.36f),
+                                        contentColor = Color(0xFFFED7AA)
+                                    ),
+                                    shape = RoundedCornerShape(7.dp)
+                                ) {
+                                    Text(
+                                        "↻ تحديث الجديدة من آخر بحث",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    when {
+                                        productLibraryBusy -> "جارٍ تحميل النتائج…"
+                                        productLibraryMessage.contains("تعذر") || productLibraryMessage.contains("فشل") -> "تعذّر التحديث"
+                                        deviceToken.isNullOrBlank() && remoteListings.isNotEmpty() -> "النتائج المحلية"
+                                        remoteListings.isNotEmpty() -> "تم تحميل النتائج"
+                                        personalProductsMode == "new" -> "لا توجد منتجات جديدة"
+                                        else -> "جاهز"
+                                    },
+                                    color = if (productLibraryBusy) Color(0xFFFBBF24) else Muted,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "المنتجات المعروضة: " + filteredPersonalListings.size,
+                                    color = Muted,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                                    maxLines = 1
+                                )
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 24.dp),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box {
+                                    OutlinedButton(
+                                        onClick = { offersLayoutMenuExpanded = true },
+                                        modifier = Modifier.height(25.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF243B57), contentColor = Color(0xFFDBEAFE)),
+                                        shape = RoundedCornerShape(7.dp)
+                                    ) {
+                                        Text("▦ طريقة العرض · ${if (offersGridColumns == 4) "4 منتجات" else if (offersGridColumns == 2) "منتجان" else "قائمة"}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp), maxLines = 1)
+                                    }
+                                    DropdownMenu(expanded = offersLayoutMenuExpanded, onDismissRequest = { offersLayoutMenuExpanded = false }) {
+                                        listOf(1 to "☰ منتج واحد · قائمة", 2 to "▦ منتجان بجانب بعض", 4 to "▦▦ أربعة منتجات بجانب بعض").forEach { (columns, label) ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text((if (offersGridColumns == columns) "✓  " else "") + label,
+                                                        color = if (offersGridColumns == columns) Color(0xFF60A5FA) else Color.White,
+                                                        style = MaterialTheme.typography.bodySmall)
+                                                },
+                                                onClick = {
+                                                    offersGridColumns = columns
+                                                    offersUiPrefs.edit().putInt("grid_columns", columns).apply()
+                                                    offersLayoutMenuExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(start = 9.dp, top = if (expanded) 30.dp else 8.dp, end = 9.dp)
+                            .background(Panel.copy(alpha = 0.99f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("TREND2 NEXT", color = Orange, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            Text(selectedStore.name, color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                        if (!expanded) {
+                            IconButton(
+                                onClick = { startSavedLinkCycle() },
+                                enabled = !linkCursorBusy && !scannerBusy && !autoScanAfterNavigation && !autoScanStartInFlight && selectedStore.id == "trendyol",
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "بدء دورة الروابط المحفوظة", tint = if (linkCursorBusy) Muted else Orange)
+                            }
+                        }
+                        Box(
+                            Modifier.size(30.dp).pointerInput(viewportWidth, viewportHeight) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val dx = with(density) { dragAmount.x.toDp().value }
+                                    val dy = with(density) { dragAmount.y.toDp().value }
+                                    val maxLeft = (viewportWidth.value - panelWidth - 12f).coerceAtLeast(12f)
+                                    val maxTop = (viewportHeight.value - (if (expanded) panelHeightDp else 68f) - 12f).coerceAtLeast(72f)
+                                    panelLeftDp = (panelLeftDp + dx).coerceIn(12f, maxLeft)
+                                    panelTopDp = (panelTopDp + dy).coerceIn(72f, maxTop)
+                                    panelPrefs.edit().putFloat("leftDp", panelLeftDp).putFloat("topDp", panelTopDp).apply()
+                                }
+                            },
+                            contentAlignment = Alignment.Center
+                        ) { Text("⠿", color = Orange, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "طي" else "فتح") }
                     }
                     }
                     }
@@ -2823,7 +3859,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                     logs = browserLogs,
                     scannerEvents = scannerDiagnosticLogs,
                     onCopy = {
-                        val report = buildDiagnosticExport(browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl)
+                        val report = buildDiagnosticExport(context, browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl, imageLoadLogs)
                         runCatching {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Trend2-Next diagnostics", report))
@@ -2836,6 +3872,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         saveBrowserLog(context, emptyList(), null)
                         scannerDiagnosticLogs = emptyList()
                         clearScannerDiagnosticLogs(context)
+                        imageLoadLogs = emptyList()
+                        clearImageLoadDiagnostics(context)
                     },
                     onDismiss = { showLogsSheet = false }
                 )
@@ -2848,7 +3886,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                     logs = browserLogs,
                     scannerEvents = scannerDiagnosticLogs,
                     onCopy = {
-                        val report = buildDiagnosticExport(browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl)
+                        val report = buildDiagnosticExport(context, browserLogs, scannerDiagnosticLogs, webView?.url ?: currentUrl, imageLoadLogs)
                         runCatching {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Trend2-Next diagnostics", report))
@@ -2886,6 +3924,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             serverBase = normalizedBase
                             deviceToken = token
                             ScanOutboxScheduler.enqueueNow(context)
+                            BackgroundSearchScheduler.ensureCommandPolling(context)
                             pairingMessage = "تم إقران الجهاز. جارٍ مزامنة المتاجر والروابط المحلية…"
                             try {
                                 val remote = withContext(Dispatchers.IO) { fetchRemoteStores(normalizedBase, token) }
@@ -2899,20 +3938,14 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     failed
                                 }
                                 if (selectedPanelTab == "offers") {
-                                    val localListingsNow = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
-                                    remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(localListingsNow, productLibraryNewSinceMillis) else localListingsNow
-                                    try {
-                                        val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
-                                        ?.let { java.time.Instant.ofEpochMilli(it).toString() }
-                                    val remoteListingsNow = runCatching {
-                                        fetchPersonalListings(normalizedBase, token, selectedStoreId,
-                                            if (personalProductsMode == "archived") "archived" else if (personalProductsMode == "all") "all" else "active",
-                                            personalProductsMode == "favorites", newSince)
-                                    }.getOrElse { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
-                                        val mergedListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
-                                        remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedListings, productLibraryNewSinceMillis)
-                                            else mergedListings
-                                    } catch (_: Exception) { }
+                                    runCatching {
+                                        val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
+                                        remoteListings = loadAllStorePersonalListings(
+                                            context, synced.profiles, personalProductsMode, cutoff, normalizedBase, token
+                                        )
+                                    }.onFailure {
+                                        productLibraryMessage = "تم إقران الجهاز؛ تعذر تحديث بعض قوائم المنتجات."
+                                    }
                                 }
                                 stores = synced.profiles
                                 remoteLinks = withContext(Dispatchers.IO) { localFirstStore.listLinks(selectedStoreId) }
@@ -2955,20 +3988,14 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 failed
                             }
                             if (selectedPanelTab == "offers") {
-                                val localListingsNow = withContext(Dispatchers.IO) { loadLocalPendingListings(context, selectedStoreId) }
-                                remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(localListingsNow, productLibraryNewSinceMillis) else localListingsNow
-                                try {
-                                    val newSince = productLibraryNewSinceMillis.takeIf { personalProductsMode == "new" && it > 0L }
-                                        ?.let { java.time.Instant.ofEpochMilli(it).toString() }
-                                    val remoteListingsNow = runCatching {
-                                        fetchPersonalListings(normalizedBase, token, selectedStoreId,
-                                            if (personalProductsMode == "archived") "archived" else if (personalProductsMode == "all") "all" else "active",
-                                            personalProductsMode == "favorites", newSince)
-                                    }.getOrElse { fetchRemoteListings(normalizedBase, token, selectedStoreId) }
-                                    val mergedListings = mergeLocalPendingListings(remoteListingsNow, localListingsNow)
-                                        remoteListings = if (personalProductsMode == "new") filterNewPersonalProducts(mergedListings, productLibraryNewSinceMillis)
-                                            else mergedListings
-                                } catch (_: Exception) { }
+                                runCatching {
+                                    val cutoff = if (personalProductsMode == "new") ensureNewProductEpoch() else 0L
+                                    remoteListings = loadAllStorePersonalListings(
+                                        context, synced.profiles, personalProductsMode, cutoff, normalizedBase, token
+                                    )
+                                }.onFailure {
+                                    productLibraryMessage = "تمت مزامنة المتاجر؛ تعذر تحديث بعض قوائم المنتجات."
+                                }
                             }
                             stores = synced.profiles
                             syncConflictIds = synced.conflicts
@@ -3058,8 +4085,35 @@ private fun desktopUserAgent(context: Context): String {
     return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeVersion Safari/537.36"
 }
 
+private fun shouldIgnoreExpectedWebViewNoise(message: String): Boolean {
+    val normalized = message.lowercase(java.util.Locale.ROOT)
+    // Trend2 intentionally blocks retailer page images in WebView. The site's
+    // preload warnings are expected side effects of that explicit performance policy.
+    if (normalized.contains("a preload for") &&
+        normalized.contains("not used because image loading is disabled")) return true
+    if (normalized.contains("was preloaded using link preload but not used within a few seconds") &&
+        normalized.contains("cdn.dsmcdn.com") &&
+        (Regex("""\.(svg|png|jpe?g|webp|avif)(?:[?\s]|$)""", RegexOption.IGNORE_CASE).containsMatchIn(message) ||
+            normalized.contains("/mnresize/"))) return true
+    // Trendyol's Turkish ICU message falls back to simple interpolation; this is
+    // a retailer localization warning, not an Android scanner failure.
+    if (normalized.contains("[i18n] icu format failed") &&
+        normalized.contains("falling back to simple interpolation")) return true
+    return false
+}
+
+private fun isNonCriticalRetailerConsoleLine(value: String): Boolean {
+    val normalized = value.lowercase(java.util.Locale.ROOT)
+    return normalized.contains("withkbt") || normalized.contains("getkbt") ||
+        normalized.contains("props of sd-basket-highlight fragment is not present") ||
+        normalized.contains("props of web-navigation-account-menu fragment is not present") ||
+        normalized.contains("[puzzle] dependency ty-react1926 not found") ||
+        normalized.contains("[puzzle] dependency ty-sf-common-legacy not found") ||
+        normalized.contains("[meta pixel] - invalid parameter format for currency")
+}
+
 private class BrowserConsoleDeduper(
-    private val suppressionWindowMs: Long = 8_000L,
+    private val suppressionWindowMs: Long = 60_000L,
     private val maxEntries: Int = 256
 ) {
     private data class Entry(var lastLoggedAt: Long, var suppressed: Int)
@@ -3073,14 +4127,12 @@ private class BrowserConsoleDeduper(
         val prior = entries[key]
         if (prior != null && nowMs - prior.lastLoggedAt in 0..suppressionWindowMs) {
             prior.suppressed += 1
-            val reportEvery = if (level.equals("ERROR", ignoreCase = true)) 10 else 25
-            if (prior.suppressed % reportEvery != 0) return null
-            return "WebView $level: تكرر التحذير نفسه ${prior.suppressed} مرة خلال ${suppressionWindowMs / 1000} ثوانٍ · $safeSource:$line"
+            return null
         }
         val repeats = prior?.suppressed ?: 0
         entries[key] = Entry(nowMs, 0)
         while (entries.size > maxEntries) entries.remove(entries.keys.first())
-        val repeatNote = if (repeats > 0) " · تكرر سابقًا $repeats مرة" else ""
+        val repeatNote = if (repeats > 0) " · تكرر $repeats مرة منذ التسجيل السابق" else ""
         return "WebView $level: $safeMessage$repeatNote · $safeSource:$line"
     }
 }
@@ -3093,6 +4145,7 @@ private fun loadBrowserLogs(context: Context): List<String> = try {
     val raw = context.getSharedPreferences("trend2_browser_state", 0).getString("browser_events", "[]") ?: "[]"
     val array = org.json.JSONArray(raw)
     (0 until array.length()).mapNotNull { array.optString(it).takeIf { value -> value.isNotBlank() } }
+        .filterNot(::shouldIgnoreExpectedWebViewNoise)
 } catch (_: Exception) { emptyList() }
 
 private fun saveBrowserLog(context: Context, current: List<String>, message: String?): List<String> {
@@ -3142,7 +4195,36 @@ private fun clearScannerDiagnosticLogs(context: Context) {
         .apply()
 }
 
-private fun buildDiagnosticExport(browserLogs: List<String>, scannerEvents: List<String>, pageUrl: String): String {
+private fun loadImageLoadDiagnostics(context: Context): List<String> = try {
+    val raw = context.getSharedPreferences("trend2_browser_state", 0)
+        .getString("image_load_diagnostics", "[]") ?: "[]"
+    val array = org.json.JSONArray(raw)
+    (0 until array.length()).mapNotNull { array.optString(it).takeIf { value -> value.isNotBlank() } }.takeLast(200)
+} catch (_: Exception) { emptyList() }
+
+private fun saveImageLoadDiagnostic(context: Context, current: List<String>, detail: String): List<String> {
+    val timestamp = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", java.util.Locale.US)
+        .format(java.util.Date())
+    val next = (current + "$timestamp · $detail").takeLast(200)
+    context.getSharedPreferences("trend2_browser_state", 0).edit()
+        .putString("image_load_diagnostics", org.json.JSONArray(next).toString())
+        .apply()
+    return next
+}
+
+private fun clearImageLoadDiagnostics(context: Context) {
+    context.getSharedPreferences("trend2_browser_state", 0).edit()
+        .putString("image_load_diagnostics", "[]")
+        .apply()
+}
+
+private fun buildDiagnosticExport(
+    context: Context,
+    browserLogs: List<String>,
+    scannerEvents: List<String>,
+    pageUrl: String,
+    imageLoadEvents: List<String> = emptyList()
+): String {
     val generatedAt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US)
         .format(java.util.Date())
     val structuredEvents = org.json.JSONArray()
@@ -3150,14 +4232,21 @@ private fun buildDiagnosticExport(browserLogs: List<String>, scannerEvents: List
         val row = runCatching { JSONObject(raw) }.getOrElse { JSONObject().put("raw", raw) }
         structuredEvents.put(row)
     }
+    val packageInfo = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+    val versionCode = packageInfo?.let {
+        if (android.os.Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong()
+    } ?: 0L
     return JSONObject()
         .put("format", "trend2-next-diagnostics")
         .put("schemaVersion", 1)
         .put("generatedAt", generatedAt)
         .put("appPackage", "com.trend2.app")
+        .put("appVersionName", packageInfo?.versionName.orEmpty())
+        .put("appVersionCode", versionCode)
         .put("pageUrl", pageUrl.take(500))
-        .put("browserApplicationEvents", org.json.JSONArray(browserLogs))
+        .put("browserApplicationEvents", org.json.JSONArray(browserLogs.filterNot(::shouldIgnoreExpectedWebViewNoise)))
         .put("scannerEvents", structuredEvents)
+        .put("imageLoadDiagnostics", org.json.JSONArray(imageLoadEvents))
         .toString(2)
 }
 
@@ -3207,6 +4296,7 @@ private fun ImagesGallerySheet(onDismiss: () -> Unit) {
 }
 
 private fun isDiagnosticErrorLine(value: String): Boolean {
+    if (isNonCriticalRetailerConsoleLine(value)) return false
     val normalized = value.lowercase(java.util.Locale.ROOT)
     return listOf("error", "fatal", "exception", "failed", "failure", "timeout", "timed out",
         "تعذر", "فشل", "خطأ", "مرفوض", "رفض", "not_found", "not found", "invalid", "denied", "crash")
@@ -3237,7 +4327,12 @@ private fun BrowserLogsSheet(
     onDismiss: () -> Unit
 ) {
     val showingErrors = mode == "errors"
-    val visibleLogs = logs.filter { isDiagnosticErrorLine(it) == showingErrors }
+    val externalRetailerNotes = logs.filter(::isNonCriticalRetailerConsoleLine)
+        .filterNot(::shouldIgnoreExpectedWebViewNoise)
+    val visibleLogs = logs.filter {
+        !isNonCriticalRetailerConsoleLine(it) && !shouldIgnoreExpectedWebViewNoise(it) &&
+            isDiagnosticErrorLine(it) == showingErrors
+    }
     val visibleScannerEvents = scannerEvents.filter { isScannerDiagnosticError(it) == showingErrors }
     Column(
         Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(18.dp),
@@ -3252,8 +4347,18 @@ private fun BrowserLogsSheet(
                 "يعرض هذا القسم تسلسل التشغيل العادي: بدء الفحص، التمرير، إعادة المحاولة، قراءة البطاقات وحفظ النتائج. الأخطاء موجودة في شاشة مستقلة.",
             color = Muted, style = MaterialTheme.typography.bodySmall
         )
-        Text("أحداث المتصفح والتطبيق: " + visibleLogs.size + " · أحداث الماسح: " + visibleScannerEvents.size,
+        Text("أحداث المتصفح والتطبيق: " + visibleLogs.size + " · أحداث الماسح: " + visibleScannerEvents.size +
+            (if (showingErrors) " · ملاحظات Trendyol غير الحرجة: " + externalRetailerNotes.size else ""),
             color = Orange, style = MaterialTheme.typography.labelSmall)
+        if (showingErrors && externalRetailerNotes.isNotEmpty()) {
+            Text("ملاحظات من خدمات Trendyol الخارجية (ليست أعطالًا في محرك Trend2)", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold)
+            Text("تتضمن خدمات قياس/تتبّع ومكوّنات اختيارية قد لا تكون متاحة لكل صفحة. تبقى منفصلة عن أخطاء تحميل الصفحة أو استخراج المنتجات.",
+                color = Muted, style = MaterialTheme.typography.labelSmall)
+            externalRetailerNotes.distinct().takeLast(12).forEach { line ->
+                Text(line, color = Muted, style = MaterialTheme.typography.labelSmall)
+                HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             Button(onClick = onCopy, modifier = Modifier.weight(1f)) { Text("نسخ التقرير الكامل") }
             OutlinedButton(onClick = onExport, modifier = Modifier.weight(1f)) { Text("تحميل JSON") }
@@ -3411,7 +4516,7 @@ private fun StoreSettingsSheet(
                 }
             }
         }
-        store.settingsFields.filter(::visible).forEach { field ->
+        store.settingsFields.filter(::visible).filter { it.key != "imageAfterMatch" }.forEach { field ->
             val value = settings.opt(field.key)
             when (field.type) {
                 "boolean" -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3463,7 +4568,6 @@ private fun StoreSettingsSheet(
                     update(field.key, typed)
                 }, field.min, field.max, field.step, field.type == "time")
             }
-            if (field.key == "imageAfterMatch") Text("تُحفظ روابط الصور الآمنة في مكتبة المنتجات وسجل الأسعار، وتُحمّل الصورة عند عرضها. يحدد هذا الخيار توقيت إرفاق الصورة أثناء الفحص فقط.", color = Muted, style = MaterialTheme.typography.labelSmall)
             if (field.locked) Text("قيد ثابت لحماية دقة التنبيهات والموارد.", color = Muted, style = MaterialTheme.typography.labelSmall)
         }
         if (store.readiness != "SCAN_READY") Text("يمكن حفظ تفعيل المتجر كإعداد. بدء الفحص الآلي يظل محجوبًا حتى اعتماد مصدر البيانات والمحرك والمسارات والاختبارات.", color = Orange, style = MaterialTheme.typography.bodySmall)
@@ -3646,9 +4750,88 @@ private fun mergeLocalPendingListings(
     return merged.values.sortedWith(compareByDescending<JSONObject> { observedAt(it) }.thenBy { identity(it) })
 }
 
+internal fun mergePersonalProductSources(
+    cachedRows: List<JSONObject>,
+    serverRows: List<JSONObject>,
+    localRows: List<JSONObject>
+): List<JSONObject> = mergeLocalPendingListings(
+    mergeLocalPendingListings(cachedRows, serverRows),
+    localRows
+)
+
 private suspend fun loadLocalPendingListings(context: Context, storeId: String, offset: Int = 0): List<JSONObject> =
     LocalFirstStore(context).localProducts(storeId, limit = 100, offset = offset)
 
+
+private suspend fun loadAllStorePersonalListings(
+    context: Context,
+    stores: List<StoreProfile>,
+    mode: String,
+    cutoffEpochMillis: Long = 0L,
+    serverBase: String = "",
+    deviceToken: String? = null
+): List<JSONObject> {
+    val safeMode = mode.takeIf { it in setOf("active", "new", "favorites", "all", "archived") } ?: "active"
+    val status = when (safeMode) {
+        "archived" -> "archived"
+        "all" -> "all"
+        else -> "active"
+    }
+    val discoveredAfter = cutoffEpochMillis.takeIf { safeMode == "new" && it > 0L }
+        ?.let { java.time.Instant.ofEpochMilli(it).toString() }
+    val allRows = mutableListOf<JSONObject>()
+
+    stores.distinctBy { it.id }.forEach { store ->
+        val storeId = store.id
+        if (storeId.isBlank()) return@forEach
+        val cacheModes = if (safeMode == "new") listOf("new", "active") else listOf(safeMode)
+        val cachedRows = withContext(Dispatchers.IO) {
+            cacheModes.flatMap { cacheMode -> loadPersonalProductsCache(context, storeId, cacheMode) }
+        }
+        // Drain all local Room pages; do not stop at the first 100 rows.
+        val localRows = mutableListOf<JSONObject>()
+        var localOffset = 0
+        while (true) {
+            val localPage = withContext(Dispatchers.IO) { loadLocalPendingListings(context, storeId, localOffset) }
+            localRows += localPage
+            if (localPage.size < 100) break
+            localOffset += localPage.size
+        }
+
+        // Drain all Worker pages per store, guarding against a repeated cursor.
+        val serverRows = mutableListOf<JSONObject>()
+        if (serverBase.isNotBlank() && !deviceToken.isNullOrBlank()) {
+            runCatching {
+                var cursor: String? = null
+                val seenCursors = mutableSetOf<String>()
+                do {
+                    val page = withContext(Dispatchers.IO) {
+                        fetchPersonalListingsPage(
+                            serverBase, deviceToken, storeId, status,
+                            safeMode == "favorites", cursor = cursor, discoveredAfter = discoveredAfter
+                        )
+                    }
+                    serverRows += page.rows
+                    cursor = page.nextCursor
+                    if (!cursor.isNullOrBlank() && !seenCursors.add(cursor)) break
+                } while (!cursor.isNullOrBlank())
+            }
+        }
+
+        val merged = mergePersonalProductSources(cachedRows, serverRows, localRows).map { row ->
+            if (row.optString("storeId").isBlank()) row.put("storeId", storeId)
+            row
+        }
+        val visibleRows = if (safeMode == "new") filterNewPersonalProducts(merged, cutoffEpochMillis) else merged
+        withContext(Dispatchers.IO) {
+            // Local-only retailer rows already live in Room; do not reclassify them as server-synced cache rows.
+            savePersonalProductsCache(context, storeId, safeMode, visibleRows.filterNot { it.optBoolean("localOnly", false) })
+        }
+        allRows += visibleRows
+    }
+
+    return mergePersonalProductSources(emptyList(), allRows, emptyList())
+}
 
 private suspend fun syncPendingScanBatches(context: Context, base: String, token: String, limit: Int = 2): Int {
     val local = LocalFirstStore(context)

@@ -1,8 +1,51 @@
 # Trend2 Next — implementation and verification status
 
-Updated: 2026-12-21 — **PR #7 successfully merged into canonical `main`**. The merged parent contains the visible-page Trendyol scanner foundation, development #2 saved-link retry/cycle safety, development #3 Room offers/history/notifications/backup, and the selected legacy matched-image gate.
+Updated: 2026-12-23 — **PR #15 remains OPEN / not merged into main.** New background-search implementation is in the feature branch described below.
+
+## 2026-12-23 — Real Android background Trendyol scanner (0.2.23)
+
+- Repository: `abosaeeddarya2-cmd/Trend2-Next`.
+- Branch: `fix/image-diagnostics-persistent-new-offers-2026-12-22`.
+- Tested PR merge commit: `dc474feeb4663bf54de5527ba5d74f36e46d213d` (PR #15).
+- CI run: `51301656193` — source/contract verification PASS; source + Cloudflare server package PASS; Android debug APK build PASS; APK metadata and APK Signature Scheme v2 verification PASS; SHA-256 generation and artifact upload PASS.
+- APK: `com.trend2.app`, versionName `0.2.23`, versionCode `25`, Debug build. APK SHA-256: `ebb09fca2dcaa075a0841d0738d59f07738e5b768466b9c102891df8cecb7f20`.
+- Real background scan: WorkManager launches a dedicated, app-owned Android WebView in a foreground worker with an ongoing notification. It loads one enabled saved Trendyol search URL per run, injects the same `trendyol-runner.js` parser used by the visible scanner, and scans for up to 3 minutes / 120 scroll steps.
+- Background scan batches are tagged `background_periodic` and accepted only from an authenticated paired Android device with an interval of 15, 30 or 60 minutes. The existing `visible_page_manual` path remains unchanged and continues to require a visible page.
+- Results use the existing Room outbox and product index; newly discovered items trigger Android notifications, and persisted batches are queued for Cloudflare synchronization and the existing Telegram alert path.
+- The phone advances to the next enabled Trendyol saved link on the next run. One active-run lease prevents overlapping background runs. Network connectivity is required.
+- CAPTCHA / challenge detection, disallowed redirects, HTTP 403 and HTTP 429 stop the run; a detected challenge enters a six-hour cooldown. No CAPTCHA, anti-bot, account, or access-control bypass is implemented.
+- Timing is best-effort: Android WorkManager, Doze, battery saver and OEM background policies may delay jobs. A selected 15-minute interval is a minimum schedule interval, not a promise of exact wall-clock execution. This is not a guaranteed 24/7 service.
+- **NOT RUN:** physical handset installation, real live Trendyol DOM acceptance while the app is closed, long-run battery/Doze tests, live Cloudflare D1 deployment/migrations and real Telegram delivery. CI and JS runtime tests do not replace device acceptance.
+- PR #15 is still open and not merged. The new source/server packages are CI artifacts only; no live Cloudflare deployment was performed.
+
+## Important compatibility boundary
+- Other retailers (Amazon Türkiye, Hepsiburada, Teknosa and MediaMarkt Türkiye) remain separate local-only adapters and are not enabled for scheduled background scanning. This implementation is Trendyol-only.
+- The current background results are first committed locally to Room. Cloudflare/Telegram synchronization requires a working paired Worker endpoint and network access; local discovery and Android notifications do not depend on Cloudflare being online.
+- The app continues to use package `com.trend2.app`. This CI artifact is debug-signed; updating an installation may require the same signing certificate as the installed app. Do not uninstall an existing app before exporting/verifying its backup.
+
+Updated: 2026-12-22 — PR #15 adds compact offers UI behavior and four isolated local-only store adapters. **PR #15 is open and has not been merged into `main`.**
+
+## Latest feature-branch candidate — PR #15 (not merged)
+
+- Repository: `abosaeeddarya2-cmd/Trend2-Next`.
+- Branch: `fix/image-diagnostics-persistent-new-offers-2026-12-22`.
+- Head commit at this report: `257cdbf5f9737279fea9bff77de4a3a83ce2274c`.
+- PR: [#15 — Smooth offers UI and add isolated multi-store scanner engines](https://github.com/abosaeeddarya2-cmd/Trend2-Next/pull/15); state OPEN, mergeable, base `main`.
+- GitHub Actions run: [51029287205](https://github.com/abosaeeddarya2-cmd/Trend2-Next/actions/runs/51029287205); all three jobs completed successfully.
+- Verification: Node + Worker **130/130 PASS**; SQLite migration validation PASS; Android static contracts **257/257 PASS**; Control Center contracts **91/91 PASS**; operations configuration PASS.
+- Android Gradle unit tests, debug APK assembly, package metadata and APK Signature Scheme v2 verification: PASS.
+- APK: `com.trend2.app`, versionName `0.2.11`, versionCode `13`, Debug build; SHA-256 `e1759c74315dff1e2dac8b7aeffc224a89a46e8646f667fd0b49047ae849d621`.
+- APK artifact ID `17533633269`; source artifact ID `17534323735`; Worker/server artifact ID `17533179102`.
+- Downloaded APK bytes were independently hashed after extraction and matched the SHA-256 sidecar and the recorded digest. Local `npm run verify` completed successfully against the downloaded source artifact.
+- The four added adapters (Amazon Türkiye, Hepsiburada, Teknosa and MediaMarkt Türkiye) use exact-host routing and local Room persistence only. Each remains `SOURCE_APPROVAL_REQUIRED`; there is no Worker upload or remote Telegram alert for them.
+- Offers-list pinch zoom now uses a temporary graphics-layer transform during the gesture and commits the zoom once when the gesture finishes. Offer-mode filters are one compact, color-coded horizontal row.
+- NOT RUN: physical handset pinch smoothness, live selector/price validation on the four retailer sites, real multi-store saved-link cycle behavior, cross-store image host acceptance, Cloudflare deployment/D1 migration, and live Telegram end-to-end delivery.
+- Test-scope note: current automated store-adapter tests validate adapter registration, configured URL patterns, exact-host rejection, local-only payload behavior, acknowledgement failure and challenge stopping. They do not validate current retailer DOM selectors against live pages.
+
+The feature-branch result above is newer than the canonical mainline section below. It must not be described as merged or deployed until a separate merge/deployment operation is completed.
 
 ## Latest verified canonical mainline
+
 
 - Main merge commit: `22f652d8d4adde4eefa9203e3bcd634ee5978199`.
 - Consolidation PR: [#7](https://github.com/abosaeeddarya2-cmd/Trend2-Next/pull/7). Exact tested PR head: `843c5258a771928f7464708862aadabb845088d8`.
@@ -40,10 +83,10 @@ This status separates source implementation, automated checks, build artifacts, 
 | Android pairing, store settings, remote preferences and scan commands | IMPLEMENTED IN SOURCE / NOT DEVICE-TESTED | Keystore token, versioned settings, per-device preferences, manual start/pause/resume/stop/status commands and saved-link cursor advance; real phone/Telegram round-trip still required. |
 | Keep-screen-on | IMPLEMENTED / NOT DEVICE-TESTED | Applies only while the Android activity is visible; does not bypass Doze or provide 24/7 execution. |
 | Desktop viewport and page zoom | IMPLEMENTED / NOT DEVICE-TESTED | WebView user-agent/viewport and text zoom controls; retailer compatibility needs phone testing. |
-| Android debug APK | PASS (CI debug build, package identity, signature, SHA-256 and artifact upload) | GitHub Actions run `50596631760`, commit `eb86edd641659a44dfc50c90984c564672f32dca`; com.trend2.app 0.1.0 (1), debug signature v2. Test APK only. |
+| Android debug APK | PASS (latest feature-branch CI) | PR #15 run `51029287205`; `com.trend2.app` 0.2.11 (13), APK v2 signature and SHA-256 verified. Debug artifact only; see the feature-branch record above. |
 | Persistent signed Android release | NOT PUBLISHED | Owner must create a permanent keystore and configure release secrets. |
 | Trendyol scanner | PARTIAL — MANUAL VISIBLE-PAGE ANDROID / NOT PRODUCTION-READY | Deduplicated product anchors, multi-level card fallback, currency-bearing price fallback, bounded late-card retries, extraction failure samples, local-first acknowledged batches, Worker rejection events and per-device diagnostics are implemented in source. Live Trendyol DOM/device verification remains NOT RUN. It is not a server-side or scheduled runner. |
-| Amazon TR / Hepsiburada / Teknosa / MediaMarkt scanners | NOT IMPLEMENTED / NOT READY | Source approval and dedicated adapters/fixtures/live checks are absent. |
+| Amazon TR / Hepsiburada / Teknosa / MediaMarkt scanners | ADAPTERS IMPLEMENTED / SOURCE APPROVAL REQUIRED | Separate JavaScript adapters and local-only Room persistence are present on PR #15. They do not upload to Worker or send remote alerts. Adapter registration/URL/runtime fixtures pass; live retailer DOM, price, seller and image validation remain NOT RUN. PR #15 is not merged. |
 | Production product image worker | NOT IMPLEMENTED | UI shows real stored image URLs if present; no server image-fetch worker exists. |
 | Price-history drop alerts | PARTIAL — TRENDYOL MANUAL FLOW | Confirmed same-offer price history is compared with latest/highest baseline; unchanged snapshots are sparse (at most one every six hours) and changed prices are retained. Personal history returns up to 500 observations for a requested window. No scheduled cycle or all-store alerts. |
 | Saved-link once/continuous rotation | IMPLEMENTED IN SOURCE / NOT DEVICE-TESTED | On confirmed end-of-page, Android can advance from the current URL, open the next enabled saved link and restart the visible scanner. Once stops at wrap; continuous waits scanIntervalMinutes between cycles. |

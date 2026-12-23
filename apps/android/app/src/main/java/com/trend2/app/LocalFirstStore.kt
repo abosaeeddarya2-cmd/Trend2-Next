@@ -180,6 +180,7 @@ internal class LocalFirstStore(context: Context) {
     }
 
     suspend fun enqueueScanBatch(raw: String): JSONObject = room.enqueueScanBatch(raw)
+    suspend fun saveLocalOnlyProducts(storeId: String, items: JSONArray): JSONObject = room.saveLocalOnlyProducts(storeId, items)
 
     suspend fun pendingBatches(limit: Int = 2): List<JSONObject> = room.pendingBatches(limit)
 

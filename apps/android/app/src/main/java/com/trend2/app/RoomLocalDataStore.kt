@@ -517,6 +517,57 @@ internal class RoomLocalDataStore(context: Context) {
             .put("newProducts", newProducts).put("pendingBatches", db.pendingBatches().count())
     }
 
+    /**
+     * Stores visible prices from non-Trendyol adapters on this device only.
+     * No outbox row is created, so the Trendyol Worker cannot upload these products
+     * to the Trendyol endpoint or generate remote alerts before source approval.
+     */
+    suspend fun saveLocalOnlyProducts(storeId: String, rawItems: JSONArray): JSONObject {
+        require(StoreEngineRegistry.isLocalCaptureOnly(storeId)) { "LOCAL_ONLY_ENGINE_NOT_REGISTERED" }
+        require(rawItems.length() in 1..MAX_PRODUCTS_PER_BATCH) { "LOCAL_ONLY_PRODUCT_LIMIT" }
+        ensureLegacyImported()
+
+        val prepared = mutableListOf<JSONObject>()
+        for (index in 0 until rawItems.length()) {
+            val raw = rawItems.optJSONObject(index) ?: continue
+            val productUrl = StoreEngineRegistry.normalizeProductUrl(storeId, raw.optString("productUrl").ifBlank { raw.optString("url") })
+                ?: continue
+            val listingId = raw.optString("listingId").trim().take(100)
+            val title = raw.optString("title").trim().take(240)
+            val price = raw.optLong("currentPriceMinor", 0L)
+            if (listingId.isBlank() || title.length < 2 || price <= 0L) continue
+
+            prepared += JSONObject(raw.toString())
+                .put("storeId", storeId)
+                .put("listingId", listingId)
+                .put("title", title)
+                .put("productUrl", productUrl)
+                .put("url", productUrl)
+                .put("currentPriceMinor", price)
+                .put("currency", "TRY")
+                .put("sellerKey", raw.optString("sellerKey").ifBlank { "unknown" })
+                .put("variantKey", raw.optString("variantKey").ifBlank { "default" })
+                .put("localOnly", true)
+                .put("sourceApprovalState", "SOURCE_APPROVAL_REQUIRED")
+                .put("serverSyncEligible", false)
+        }
+        require(prepared.isNotEmpty()) { "LOCAL_ONLY_NO_VALID_PRODUCTS" }
+
+        val created = db.withTransaction {
+            var inserted = 0
+            prepared.forEach { item ->
+                if (upsertProduct(storeId, item, "pending", "") != null) inserted += 1
+            }
+            inserted
+        }
+        return JSONObject()
+            .put("storeId", storeId)
+            .put("stored", prepared.size)
+            .put("newlyDiscovered", created)
+            .put("localOnly", true)
+            .put("sourceApprovalState", "SOURCE_APPROVAL_REQUIRED")
+    }
+
     suspend fun pendingBatches(limit: Int = 2): List<JSONObject> {
         ensureLegacyImported()
         return db.pendingBatches().page(limit.coerceAtLeast(1)).map { row ->
@@ -675,14 +726,20 @@ internal class RoomLocalDataStore(context: Context) {
         return db.products().page(storeId, limit.coerceAtLeast(1), offset.coerceAtLeast(0)).map { row ->
             val raw = JSONObject(row.rawJson)
             JSONObject()
+                .put("storeId", row.storeId)
                 .put("listingId", row.listingId).put("title", row.title)
                 .put("latestPriceMinor", row.currentPriceMinor).put("currency", row.currency)
                 .put("latestConfirmed", row.syncState == "synced")
                 .put("localPending", row.syncState == "pending")
                 .put("localRejected", row.syncState == "rejected").put("rejectionReason", row.rejectionReason)
+                .put("localOnly", raw.optBoolean("localOnly", false))
+                .put("sourceApprovalState", raw.optString("sourceApprovalState"))
+                .put("localOnly", raw.optBoolean("localOnly", false))
+                .put("sourceApprovalState", raw.optString("sourceApprovalState"))
                 .put("url", row.productUrl)
                 .put("imageUrl", row.imageUrl.ifBlank { raw.optString("image_url") })
                 .put("imageUrls", raw.optJSONArray("imageUrls") ?: raw.optJSONArray("images") ?: JSONArray())
+                .put("rawProduct", raw)
                 .put("currentPriceMinor", row.currentPriceMinor)
                 .put("referencePriceMinor", row.referencePriceMinor)
                 .put("previousPriceMinor", if (row.referencePriceMinor > row.currentPriceMinor) row.referencePriceMinor else JSONObject.NULL)
