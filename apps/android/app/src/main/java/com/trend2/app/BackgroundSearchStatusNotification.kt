@@ -136,8 +136,6 @@ internal object BackgroundSearchStatusNotification {
             state == BackgroundSearchScheduler.STATE_FAILED -> "يحتاج إلى مراجعة"
             else -> "مفعّل وينتظر الموعد"
         }
-        val title = "Trend2 · $stateLabel"
-        val summary = BackgroundSearchNotificationText.metrics(scanned, matched, newFirstSeen, stored)
         val footer = BackgroundSearchNotificationText.footer(nextLabel, pendingAlerts)
         val lastRunLabel = if (lastRunAt > 0L) formatTime(lastRunAt) else "لم يبدأ بعد"
         val lastUrl = prefs.getString(BackgroundSearchScheduler.KEY_LAST_URL, null).orEmpty()
@@ -159,34 +157,38 @@ internal object BackgroundSearchStatusNotification {
         val startIntent = actionPendingIntent(app, BackgroundSearchControlReceiver.ACTION_START_NOW, START_REQUEST_CODE)
         val stopIntent = actionPendingIntent(app, BackgroundSearchControlReceiver.ACTION_STOP_SEARCH, STOP_REQUEST_CODE)
 
+        fun bindMetrics(views: RemoteViews) {
+            views.setTextViewText(R.id.trend2_metric_scanned, scanned.toString())
+            views.setTextViewText(R.id.trend2_metric_matched, matched.toString())
+            views.setTextViewText(R.id.trend2_metric_new, newFirstSeen.toString())
+            views.setTextViewText(R.id.trend2_metric_saved, stored.toString())
+            views.setTextViewText(R.id.trend2_notification_next_run, nextLabel)
+            views.setTextViewText(
+                R.id.trend2_notification_pending_alerts,
+                "تنبيهات جديدة $pendingAlerts"
+            )
+            views.setTextViewText(R.id.trend2_notification_start, BackgroundSearchNotificationText.START_COMPACT)
+            views.setTextViewText(R.id.trend2_notification_stop, BackgroundSearchNotificationText.STOP_COMPACT)
+            views.setOnClickPendingIntent(R.id.trend2_notification_start, startIntent)
+            views.setOnClickPendingIntent(R.id.trend2_notification_stop, stopIntent)
+        }
+
         val compact = RemoteViews(app.packageName, R.layout.trend2_notification_compact).apply {
-            setImageViewResource(R.id.trend2_notification_icon, R.mipmap.ic_launcher)
-            setTextViewText(R.id.trend2_notification_title, title)
-            setTextViewText(R.id.trend2_notification_summary, summary)
-            setTextViewText(R.id.trend2_notification_footer, footer)
-            setTextViewText(R.id.trend2_notification_start, BackgroundSearchNotificationText.START_COMPACT)
-            setTextViewText(R.id.trend2_notification_stop, BackgroundSearchNotificationText.STOP_COMPACT)
-            setOnClickPendingIntent(R.id.trend2_notification_start, startIntent)
-            setOnClickPendingIntent(R.id.trend2_notification_stop, stopIntent)
-            setViewVisibility(R.id.trend2_notification_stop, android.view.View.VISIBLE)
+            bindMetrics(this)
         }
         val expanded = RemoteViews(app.packageName, R.layout.trend2_notification_expanded).apply {
-            setImageViewResource(R.id.trend2_notification_icon, R.mipmap.ic_launcher)
-            setTextViewText(R.id.trend2_notification_title, title)
-            setTextViewText(R.id.trend2_notification_summary, summary)
-            setTextViewText(R.id.trend2_notification_footer, footer)
-            setTextViewText(R.id.trend2_notification_details, details)
+            bindMetrics(this)
             setTextViewText(R.id.trend2_notification_start, BackgroundSearchNotificationText.START_EXPANDED)
             setTextViewText(R.id.trend2_notification_stop, BackgroundSearchNotificationText.STOP_EXPANDED)
-            setOnClickPendingIntent(R.id.trend2_notification_start, startIntent)
-            setOnClickPendingIntent(R.id.trend2_notification_stop, stopIntent)
-            setViewVisibility(R.id.trend2_notification_stop, android.view.View.VISIBLE)
+            setTextViewText(R.id.trend2_notification_details, details)
         }
 
         return NotificationCompat.Builder(app, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
-            .setContentTitle(title)
-            .setContentText(summary)
+            // The system header owns the one and only app icon. Do not insert another
+            // launcher image in RemoteViews; that caused the duplicate logo on Android.
+            .setContentTitle("Trend2-Next")
+            .setContentText("● $stateLabel")
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(compact)
             .setCustomBigContentView(expanded)
