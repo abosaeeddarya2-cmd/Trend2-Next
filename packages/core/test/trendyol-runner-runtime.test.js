@@ -61,13 +61,13 @@ test('hidden CAPTCHA helper elements do not stop a normal Trendyol search page',
  assert.notEqual(result.reason,'CHALLENGE_DETECTED');
  assert.equal(result.extracted,1);
 });
-test('visible CAPTCHA challenge elements stop scanning safely',async()=>{
+test('visible CAPTCHA challenge elements are rejected before scanning starts',()=>{
  const root=new N('body');
  root.append(new N('iframe',{src:'https://captcha.example/verify'}));
  const e=env(root);
- assert.equal(e.window.Trend2TrendyolScanner.start({backgroundMode:true,speedLevel:10,maxScrollSteps:1,maxDurationMs:10000}).ok,true);
- const result=await done(e);
- assert.equal(result.reason,'CHALLENGE_DETECTED');
+ const started=e.window.Trend2TrendyolScanner.start({backgroundMode:true,speedLevel:10,maxScrollSteps:1,maxDurationMs:10000});
+ assert.equal(started.ok,false);
+ assert.equal(started.error,'CHALLENGE_DETECTED');
 });
 test('background scanning waits longer than the visible manual WebView before confirming page end',()=>{
  const e=env(new N('body'));
