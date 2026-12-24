@@ -32,6 +32,8 @@ internal object BackgroundSearchScheduler {
     const val KEY_LAST_URL = "last_url"
     const val KEY_LAST_RESULT = "last_result_json"
     const val KEY_BACKGROUND_LAST_LINK_ID = "background_last_link_id"
+    const val KEY_CYCLE_COMPLETED_LINK_IDS = "cycle_completed_link_ids"
+    private const val KEY_LINK_SESSION_PREFIX = "link_session:"
     const val KEY_ACTIVE_LINK_ID = "active_link_id"
     const val KEY_ACTIVE_SESSION_ID = "active_session_id"
     const val KEY_RUN_LEASE_UNTIL = "run_lease_until"
@@ -80,6 +82,10 @@ internal object BackgroundSearchScheduler {
     }
 
     fun setEnabled(context: Context, enabled: Boolean): Boolean {
+        if (enabled && isChallengeCooldownActive(context)) {
+            updateState(context, STATE_FAILED, "SITE_CHALLENGE_COOLDOWN_ACTIVE")
+            return false
+        }
         if (enabled && !hasApprovedSource(context)) {
             updateState(context, STATE_WAITING_FOR_SOURCE, "BACKGROUND_SOURCE_NOT_CONFIGURED")
             return false
@@ -90,7 +96,6 @@ internal object BackgroundSearchScheduler {
             .putLong(KEY_NEXT_RUN_AT, if (enabled) System.currentTimeMillis() + intervalMinutes(context) * 60_000L else 0L)
             .commit()
         if (!saved) return false
-        if (enabled) context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_CHALLENGE_BLOCKED_UNTIL).commit()
         updateSearchSchedule(context)
         updateState(context, if (enabled) STATE_SCHEDULED else STATE_DISABLED, null)
         if (enabled) enqueueNow(context)
@@ -336,29 +341,72 @@ internal object BackgroundSearchScheduler {
     fun activeSessionId(context: Context): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ACTIVE_SESSION_ID, "").orEmpty()
 
+    private fun linkSessionKey(linkId: String): String = KEY_LINK_SESSION_PREFIX + linkId.take(160)
+
+    fun completedLinksInCycle(context: Context, enabledLinkIds: Set<String>): Set<String> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getStringSet(KEY_CYCLE_COMPLETED_LINK_IDS, emptySet()).orEmpty().intersect(enabledLinkIds)
+    }
+
+    /** Returns true if another enabled URL still needs a full pass in this cycle. */
+    fun recordPageComplete(context: Context, linkId: String, enabledLinkIds: Set<String>): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        synchronized(this) {
+            val completed = prefs.getStringSet(KEY_CYCLE_COMPLETED_LINK_IDS, emptySet()).orEmpty()
+                .intersect(enabledLinkIds).toMutableSet()
+            completed.add(linkId)
+            val allComplete = enabledLinkIds.isNotEmpty() && completed.containsAll(enabledLinkIds)
+            val editor = prefs.edit().putString(KEY_BACKGROUND_LAST_LINK_ID, linkId)
+            if (allComplete) editor.remove(KEY_CYCLE_COMPLETED_LINK_IDS)
+            else editor.putStringSet(KEY_CYCLE_COMPLETED_LINK_IDS, completed)
+            check(editor.commit())
+            return !allComplete
+        }
+    }
+
+    /** Yield a scan slice but retain the per-link session for the next cycle. */
+    fun markSliceYielded(context: Context, linkId: String) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        synchronized(this) {
+            val editor = prefs.edit().putString(KEY_BACKGROUND_LAST_LINK_ID, linkId)
+            if (prefs.getString(KEY_ACTIVE_LINK_ID, "") == linkId) {
+                editor.remove(KEY_ACTIVE_LINK_ID).remove(KEY_ACTIVE_SESSION_ID)
+            }
+            check(editor.commit())
+        }
+    }
+
     fun beginOrResumeSession(context: Context, linkId: String): String {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         synchronized(this) {
-            val currentLink = prefs.getString(KEY_ACTIVE_LINK_ID, "").orEmpty()
-            val currentSession = prefs.getString(KEY_ACTIVE_SESSION_ID, "").orEmpty()
-            if (currentLink == linkId && currentSession.isNotBlank()) return currentSession
-            val sessionId = UUID.randomUUID().toString()
-            check(prefs.edit().putString(KEY_ACTIVE_LINK_ID, linkId).putString(KEY_ACTIVE_SESSION_ID, sessionId).commit())
+            val key = linkSessionKey(linkId)
+            val existing = prefs.getString(key, "").orEmpty()
+            val sessionId = existing.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            check(prefs.edit().putString(key, sessionId)
+                .putString(KEY_ACTIVE_LINK_ID, linkId).putString(KEY_ACTIVE_SESSION_ID, sessionId).commit())
             return sessionId
         }
     }
 
     fun completeSession(context: Context, linkId: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_BACKGROUND_LAST_LINK_ID, linkId)
-            .remove(KEY_ACTIVE_LINK_ID).remove(KEY_ACTIVE_SESSION_ID).commit()
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        synchronized(this) {
+            val editor = prefs.edit().putString(KEY_BACKGROUND_LAST_LINK_ID, linkId).remove(linkSessionKey(linkId))
+            if (prefs.getString(KEY_ACTIVE_LINK_ID, "") == linkId) {
+                editor.remove(KEY_ACTIVE_LINK_ID).remove(KEY_ACTIVE_SESSION_ID)
+            }
+            check(editor.commit())
+        }
     }
 
     fun enqueueContinuation(context: Context, delaySeconds: Long = 8L) {
         if (!isEnabled(context)) return
+        val safeDelaySeconds = delaySeconds.coerceIn(1L, 600L)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_NEXT_RUN_AT, System.currentTimeMillis() + safeDelaySeconds * 1000L).apply()
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val request = OneTimeWorkRequestBuilder<BackgroundSearchWorker>()
-            .setInitialDelay(delaySeconds.coerceIn(1L, 60L), TimeUnit.SECONDS)
+            .setInitialDelay(safeDelaySeconds, TimeUnit.SECONDS)
             .setConstraints(constraints).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
         WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
             "$SEARCH_WORK_NAME-continue", ExistingWorkPolicy.APPEND_OR_REPLACE, request
