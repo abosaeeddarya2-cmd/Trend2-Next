@@ -87,6 +87,24 @@ class BackgroundSearchSessionPolicyTest {
     }
 
     @Test
+    fun roundRobinChoosesNextUnfinishedSavedUrl() {
+        assertEquals(1, BackgroundScanSessionPolicy.nextLinkIndex(listOf("a", "b", "c"), "a"))
+        assertEquals(0, BackgroundScanSessionPolicy.nextLinkIndex(listOf("a", "b", "c"), "c"))
+        assertEquals(2, BackgroundScanSessionPolicy.nextLinkIndex(listOf("a", "b", "c"), "a", setOf("b")))
+        assertEquals(-1, BackgroundScanSessionPolicy.nextLinkIndex(listOf("a", "b"), "a", setOf("a", "b")))
+    }
+
+    @Test
+    fun backgroundSlicesAreBoundedAndPacedByIntervalAndLinkCount() {
+        assertEquals(180_000, BackgroundScanSessionPolicy.MAX_BACKGROUND_SLICE_DURATION_MS)
+        assertEquals(240, BackgroundScanSessionPolicy.MAX_BACKGROUND_SLICE_SCROLL_STEPS)
+        assertEquals(3, BackgroundScanSessionPolicy.MAX_BACKGROUND_SPEED_LEVEL)
+        assertEquals(150L, BackgroundScanSessionPolicy.continuationDelaySeconds(30, 3))
+        assertEquals(300L, BackgroundScanSessionPolicy.continuationDelaySeconds(60, 1))
+        assertEquals(60L, BackgroundScanSessionPolicy.continuationDelaySeconds(15, 10))
+    }
+
+    @Test
     fun onlyExplicitPageEndCompletesTheSavedLink() {
         assertTrue(BackgroundScanSessionPolicy.isPageComplete("PAGE_END_CONFIRMED"))
         assertTrue(BackgroundScanSessionPolicy.isPageComplete("PRODUCT_DETAIL_COMPLETED"))
