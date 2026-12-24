@@ -25,9 +25,10 @@
   var NON_DISCOUNT_CONTEXT = /\b(?:cotton|polyester|elastane|elastan|viscose|lycra|spandex|wool|linen|fabric|material|composition|pamuk|polyamid|poliamid|yün|yun|keten|kumaş|kumas|likra)\b/i;
   var run = null;
   var pending = new Map();
-  // Room rejects batches above 64 KiB UTF-8. Keep an 8 KiB safety margin for
-  // serialization differences and always measure the complete native payload.
-  var MAX_BATCH_WIRE_BYTES = 56 * 1024;
+  // The Android JavascriptInterface rejects strings above 32 Ki UTF-16 code units,
+  // while Room has a separate 64 KiB UTF-8 ceiling. Stay below both with a 28 KiB
+  // full-envelope UTF-8 budget; UTF-8 bytes are never fewer than JS UTF-16 code units.
+  var MAX_BATCH_WIRE_BYTES = 28 * 1024;
   function utf8ByteLength(value) {
     var text = String(value == null ? '' : value);
     var bytes = 0;
