@@ -96,12 +96,12 @@ class BackgroundSearchSessionPolicyTest {
 
     @Test
     fun backgroundSlicesAreBoundedAndPacedByIntervalAndLinkCount() {
-        assertEquals(180_000, BackgroundScanSessionPolicy.MAX_BACKGROUND_SLICE_DURATION_MS)
-        assertEquals(240, BackgroundScanSessionPolicy.MAX_BACKGROUND_SLICE_SCROLL_STEPS)
-        assertEquals(3, BackgroundScanSessionPolicy.MAX_BACKGROUND_SPEED_LEVEL)
-        assertEquals(150L, BackgroundScanSessionPolicy.continuationDelaySeconds(30, 3))
-        assertEquals(300L, BackgroundScanSessionPolicy.continuationDelaySeconds(60, 1))
-        assertEquals(60L, BackgroundScanSessionPolicy.continuationDelaySeconds(15, 10))
+        assertEquals(360_000, BackgroundScanSessionPolicy.MAX_BACKGROUND_SLICE_DURATION_MS)
+        assertEquals(900, BackgroundScanSessionPolicy.MAX_BACKGROUND_SLICE_SCROLL_STEPS)
+        assertEquals(5, BackgroundScanSessionPolicy.MAX_BACKGROUND_SPEED_LEVEL)
+        assertEquals(50L, BackgroundScanSessionPolicy.continuationDelaySeconds(30, 3))
+        assertEquals(60L, BackgroundScanSessionPolicy.continuationDelaySeconds(60, 1))
+        assertEquals(30L, BackgroundScanSessionPolicy.continuationDelaySeconds(15, 10))
     }
 
     @Test
