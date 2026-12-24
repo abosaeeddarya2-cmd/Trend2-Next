@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
-import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import org.json.JSONObject
@@ -17,11 +16,17 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Single compact ongoing notification shared by scheduled and manual Trendyol scans. */
+/**
+ * Persistent status notification for phone-owned Trendyol search.
+ *
+ * Deliberately uses one stable notification ID and Android's standard notification
+ * templates. The scheduled worker is deferrable WorkManager work, not a foreground
+ * dataSync service. This avoids cancelling the visible status notification while
+ * WorkManager is still promoting a worker to a foreground service.
+ */
 internal object BackgroundSearchStatusNotification {
     const val CHANNEL_ID = "trend2_background_status_v2"
     const val STATUS_NOTIFICATION_ID = 23020
-    const val FOREGROUND_NOTIFICATION_ID = 23021
     private const val START_REQUEST_CODE = 23023
     private const val STOP_REQUEST_CODE = 23024
     private const val STATUS_LAST_UPDATE_KEY = "status_notification_updated_at"
@@ -68,20 +73,20 @@ internal object BackgroundSearchStatusNotification {
         }
         val lastPosted = prefs.getLong(STATUS_LAST_UPDATE_KEY, 0L)
         if (!force && !stateChanged && now - lastPosted < REFRESH_THROTTLE_MS) return
+
         try {
             ensureChannel(app)
             val systemManager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) systemManager.getNotificationChannel(CHANNEL_ID) else null
+            val channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                systemManager.getNotificationChannel(CHANNEL_ID)
+            } else null
             if (channel?.importance == NotificationManager.IMPORTANCE_NONE) {
                 recordFailure(app, "STATUS_NOTIFICATION_CHANNEL_BLOCKED")
                 return
             }
-            val manager = NotificationManagerCompat.from(app)
-            val targetId = if (BackgroundSearchNotificationPolicy.useForegroundNotification(state, runLease, now)) {
-                manager.cancel(STATUS_NOTIFICATION_ID)
-                FOREGROUND_NOTIFICATION_ID
-            } else STATUS_NOTIFICATION_ID
-            manager.notify(targetId, build(app))
+
+            // Always update the same notification. Never cancel it during a worker transition.
+            NotificationManagerCompat.from(app).notify(STATUS_NOTIFICATION_ID, build(app))
             prefs.edit().putLong(STATUS_LAST_UPDATE_KEY, now)
                 .putLong(LAST_SUCCESS_KEY, now).remove(LAST_ERROR_KEY).apply()
         } catch (error: SecurityException) {
@@ -93,10 +98,7 @@ internal object BackgroundSearchStatusNotification {
 
     fun cancel(context: Context) {
         runCatching {
-            NotificationManagerCompat.from(context.applicationContext).apply {
-                cancel(STATUS_NOTIFICATION_ID)
-                cancel(FOREGROUND_NOTIFICATION_ID)
-            }
+            NotificationManagerCompat.from(context.applicationContext).cancel(STATUS_NOTIFICATION_ID)
         }
     }
 
@@ -107,11 +109,12 @@ internal object BackgroundSearchStatusNotification {
         Log.w(TAG, reason)
     }
 
-    /** Device-side report for app permission, per-channel blocking and notification delivery. */
+    /**
+     * Read-only diagnostics. Do not refresh/post here: the diagnostic itself must not
+     * create an active notification or manufacture a "last successful post" timestamp.
+     */
     fun diagnostics(context: Context): String {
         val app = context.applicationContext
-        refresh(app, force = true)
-        Trend2NewProductNotifications.flushPending(app)
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val appEnabled = NotificationManagerCompat.from(app).areNotificationsEnabled()
         val runtimePermission = if (Build.VERSION.SDK_INT >= 33) {
@@ -132,6 +135,7 @@ internal object BackgroundSearchStatusNotification {
         val statusPrefs = app.getSharedPreferences(BackgroundSearchScheduler.PREFS, Context.MODE_PRIVATE)
         val productPrefs = app.getSharedPreferences("trend2_notification_state", Context.MODE_PRIVATE)
         val lastError = statusPrefs.getString(LAST_ERROR_KEY, null).orEmpty().ifBlank { "لا يوجد" }
+        val lastAttempt = statusPrefs.getLong(LAST_ATTEMPT_KEY, 0L)
         val lastSuccess = statusPrefs.getLong(LAST_SUCCESS_KEY, 0L)
         val productError = productPrefs.getString("last_delivery_error", null).orEmpty().ifBlank { "لا يوجد" }
         val productSuccess = productPrefs.getLong("last_delivery_success_at", 0L)
@@ -143,16 +147,14 @@ internal object BackgroundSearchStatusNotification {
             append("\nإشعارات المنتجات مفعّلة: ").append(productPrefs.getBoolean("enabled", true))
             append(" • منتجات بانتظار الإرسال: ").append(Trend2NewProductNotifications.pendingCount(app))
             append("\nحالة البحث: ").append(BackgroundSearchScheduler.lastState(app))
-            append("\nآخر إرسال ناجح: ").append(if (lastSuccess > 0L) formatTime(lastSuccess) else "لا يوجد")
+            append("\nآخر محاولة لنشر إشعار الحالة: ").append(if (lastAttempt > 0L) formatTime(lastAttempt) else "لا يوجد")
+            append("\nآخر قبول لنشر الإشعار من Android: ").append(if (lastSuccess > 0L) formatTime(lastSuccess) else "لا يوجد")
             append("\nآخر سبب منع/خطأ للحالة: ").append(lastError)
             append("\nآخر نجاح لتنبيهات المنتجات: ").append(if (productSuccess > 0L) formatTime(productSuccess) else "لا يوجد")
             append("\nآخر سبب منع/خطأ للمنتجات: ").append(productError)
             append("\nمعرّفات الإشعارات النشطة: ").append(active)
         }
     }
-
-
-    internal fun buildForeground(context: Context): Notification = build(context.applicationContext)
 
     internal fun build(context: Context): Notification {
         ensureChannel(context)
@@ -207,12 +209,20 @@ internal object BackgroundSearchStatusNotification {
         val lastRunLabel = if (lastRunAt > 0L) formatTime(lastRunAt) else "لم يبدأ بعد"
         val lastUrl = prefs.getString(BackgroundSearchScheduler.KEY_LAST_URL, null).orEmpty()
         val error = prefs.getString(BackgroundSearchScheduler.KEY_LAST_ERROR, null).orEmpty()
+        val title = "Trend2-Next · ● $stateLabel"
+        val summary = "فحص $scanned • مطابقة $matched • جديدة $newFirstSeen • حفظ $stored • القادم $nextLabel"
         val details = buildString {
-            append("مستخرجة: ").append(extracted)
-            append(" • آخر بحث: ").append(lastRunLabel)
-            if (lastUrl.isNotBlank()) append("\nالرابط: ").append(lastUrl.take(90))
+            append("الحالة: ").append(stateLabel)
+            append("\nمستخرجة: ").append(extracted)
+            append(" • مطابقة: ").append(matched)
+            append(" • جديدة: ").append(newFirstSeen)
+            append(" • محفوظة: ").append(stored)
+            append("\nآخر بحث: ").append(lastRunLabel)
+            append("\nالبحث القادم: ").append(nextLabel)
+            append("\nتنبيهات جديدة بانتظار العرض: ").append(pendingAlerts)
+            if (lastUrl.isNotBlank()) append("\nالرابط: ").append(lastUrl.take(120))
             if (error.isNotBlank() && (state == BackgroundSearchScheduler.STATE_FAILED || blockedUntil > now)) {
-                append("\nالتفاصيل: ").append(error.take(100))
+                append("\nالتفاصيل: ").append(error.take(180))
             }
         }
 
@@ -224,39 +234,14 @@ internal object BackgroundSearchStatusNotification {
         val startIntent = actionPendingIntent(app, BackgroundSearchControlReceiver.ACTION_START_NOW, START_REQUEST_CODE)
         val stopIntent = actionPendingIntent(app, BackgroundSearchControlReceiver.ACTION_STOP_SEARCH, STOP_REQUEST_CODE)
 
-        fun bindActions(views: RemoteViews, startLabel: String, stopLabel: String) {
-            views.setTextViewText(R.id.trend2_notification_start, startLabel)
-            views.setTextViewText(R.id.trend2_notification_stop, stopLabel)
-            views.setOnClickPendingIntent(R.id.trend2_notification_start, startIntent)
-            views.setOnClickPendingIntent(R.id.trend2_notification_stop, stopIntent)
-        }
-
-        val compact = RemoteViews(app.packageName, R.layout.trend2_notification_compact).apply {
-            setTextViewText(R.id.trend2_notification_metrics,
-                "فحص $scanned • مطابقة $matched • جديدة $newFirstSeen • حفظ $stored")
-            bindActions(this, BackgroundSearchNotificationText.START_COMPACT, BackgroundSearchNotificationText.STOP_COMPACT)
-        }
-        val expanded = RemoteViews(app.packageName, R.layout.trend2_notification_expanded).apply {
-            setTextViewText(R.id.trend2_metric_scanned, scanned.toString())
-            setTextViewText(R.id.trend2_metric_matched, matched.toString())
-            setTextViewText(R.id.trend2_metric_new, newFirstSeen.toString())
-            setTextViewText(R.id.trend2_metric_saved, stored.toString())
-            setTextViewText(R.id.trend2_notification_next_run, nextLabel)
-            setTextViewText(R.id.trend2_notification_pending_alerts, "تنبيهات جديدة $pendingAlerts")
-            setTextViewText(R.id.trend2_notification_details, details)
-            bindActions(this, BackgroundSearchNotificationText.START_EXPANDED, BackgroundSearchNotificationText.STOP_EXPANDED)
-        }
-
         return NotificationCompat.Builder(app, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
-            // The system header owns the one and only app icon. Do not insert another
-            // launcher image in RemoteViews; that caused the duplicate logo on Android.
-            .setContentTitle("Trend2-Next · ● $stateLabel")
-            .setContentText("مطابقة $matched • القادم $nextLabel")
-            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-            .setCustomContentView(compact)
-            .setCustomBigContentView(expanded)
+            .setContentTitle(title)
+            .setContentText(summary)
+            .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(title).bigText(details))
             .setContentIntent(openIntent)
+            .addAction(android.R.drawable.ic_media_play, BackgroundSearchNotificationText.START, startIntent)
+            .addAction(android.R.drawable.ic_media_pause, BackgroundSearchNotificationText.STOP, stopIntent)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOngoing(true)
@@ -281,7 +266,7 @@ internal object BackgroundSearchStatusNotification {
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "حالة البحث في Trend2", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "إشعار حالة بحث ظاهر وصامت؛ بلا صوت أو اهتزاز، مع أزرار البدء والإيقاف."
+                    description = "إشعار حالة بحث ظاهر وصامت مع أزرار البدء والإيقاف."
                     setShowBadge(false)
                     enableVibration(false)
                     setSound(null, null)
@@ -294,20 +279,6 @@ internal object BackgroundSearchStatusNotification {
 }
 
 internal object BackgroundSearchNotificationText {
-    const val START_COMPACT = "ابدأ الآن"
-    const val START_EXPANDED = "ابدأ الآن"
-    const val STOP_COMPACT = "إيقاف"
-    const val STOP_EXPANDED = "إيقاف"
-
-    fun metrics(scanned: Int, matched: Int, newProducts: Int, stored: Int): String =
-        "مفحوصة ${scanned.coerceAtLeast(0)} • مطابقة ${matched.coerceAtLeast(0)}\n" +
-            "جديدة ${newProducts.coerceAtLeast(0)} • محفوظة ${stored.coerceAtLeast(0)}"
-
-    fun footer(nextRun: String, pendingAlerts: Int): String =
-        "البحث القادم $nextRun • تنبيهات ${pendingAlerts.coerceAtLeast(0)}"
-}
-
-internal object BackgroundSearchNotificationPolicy {
-    fun useForegroundNotification(state: String, runLeaseUntilMs: Long, nowMs: Long): Boolean =
-        state == BackgroundSearchScheduler.STATE_RUNNING && runLeaseUntilMs > nowMs
+    const val START = "ابدأ الآن"
+    const val STOP = "إيقاف"
 }
