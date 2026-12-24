@@ -18,6 +18,7 @@ checks = {
     "material_percentages_are_not_discount_badges": "NON_DISCOUNT_CONTEXT" in SCANNER and "NON_DISCOUNT_CONTEXT.test(text)" in SCANNER,
     "scanner_has_no_fixed_total_product_cap": "state.sessionSteps >= state.maxScrollSteps" in SCANNER and "state.maxProducts" not in SCANNER and "PRODUCT_BUDGET_REACHED" not in SCANNER,
     "scanner_keeps_bounded_per_page_controls": "Math.max(1,Math.min(3000,maxSteps))" in SCANNER and "Math.max(10000,Math.min(1200000,duration))" in SCANNER,
+    "background_page_end_waits_for_infinite_scroll_hydration_and_records_evidence": "function pageEndQuietWindowMs(state)" in SCANNER and "state.backgroundMode ? 30000 : 9000" in SCANNER and "page-end-confirmed" in SCANNER and "loadedProductIds:loadedProductIdCount()" in SCANNER,
     "saved_link_cycle_button_is_available_in_control_and_collapsed_header": "startSavedLinkCycle()" in ANDROID and "if (!expanded)" in ANDROID and "Icons.Default.PlayArrow" in ANDROID,
     "panel_density_setting_is_saved_and_synced": 'putFloat("uiScalePercent", panelUiScalePercent)' in ANDROID and '"panelUiScalePercent"' in ANDROID,
     "minimum_discount_filter_is_inclusive": "filterPercent < state.minimumDiscountPercent" in SCANNER,
