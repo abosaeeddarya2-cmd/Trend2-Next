@@ -1,8 +1,6 @@
 package com.trend2.app
 
 import android.content.Context
-import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
@@ -15,7 +13,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.work.CoroutineWorker
-import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -92,14 +89,8 @@ internal class BackgroundSearchWorker(
             BackgroundSearchScheduler.recordProgress(app, JSONObject()
                 .put("type", "started").put("background", true).put("pageUrl", target)
                 .put("sessionId", sessionId).put("startedAt", System.currentTimeMillis()))
-            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            } else 0
-            setForeground(ForegroundInfo(
-                BackgroundSearchStatusNotification.FOREGROUND_NOTIFICATION_ID,
-                BackgroundSearchStatusNotification.buildForeground(app),
-                fgsType
-            ))
+            // The periodic scan remains deferrable WorkManager work. Its persistent
+            // status notification is posted independently and is never swapped/cancelled.
             reportStatus()
 
             val result = scanInWebView(target, options)
@@ -218,7 +209,7 @@ internal class BackgroundSearchWorker(
             .put("backgroundIntervalMinutes", BackgroundSearchScheduler.intervalMinutes(app))
             .put("speedLevel", settings.optInt("speedLevel", 8).coerceIn(1, 10))
             .put("maxScrollSteps", 2500)
-            .put("maxDurationMs", 720_000)
+            .put("maxDurationMs", 480_000)
             .put("checkpointKey", linkId)
             .put("sessionId", sessionId)
             .put("initialContentGraceMs", 18_000)
