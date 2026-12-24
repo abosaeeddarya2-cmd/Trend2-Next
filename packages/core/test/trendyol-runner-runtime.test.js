@@ -50,6 +50,25 @@ test('resumes the same long listing session from a durable checkpoint without re
  assert.deepEqual(second.batches.flatMap(b=>b.items).map(x=>x.listingId),['222222222']);
  assert.ok(second.events.some(x=>x.type==='checkpoint-resumed'));
 });
+test('hidden CAPTCHA helper elements do not stop a normal Trendyol search page',async()=>{
+ const root=new N('body');
+ const hiddenCaptcha=root.append(new N('iframe',{src:'https://captcha.example/widget'}));
+ hiddenCaptcha.hidden=true;
+ root.append(card('987654320',true,80,10000,50000));
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({backgroundMode:true,speedLevel:10,maxScrollSteps:1,maxDurationMs:10000}).ok,true);
+ const result=await done(e);
+ assert.notEqual(result.reason,'CHALLENGE_DETECTED');
+ assert.equal(result.extracted,1);
+});
+test('visible CAPTCHA challenge elements stop scanning safely',async()=>{
+ const root=new N('body');
+ root.append(new N('iframe',{src:'https://captcha.example/verify'}));
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({backgroundMode:true,speedLevel:10,maxScrollSteps:1,maxDurationMs:10000}).ok,true);
+ const result=await done(e);
+ assert.equal(result.reason,'CHALLENGE_DETECTED');
+});
 test('background scanning waits longer than the visible manual WebView before confirming page end',()=>{
  const e=env(new N('body'));
  const quiet=e.window.Trend2TrendyolScanner.pageEndQuietWindowForTest;
