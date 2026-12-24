@@ -1124,7 +1124,7 @@
           var thresholdPassed = !state.applyDiscountThreshold || state.minimumDiscountPercent <= 0 ||
             (filterPercent != null && filterPercent >= state.minimumDiscountPercent);
           event('product-extracted',{
-            listingId:id,currentPriceMinor:result.item.currentPriceMinor,
+            listingId:result.item.listingId,currentPriceMinor:result.item.currentPriceMinor,
             referencePriceMinor:result.item.referencePriceMinor,
             advertisedDiscountPercent:badgePercent,calculatedDiscountPercent:pairPercent,
             badgePriceMismatch:badgePriceMismatch,thresholdMetric:filterPercent,thresholdPassed:thresholdPassed,
@@ -1151,7 +1151,7 @@
             var retryDelays = [700,1300,2100,3200];
             var retryDelay = retryDelays[Math.min(attemptNo - 1,retryDelays.length - 1)];
             state.nextAttemptAt.set(id,now + retryDelay);
-            if (attemptNo === 1 || attemptNo === 4) event('retry-scheduled',{listingId:id,reason:reason,attempt:attemptNo,nextRetryMs:retryDelay});
+            if (attemptNo === 1 || attemptNo === 4) event('retry-scheduled',{listingId:extractProductId,reason:reason,attempt:attemptNo,nextRetryMs:retryDelay});
           } else {
             if (reason === 'CARD_NOT_FOUND') state.cardNotFound++;
             else if (reason === 'PRICE_NOT_FOUND') state.priceNotFound++;
@@ -1161,13 +1161,13 @@
             persistScanCheckpoint(state,false);
             state.anchorById.delete(id);
             state.unresolved.set(id,reason);
-            var sample = {listingId:id,reason:reason,attempts:attemptNo,
+            var sample = {listingId:extractProductId,reason:reason,attempts:attemptNo,
               url:String((anchor && anchor.productUrl) || (anchor && anchor.href) ||
                 (anchor && typeof anchor.getAttribute === 'function' ? anchor.getAttribute('href') : '') ||
                 (state.productDetailMode ? location.href : '')).slice(0,180),
               diagnostic:result && result.diagnostic ? result.diagnostic : null};
             if (state.unresolvedSamples.length < 8) {
-              state.unresolvedSamples.push({listingId:id,reason:reason,attempts:attemptNo,url:sample.url});
+              state.unresolvedSamples.push({listingId:extractProductId,reason:reason,attempts:attemptNo,url:sample.url});
             }
             // The detailed DOM snapshot is emitted per rejected product. The compact
             // finished summary stays below the native bridge payload bound.
