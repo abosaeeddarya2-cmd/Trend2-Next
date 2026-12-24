@@ -761,7 +761,14 @@
     if (/captcha|challenge|robot|verify/.test(path)) return true;
     var body = String((document.body && document.body.innerText) || '').slice(0,2500).toLowerCase();
     if (/verify you are human|robot olmadığınızı|robot olmadigimizi|captcha|güvenlik doğrulaması|guvenlik dogrulamasi/.test(body)) return true;
-    try { if (document.querySelector('iframe[src*="captcha"],[id*="captcha"],[class*="captcha"],[data-testid*="captcha"]')) return true; } catch (_) {}
+    // Trendyol and third-party analytics may mount invisible CAPTCHA helpers during
+    // ordinary browsing. Only a visible challenge element should stop the scan.
+    try {
+      var nodes = document.querySelectorAll('iframe[src*="captcha"],[id*="captcha"],[class*="captcha"],[data-testid*="captcha"]');
+      for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i] && !isHidden(nodes[i])) return true;
+      }
+    } catch (_) {}
     return false;
   }
   function visibleProductAnchorCount() {
