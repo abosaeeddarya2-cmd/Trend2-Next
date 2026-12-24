@@ -207,7 +207,7 @@ internal class BackgroundSearchWorker(
         return JSONObject()
             .put("backgroundMode", true)
             .put("backgroundIntervalMinutes", BackgroundSearchScheduler.intervalMinutes(app))
-            .put("speedLevel", settings.optInt("speedLevel", 8).coerceIn(1, 10))
+            .put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1, 10))
             .put("maxScrollSteps", 2500)
             .put("maxDurationMs", 480_000)
             .put("checkpointKey", linkId)
