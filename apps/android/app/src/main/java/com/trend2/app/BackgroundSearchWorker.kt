@@ -383,7 +383,7 @@ internal class BackgroundSearchWorker(
                 }
             }
             if (!accepted) done.complete(JSONObject().put("reason", "BACKGROUND_MAIN_THREAD_UNAVAILABLE"))
-            return withTimeout(760_000L) { done.await() }
+            return withTimeout(540_000L) { done.await() }
         } finally {
             bridgeScope.cancel()
             withContext(NonCancellable + Dispatchers.Main.immediate) {
