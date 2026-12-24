@@ -22,7 +22,7 @@ test('UTF-8 byte measurement matches the native byte representation',()=>{
  const e=env(new N('body'));
  const sample='Trend2 منتج عربي Türkçe 🛍️';
  assert.equal(e.window.Trend2TrendyolScanner.utf8ByteLengthForTest(sample),Buffer.byteLength(sample,'utf8'));
- assert.equal(e.window.Trend2TrendyolScanner.maxBatchWireBytesForTest,56*1024);
+ assert.equal(e.window.Trend2TrendyolScanner.maxBatchWireBytesForTest,28*1024);
 });
 
 test('splits large multi-image batches using complete UTF-8 payload bytes',async()=>{
