@@ -170,8 +170,12 @@ internal object BackgroundSearchStatusNotification {
         val continuing = state == BackgroundSearchScheduler.STATE_CONTINUING ||
             (state == BackgroundSearchScheduler.STATE_RUNNING && runLease <= now &&
                 prefs.getString(BackgroundSearchScheduler.KEY_ACTIVE_LINK_ID, "").orEmpty().isNotBlank())
+        val blockedUntil = prefs.getLong(BackgroundSearchScheduler.KEY_CHALLENGE_BLOCKED_UNTIL, 0L)
+        val useLiveProgress = BackgroundSearchNotificationProgressPolicy.useLiveProgress(
+            running, continuing, blockedUntil > now
+        )
         val progressJson = prefs.getString(
-            if (running || continuing) BackgroundSearchScheduler.KEY_PROGRESS else BackgroundSearchScheduler.KEY_LAST_RESULT,
+            if (useLiveProgress) BackgroundSearchScheduler.KEY_PROGRESS else BackgroundSearchScheduler.KEY_LAST_RESULT,
             null
         )
         val counts = runCatching { JSONObject(progressJson ?: "{}") }.getOrDefault(JSONObject())
@@ -186,7 +190,6 @@ internal object BackgroundSearchStatusNotification {
         val lastStartedAt = prefs.getLong(BackgroundSearchScheduler.KEY_LAST_STARTED_AT, 0L)
         val lastRunAt = if (running || continuing) lastStartedAt.takeIf { it > 0L } ?: lastCompletedAt
             else lastCompletedAt.takeIf { it > 0L } ?: lastStartedAt
-        val blockedUntil = prefs.getLong(BackgroundSearchScheduler.KEY_CHALLENGE_BLOCKED_UNTIL, 0L)
         val nextRunAt = prefs.getLong(BackgroundSearchScheduler.KEY_NEXT_RUN_AT, 0L)
             .takeIf { it > 0L }
             ?: if (enabled) lastRunAt + BackgroundSearchScheduler.intervalMinutes(app) * 60_000L else 0L
@@ -276,6 +279,11 @@ internal object BackgroundSearchStatusNotification {
     }
 
     private fun formatTime(timestamp: Long): String = SimpleDateFormat("HH:mm", Locale("ar")).format(Date(timestamp))
+}
+
+internal object BackgroundSearchNotificationProgressPolicy {
+    fun useLiveProgress(running: Boolean, continuing: Boolean, challengeCooldownActive: Boolean): Boolean =
+        running || continuing || challengeCooldownActive
 }
 
 internal object BackgroundSearchNotificationText {
