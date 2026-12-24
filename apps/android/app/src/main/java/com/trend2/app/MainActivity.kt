@@ -1283,7 +1283,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
                             batchId = batch.optString("batchId", "")
                             val currentHost = try { URI(webView?.url ?: "").host?.lowercase() } catch (_: Exception) { null }
                             if (!scannerBusy || selectedStoreId != "trendyol" ||
-                                !BackgroundSearchScheduler.isManualScanLeaseActive(context) ||
+                                (!BackgroundSearchScheduler.isManualScanLeaseActive(context) &&
+                                    !BackgroundSearchScheduler.acquireManualScanLease(context)) ||
                                 currentHost !in setOf("www.trendyol.com", "trendyol.com")) {
                                 error("SCANNER_CONTEXT_CHANGED_OR_UNSUPPORTED_STORE")
                             }
@@ -1418,7 +1419,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
                         recordScannerDiagnostic(event)
                         when (event.optString("type")) {
                             "started" -> {
-                                if (BackgroundSearchScheduler.acquireManualScanLease(context)) {
+                                // The first batch can reach this bridge before the queued
+                                // "started" event coroutine acquires the lease. Reuse a lease
+                                // acquired by onBatch instead of treating it as a competing scan.
+                                if (BackgroundSearchScheduler.isManualScanLeaseActive(context) ||
+                                    BackgroundSearchScheduler.acquireManualScanLease(context)) {
                                     BackgroundSearchScheduler.recordManualProgress(context, event)
                                 } else {
                                     scannerBusy = false
