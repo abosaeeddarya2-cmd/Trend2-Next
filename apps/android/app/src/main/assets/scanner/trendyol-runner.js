@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.2.4') return;
+  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.2.5') return;
 
   var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
   var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,.p-card-chldrn-cntnr,.prdct-cntnr-wrppr,.p-card-wrppr,[data-testid="product-card"],[data-testid*="product-card"],article';
@@ -25,6 +25,49 @@
   var NON_DISCOUNT_CONTEXT = /\b(?:cotton|polyester|elastane|elastan|viscose|lycra|spandex|wool|linen|fabric|material|composition|pamuk|polyamid|poliamid|yün|yun|keten|kumaş|kumas|likra)\b/i;
   var run = null;
   var pending = new Map();
+  // Room rejects batches above 64 KiB UTF-8. Keep an 8 KiB safety margin for
+  // serialization differences and always measure the complete native payload.
+  var MAX_BATCH_WIRE_BYTES = 56 * 1024;
+  function utf8ByteLength(value) {
+    var text = String(value == null ? '' : value);
+    var bytes = 0;
+    for (var i = 0; i < text.length; i++) {
+      var code = text.charCodeAt(i);
+      if (code < 0x80) bytes += 1;
+      else if (code < 0x800) bytes += 2;
+      else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length &&
+          text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else bytes += 3;
+    }
+    return bytes;
+  }
+  function buildBatchPayload(batchId, items, state) {
+    return {
+      batchId:batchId,
+      mode:state.backgroundMode ? 'background_periodic' : 'visible_page_manual',
+      pageVisible:state.backgroundMode ? false : document.visibilityState === 'visible',
+      backgroundIntervalMinutes:state.backgroundMode ? state.backgroundIntervalMinutes : null,
+      sessionId:state.sessionId,pageUrl:location.href.split('#')[0],
+      cardsScanned:state.scanned,productsInBatch:items.length,items:items
+    };
+  }
+  function batchWireBytes(items, state) {
+    // A UUID is 36 characters; measuring with this fixed ID is conservative
+    // for the timestamp/random fallback too.
+    return utf8ByteLength(JSON.stringify(buildBatchPayload(
+      '00000000-0000-4000-8000-000000000000', items, state
+    )));
+  }
+  function compactOversizedItem(item) {
+    var compact = Object.assign({}, item || {});
+    if (Array.isArray(compact.imageUrls)) compact.imageUrls = compact.imageUrls.slice(0, 2);
+    ['priceContextText','priceLabelContextText','priceEvidenceText'].forEach(function (key) {
+      if (typeof compact[key] === 'string' && compact[key].length > 160) compact[key] = compact[key].slice(0,160);
+    });
+    return compact;
+  }
 
   function normalizeDigits(value) {
     return String(value == null ? '' : value).replace(/[٠-٩۰-۹]/g, function (digit) {
@@ -718,7 +761,7 @@
   function event(type, extra) {
     try {
       if (window.Trend2NativeScanner && typeof window.Trend2NativeScanner.onEvent === 'function') {
-        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.2.4'},extra || {})));
+        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.2.5'},extra || {})));
       }
     } catch (_) {}
   }
@@ -820,11 +863,15 @@
     var bridge = window.Trend2NativeScanner;
     if (!bridge || typeof bridge.onBatch !== 'function') return Promise.reject(new Error('NATIVE_BRIDGE_UNAVAILABLE'));
     var batchId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + '-' + String(Math.random()).slice(2);
-    var payload = {
-      batchId: batchId, mode:state.backgroundMode ? 'background_periodic' : 'visible_page_manual', pageVisible:state.backgroundMode ? false : document.visibilityState === 'visible', backgroundIntervalMinutes:state.backgroundMode ? state.backgroundIntervalMinutes : null,
-      sessionId:state.sessionId, pageUrl:location.href.split('#')[0],
-      cardsScanned:state.scanned, productsInBatch:items.length, items:items
-    };
+    var serialized;
+    try {
+      serialized = JSON.stringify(buildBatchPayload(batchId, items, state));
+      if (utf8ByteLength(serialized) > MAX_BATCH_WIRE_BYTES) {
+        return Promise.reject(new Error('NATIVE_BATCH_TOO_LARGE'));
+      }
+    } catch (error) {
+      return Promise.reject(error);
+    }
     return new Promise(function (resolve,reject) {
       var timeout = setTimeout(function () {
         pending.delete(batchId);
@@ -832,7 +879,7 @@
       },30000);
       pending.set(batchId,{resolve:resolve,reject:reject,timeout:timeout});
       var accepted = false;
-      try { accepted = bridge.onBatch(JSON.stringify(payload)) === true; } catch (_) {}
+      try { accepted = bridge.onBatch(serialized) === true; } catch (_) {}
       if (!accepted) {
         clearTimeout(timeout);
         pending.delete(batchId);
@@ -852,12 +899,19 @@
   async function flushBuffer(buffer, state) {
     if (!buffer.length) return true;
     var batch = buffer.slice(0,20);
-    // Keep the fast 20-item path, but shrink image-heavy payloads before they
-    // approach the native bridge / Room 64 KiB limit.
-    while (batch.length > 1 && JSON.stringify(batch).length > 60 * 1024) {
-      batch = batch.slice(0, Math.max(1, Math.floor(batch.length / 2)));
-    }
     try {
+      // Measure the complete JSON envelope as UTF-8 bytes, not only the item
+      // array's JavaScript character count. This is the same payload Android
+      // validates against Room's 64 KiB hard limit.
+      while (batch.length > 1 && batchWireBytes(batch,state) > MAX_BATCH_WIRE_BYTES) {
+        batch = batch.slice(0, Math.max(1, Math.floor(batch.length / 2)));
+      }
+      if (batch.length === 1 && batchWireBytes(batch,state) > MAX_BATCH_WIRE_BYTES) {
+        batch = [compactOversizedItem(batch[0])];
+      }
+      if (batchWireBytes(batch,state) > MAX_BATCH_WIRE_BYTES) {
+        throw new Error('NATIVE_BATCH_ITEM_TOO_LARGE');
+      }
       var outcome = await sendBatch(batch,state);
       buffer.splice(0,batch.length);
       if (!state.durableCompleted) state.durableCompleted = new Set();
@@ -1319,7 +1373,9 @@
     readDiscountBadgeForTest:function (card) { return readBadge(card); },
     findProductCardForTest:function (anchor,id) { return findProductCard(anchor,id); },
     extractProductCardForTest:function (anchor,id) { return extractCard(anchor,id); },
-    version:'0.2.4',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,pageEndQuietWindowForTest:pageEndQuietWindowMs,
+    version:'0.2.5',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    pageEndQuietWindowForTest:pageEndQuietWindowMs,utf8ByteLengthForTest:utf8ByteLength,
+    maxBatchWireBytesForTest:MAX_BATCH_WIRE_BYTES,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }
