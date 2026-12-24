@@ -18,6 +18,40 @@ function productDetail(id='1205987790',badge=80,current=129990,original=649950){
 function env(root,onScroll,pageUrl='https://www.trendyol.com/sr?q=fixture',storage=new Map()){let visibility='visible';const parsedUrl=new URL(pageUrl),listeners=new Map(),events=[],batches=[];const localStore={getItem(k){return storage.has(k)?storage.get(k):null;},setItem(k,v){storage.set(k,String(v));},removeItem(k){storage.delete(k);}};const doc={body:root,documentElement:{scrollHeight:5000},get visibilityState(){return visibility;},addEventListener(k,f){if(!listeners.has(k))listeners.set(k,new Set());listeners.get(k).add(f);},removeEventListener(k,f){listeners.get(k)?.delete(f);},dispatchEvent(k){for(const f of listeners.get(k)||[])f();},querySelectorAll(s){return root.querySelectorAll(s);},querySelector(){return null;}};const win={innerHeight:800,scrollY:0,pageYOffset:0,localStorage:localStore,getComputedStyle(){return{display:'block',visibility:'visible',contentVisibility:'visible',opacity:'1'};},scrollTo(x,y){this.scrollY=Number(y)||0;this.pageYOffset=this.scrollY;},scrollBy({top}){this.scrollY+=top;this.pageYOffset=this.scrollY;onScroll?.();}};win.Trend2NativeScanner={onEvent(raw){events.push(JSON.parse(raw));},onBatch(raw){const b=JSON.parse(raw);batches.push(b);win.Trend2TrendyolScanner.ackBatch(b.batchId,{ok:true,stored:b.items.length,serverStored:0,newlyDiscovered:b.items.length,enqueued:b.items.length});return true;}};vm.runInNewContext(source,{window:win,document:doc,location:{hostname:parsedUrl.hostname,pathname:parsedUrl.pathname,href:parsedUrl.href},localStorage:localStore,URL,Set,Map,Math,Date,Number,String,RegExp,Promise,Array,Object,JSON,Error,setTimeout,clearTimeout});return{window:win,events,batches,storage,visibility(v){visibility=v;doc.dispatchEvent('visibilitychange');}};}
 function done(e){const old=e.events.find(x=>x.type==='finished');if(old)return Promise.resolve(old);return new Promise((resolve,reject)=>{const start=Date.now();const poll=()=>{const x=e.events.find(y=>y.type==='finished');if(x)return resolve(x);if(Date.now()-start>15000)return reject(Error('scanner finished timeout'));setTimeout(poll,25);};poll();});}
 
+test('UTF-8 byte measurement matches the native byte representation',()=>{
+ const e=env(new N('body'));
+ const sample='Trend2 منتج عربي Türkçe 🛍️';
+ assert.equal(e.window.Trend2TrendyolScanner.utf8ByteLengthForTest(sample),Buffer.byteLength(sample,'utf8'));
+ assert.equal(e.window.Trend2TrendyolScanner.maxBatchWireBytesForTest,56*1024);
+});
+
+test('splits large multi-image batches using complete UTF-8 payload bytes',async()=>{
+ const root=new N('body');
+ const imageAttributes=['data-zoom-image','data-original','data-src','data-lazy-src',
+   'data-image','data-original-src','data-product-image','data-t2-gate-src'];
+ for(let i=0;i<14;i++){
+   const product=card(String(800000000+i),true,80);
+   const img=product.querySelector('img');
+   imageAttributes.forEach((key,j)=>{
+     img.attributes[key]='https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/'+i+'-'+j+'-'+('x'.repeat(900))+'.jpg';
+   });
+   root.append(product);
+ }
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({
+   speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,
+   minimumDiscountPercent:70,applyDiscountThreshold:true
+ }).ok,true);
+ const result=await done(e);
+ assert.equal(result.extracted,14);
+ assert.equal(e.batches.flatMap(batch=>batch.items).length,14);
+ assert.ok(e.batches.length>1,'large payload should be split into smaller native batches');
+ for(const batch of e.batches){
+   assert.ok(Buffer.byteLength(JSON.stringify(batch),'utf8')<=e.window.Trend2TrendyolScanner.maxBatchWireBytesForTest,
+     'native payload must stay below the safe UTF-8 byte limit');
+ }
+});
+
 test('resumes the same long listing session from a durable checkpoint without re-saving completed products',async()=>{
  const url='https://www.trendyol.com/sr?q=long-listing&prc=0-10000&dcr=70';
  const storage=new Map();
