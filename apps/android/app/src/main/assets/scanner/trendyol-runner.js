@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.2.3') return;
+  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.2.4') return;
 
   var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
   var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,.p-card-chldrn-cntnr,.prdct-cntnr-wrppr,.p-card-wrppr,[data-testid="product-card"],[data-testid*="product-card"],article';
@@ -280,6 +280,22 @@
   function productIdFromUrl(url) {
     var match = String(url || '').match(/-p-(\d+)/i);
     return match ? match[1] : '';
+  }
+  // Match Room's seller-aware offer identity without changing the public listing ID.
+  function offerScanKey(productUrl) {
+    if (!productUrl) return '';
+    var productId = productIdFromUrl(productUrl.pathname);
+    if (!productId) return '';
+    var sellerId = '';
+    try { sellerId = String(productUrl.searchParams.get('merchantId') || '').trim(); } catch (_) {}
+    return productId + '|seller=' + (sellerId || 'unknown');
+  }
+  function offerScanKeyFromItem(item) {
+    var parsed = allowedProductUrl(item && (item.productUrl || item.url));
+    if (parsed) return offerScanKey(parsed);
+    var productId = String(item && item.listingId || '').trim();
+    var sellerId = String(item && item.sellerKey || 'unknown').trim() || 'unknown';
+    return productId ? productId + '|seller=' + sellerId : '';
   }
   function allowedProductUrl(raw) {
     try {
@@ -702,19 +718,37 @@
   function event(type, extra) {
     try {
       if (window.Trend2NativeScanner && typeof window.Trend2NativeScanner.onEvent === 'function') {
-        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.2.3'},extra || {})));
+        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.2.4'},extra || {})));
       }
     } catch (_) {}
   }
   // Durable checkpoint keyed by the saved-link ID, not by a volatile WebView instance.
   function checkpointStorageKey(raw) {
     var key = String(raw || (location.pathname + location.search)).slice(0,320);
+    return 'trend2.scan.session.v4:' + encodeURIComponent(key);
+  }
+  function legacyCheckpointStorageKey(raw) {
+    var key = String(raw || (location.pathname + location.search)).slice(0,320);
     return 'trend2.scan.session.v3:' + encodeURIComponent(key);
   }
   function loadScanCheckpoint(raw) {
     try {
       var data = JSON.parse(localStorage.getItem(checkpointStorageKey(raw)) || 'null');
-      return data && data.version === 3 ? data : null;
+      if (data && data.version === 4) return data;
+      var legacyKey = legacyCheckpointStorageKey(raw);
+      var legacy = JSON.parse(localStorage.getItem(legacyKey) || 'null');
+      if (!legacy || legacy.version !== 3) return null;
+      // v3 only stored product IDs. Preserve progress and migrate them to the
+      // unknown-seller namespace; known merchant offers can then refresh individually.
+      var migrateIds = function (values) {
+        return Array.isArray(values) ? values.map(function (id) { return String(id) + '|seller=unknown'; }) : [];
+      };
+      var migrated = Object.assign({},legacy,{
+        version:4, completed:migrateIds(legacy.completed), ignored:migrateIds(legacy.ignored)
+      });
+      localStorage.setItem(checkpointStorageKey(raw),JSON.stringify(migrated));
+      localStorage.removeItem(legacyKey);
+      return migrated;
     } catch (_) { return null; }
   }
   function persistScanCheckpoint(state, force) {
@@ -724,7 +758,7 @@
         state.sessionSteps % 4 !== 0) return;
     try {
       localStorage.setItem(state.checkpointStorageKey, JSON.stringify({
-        version:3, sessionId:state.sessionId, startedAt:state.sessionStartedAt,
+        version:4, sessionId:state.sessionId, startedAt:state.sessionStartedAt,
         scrollY:Math.max(0,Math.floor(window.scrollY || window.pageYOffset || 0)),
         completed:Array.from(state.durableCompleted || state.completed).slice(-5000),
         ignored:Array.from(state.ignored).slice(-2000),
@@ -828,7 +862,7 @@
       buffer.splice(0,batch.length);
       if (!state.durableCompleted) state.durableCompleted = new Set();
       batch.forEach(function (item) {
-        var durableId = String(item && item.listingId || '');
+        var durableId = offerScanKeyFromItem(item);
         if (durableId) state.durableCompleted.add(durableId);
       });
       state.checkpointDirty += batch.length;
@@ -1002,7 +1036,8 @@
       var uniqueAnchors = new Map();
       if (state.productDetailMode) {
         var detailUrl = allowedProductUrl(location.href);
-        var detailId = detailUrl ? productIdFromUrl(detailUrl.pathname) : '';
+        var detailProductId = detailUrl ? productIdFromUrl(detailUrl.pathname) : '';
+        var detailId = offerScanKey(detailUrl);
         if (detailId && !state.completed.has(detailId) && !state.ignored.has(detailId)) {
           if (!state.discovered.has(detailId)) {
             state.discovered.add(detailId);
@@ -1010,7 +1045,7 @@
             state.lastNewProductAt = Date.now();
             state.scanned++;
           }
-          state.anchorById.set(detailId,{detailScope:findProductDetailScope(detailId),productUrl:detailUrl.href});
+          state.anchorById.set(detailId,{productId:detailProductId,detailScope:findProductDetailScope(detailProductId),productUrl:detailUrl.href});
         }
       } else {
         var anchors = [];
@@ -1020,8 +1055,9 @@
           if (!candidateAnchor || state.knownAnchors.has(candidateAnchor)) continue;
           if (isHidden(candidateAnchor)) continue;
           var candidateUrl = allowedProductUrl(candidateAnchor.href || candidateAnchor.getAttribute('href'));
-          var candidateId = candidateUrl ? productIdFromUrl(candidateUrl.pathname) : '';
-          if (!candidateId) {
+          var candidateProductId = candidateUrl ? productIdFromUrl(candidateUrl.pathname) : '';
+          var candidateId = offerScanKey(candidateUrl);
+          if (!candidateProductId || !candidateId) {
             state.knownAnchors.add(candidateAnchor);
             continue;
           }
@@ -1057,9 +1093,12 @@
         state.lastAttemptAt.set(id,now);
         state.attempted++;
         processedThisStep++;
+        var extractProductId = anchor && anchor.productId
+          ? anchor.productId
+          : (state.productDetailMode ? productIdFromUrl(location.pathname) : productIdFromUrl(anchor && (anchor.href || anchor.getAttribute('href'))));
         var result = anchor && anchor.detailScope
-          ? extractCard(null,id,anchor.detailScope,anchor.productUrl)
-          : (state.productDetailMode ? extractCard(null,id,null,location.href) : extractCard(anchor,id));
+          ? extractCard(null,extractProductId,anchor.detailScope,anchor.productUrl)
+          : (state.productDetailMode ? extractCard(null,extractProductId,null,location.href) : extractCard(anchor,extractProductId));
         if (result && result.item) {
           state.completed.add(id);
           state.checkpointDirty++;
@@ -1148,7 +1187,7 @@
       // product can be lost while waiting for a larger batch to fill.
       if (buffer.length && !(await flushBuffer(buffer,state))) break;
       if (state.productDetailMode) {
-        var detailProductId = productIdFromUrl(location.pathname);
+        var detailProductId = offerScanKey(allowedProductUrl(location.href));
         if (state.completed.has(detailProductId) || state.ignored.has(detailProductId) || state.reason === 'BATCH_UPLOAD_FAILED') {
           if (!state.reason) state.reason = 'PRODUCT_DETAIL_COMPLETED';
           break;
@@ -1274,12 +1313,13 @@
   }
 
   window.Trend2TrendyolScanner = {
+    offerScanKeyForTest:function (url) { var parsed = allowedProductUrl(url); return parsed ? offerScanKey(parsed) : ''; },
     parsePriceMinorForTest:function (value) { return amountMinor(value,false); },
     parseDiscountBadgeForTest:function (value) { return parseBadge(value); },
     readDiscountBadgeForTest:function (card) { return readBadge(card); },
     findProductCardForTest:function (anchor,id) { return findProductCard(anchor,id); },
     extractProductCardForTest:function (anchor,id) { return extractCard(anchor,id); },
-    version:'0.2.3',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,pageEndQuietWindowForTest:pageEndQuietWindowMs,
+    version:'0.2.4',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,pageEndQuietWindowForTest:pageEndQuietWindowMs,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }
