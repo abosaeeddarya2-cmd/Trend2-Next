@@ -58,22 +58,14 @@ class BackgroundSearchStatusNotificationTest {
     }
 
     @Test
-    fun backgroundWorkerUsesTemporaryForegroundNotificationButManualScanKeepsStatusNotification() {
-        assertTrue(
-            BackgroundSearchNotificationPolicy.useForegroundNotification(
-                BackgroundSearchScheduler.STATE_RUNNING, 5_000L, 1_000L
-            )
-        )
-        assertFalse(
-            BackgroundSearchNotificationPolicy.useForegroundNotification(
-                BackgroundSearchScheduler.STATE_RUNNING, 999L, 1_000L
-            )
-        )
-        assertFalse(
-            BackgroundSearchNotificationPolicy.useForegroundNotification(
-                BackgroundSearchScheduler.STATE_MANUAL_RUNNING, 5_000L, 1_000L
-            )
-        )
+    fun statusNotificationUsesOneStableIdAcrossAllSearchStates() {
+        assertEquals(23_020, BackgroundSearchStatusNotification.STATUS_NOTIFICATION_ID)
+    }
+
+    @Test
+    fun notificationHasSeparateStartAndStopActions() {
+        assertEquals("ابدأ الآن", BackgroundSearchNotificationText.START)
+        assertEquals("إيقاف", BackgroundSearchNotificationText.STOP)
     }
 }
 
