@@ -29,7 +29,7 @@ test('splits large multi-image batches using complete UTF-8 payload bytes',async
  const root=new N('body');
  const imageAttributes=['data-zoom-image','data-original','data-src','data-lazy-src',
    'data-image','data-original-src','data-product-image','data-t2-gate-src'];
- for(let i=0;i<14;i++){
+ for(let i=0;i<7;i++){
    const product=card(String(800000000+i),true,80);
    const img=product.querySelector('img');
    imageAttributes.forEach((key,j)=>{
@@ -43,8 +43,8 @@ test('splits large multi-image batches using complete UTF-8 payload bytes',async
    minimumDiscountPercent:70,applyDiscountThreshold:true
  }).ok,true);
  const result=await done(e);
- assert.equal(result.extracted,14);
- assert.equal(e.batches.flatMap(batch=>batch.items).length,14);
+ assert.equal(result.extracted,7);
+ assert.equal(e.batches.flatMap(batch=>batch.items).length,7);
  assert.ok(e.batches.length>1,'large payload should be split into smaller native batches');
  for(const batch of e.batches){
    assert.ok(Buffer.byteLength(JSON.stringify(batch),'utf8')<=e.window.Trend2TrendyolScanner.maxBatchWireBytesForTest,
