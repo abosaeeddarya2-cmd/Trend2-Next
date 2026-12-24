@@ -2,9 +2,9 @@ package com.trend2.app
 
 /** Separates a true end-of-list from a worker slice/timeout boundary. */
 internal object BackgroundScanSessionPolicy {
-    const val MAX_BACKGROUND_SLICE_DURATION_MS = 180_000
-    const val MAX_BACKGROUND_SLICE_SCROLL_STEPS = 240
-    const val MAX_BACKGROUND_SPEED_LEVEL = 3
+    const val MAX_BACKGROUND_SLICE_DURATION_MS = 360_000
+    const val MAX_BACKGROUND_SLICE_SCROLL_STEPS = 900
+    const val MAX_BACKGROUND_SPEED_LEVEL = 5
 
     fun nextLinkIndex(linkIds: List<String>, previousLinkId: String, completedLinkIds: Set<String> = emptySet()): Int {
         if (linkIds.isEmpty()) return -1
@@ -18,7 +18,7 @@ internal object BackgroundScanSessionPolicy {
 
     fun continuationDelaySeconds(intervalMinutes: Int, enabledLinkCount: Int): Long {
         val cycleWindowSeconds = intervalMinutes.coerceIn(15, 60) * 60L
-        return (cycleWindowSeconds / (enabledLinkCount.coerceAtLeast(1) * 4L)).coerceIn(60L, 300L)
+        return (cycleWindowSeconds / (enabledLinkCount.coerceAtLeast(1) * 12L)).coerceIn(30L, 60L)
     }
 
     private val pageEndReasons = setOf(
