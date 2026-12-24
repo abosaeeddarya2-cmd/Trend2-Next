@@ -50,6 +50,12 @@ test('resumes the same long listing session from a durable checkpoint without re
  assert.deepEqual(second.batches.flatMap(b=>b.items).map(x=>x.listingId),['222222222']);
  assert.ok(second.events.some(x=>x.type==='checkpoint-resumed'));
 });
+test('background scanning waits longer than the visible manual WebView before confirming page end',()=>{
+ const e=env(new N('body'));
+ const quiet=e.window.Trend2TrendyolScanner.pageEndQuietWindowForTest;
+ assert.equal(quiet({backgroundMode:false}),9000);
+ assert.equal(quiet({backgroundMode:true}),30000);
+});
 test('reads Trendyol discount badges from 1 through 100 percent',()=>{
  const root=new N('body');const e=env(root);const parse=e.window.Trend2TrendyolScanner.parseDiscountBadgeForTest;
  assert.equal(parse('-%70'),70);assert.equal(parse('78%'),78);assert.equal(parse('90 %'),90);
