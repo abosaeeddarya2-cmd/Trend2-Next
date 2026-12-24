@@ -103,6 +103,7 @@ internal class BackgroundSearchWorker(
 
             when {
                 challenge -> {
+                    BackgroundSearchScheduler.recordInterruptedResult(app, target, result)
                     BackgroundSearchScheduler.blockAfterChallenge(app, reason)
                     reportStatus()
                     Result.success()
