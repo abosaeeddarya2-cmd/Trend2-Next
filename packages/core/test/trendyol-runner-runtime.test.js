@@ -30,10 +30,10 @@ test('resumes the same long listing session from a durable checkpoint without re
  const firstResult=await done(first);
  assert.equal(firstResult.reason,'SCROLL_BUDGET_REACHED');
  assert.equal(first.batches.flatMap(b=>b.items).length,1);
- const checkpointEntry=Array.from(storage.entries()).find(([k])=>k.startsWith('trend2.scan.session.v3:'));
+ const checkpointEntry=Array.from(storage.entries()).find(([k])=>k.startsWith('trend2.scan.session.v4:'));
  assert.ok(checkpointEntry);
  const checkpoint=JSON.parse(checkpointEntry[1]);
- assert.deepEqual(checkpoint.completed,['111111111']);
+ assert.deepEqual(checkpoint.completed,['111111111|seller=unknown']);
  assert.equal(checkpoint.sessionId,'logical-session-17');
 
  const root2=new N('body');
@@ -50,6 +50,53 @@ test('resumes the same long listing session from a durable checkpoint without re
  assert.deepEqual(second.batches.flatMap(b=>b.items).map(x=>x.listingId),['222222222']);
  assert.ok(second.events.some(x=>x.type==='checkpoint-resumed'));
 });
+test('scans the same product ID separately when seller merchantId differs',async()=>{
+ const root=new N('body');
+ const first=card('555555555',true,80);
+ const second=card('555555555',true,82);
+ const firstAnchor=first.querySelector('a');
+ const secondAnchor=second.querySelector('a');
+ firstAnchor.href='https://www.trendyol.com/ornek-p-555555555?merchantId=merchant-101';
+ firstAnchor.attributes.href=firstAnchor.href;
+ secondAnchor.href='https://www.trendyol.com/ornek-p-555555555?merchantId=merchant-202';
+ secondAnchor.attributes.href=secondAnchor.href;
+ root.append(first);
+ root.append(second);
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({
+   speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent:70,applyDiscountThreshold:true
+ }).ok,true);
+ const result=await done(e);
+ const items=e.batches.flatMap(batch=>batch.items);
+ assert.equal(result.extracted,2);
+ assert.equal(items.length,2);
+ assert.deepEqual(items.map(item=>item.sellerKey).sort(),['merchant-101','merchant-202']);
+ assert.equal(items[0].listingId,items[1].listingId);
+});
+
+test('migrates v3 checkpoints into v4 seller-aware keys without losing scan progress',()=>{
+ const storage=new Map();
+ const savedLink='legacy-saved-link';
+ storage.set('trend2.scan.session.v3:'+encodeURIComponent(savedLink),JSON.stringify({
+   version:3,sessionId:'legacy-session',startedAt:123,scrollY:900,
+   completed:['111111111'],ignored:['222222222'],scanned:14,steps:9
+ }));
+ const root=new N('body');
+ const e=env(root,null,'https://www.trendyol.com/sr?q=legacy',storage);
+ assert.equal(e.window.Trend2TrendyolScanner.start({
+   speedLevel:3,maxScrollSteps:1,maxDurationMs:10000,backgroundMode:true,
+   checkpointKey:savedLink,sessionId:'legacy-session',initialContentGraceMs:5000
+ }).ok,true);
+ const migrated=JSON.parse(storage.get('trend2.scan.session.v4:'+encodeURIComponent(savedLink)));
+ assert.equal(migrated.version,4);
+ assert.equal(migrated.sessionId,'legacy-session');
+ assert.equal(migrated.scrollY,900);
+ assert.equal(migrated.scanned,14);
+ assert.deepEqual(migrated.completed,['111111111|seller=unknown']);
+ assert.deepEqual(migrated.ignored,['222222222|seller=unknown']);
+ assert.equal(storage.has('trend2.scan.session.v3:'+encodeURIComponent(savedLink)),false);
+});
+
 test('hidden CAPTCHA helper elements do not stop a normal Trendyol search page',async()=>{
  const root=new N('body');
  const hiddenCaptcha=root.append(new N('iframe',{src:'https://captcha.example/widget'}));
