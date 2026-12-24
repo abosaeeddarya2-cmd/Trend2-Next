@@ -922,6 +922,21 @@
       discountUnknown:state.discountUnknown,duplicateAnchors:state.duplicateAnchors,uploadFailed:state.uploadFailed
     };
   }
+  // Detached background WebViews need a longer quiet window for Trendyol's
+  // infinite-scroll requests and DOM hydration than the attached manual WebView.
+  function pageEndQuietWindowMs(state) { return state.backgroundMode ? 30000 : 9000; }
+  function loadedProductIdCount() {
+    var anchors = [];
+    try { anchors = Array.from(document.querySelectorAll(PRODUCT_LINK_SELECTOR)); } catch (_) {}
+    var ids = new Set();
+    for (var i = 0; i < anchors.length && i < 3000; i++) {
+      var anchor = anchors[i];
+      if (!anchor || isHidden(anchor)) continue;
+      var parsed = allowedProductUrl(anchor.href || anchor.getAttribute('href'));
+      if (parsed) ids.add(productIdFromUrl(parsed.pathname));
+    }
+    return ids.size;
+  }
   async function runLoop(state) {
     var delays = [1500,1250,1100,950,850,750,650,550,475,425];
     var stepHeight = Math.max(360,Math.min(900,Math.floor((window.innerHeight || 700) * 0.72)));
@@ -1159,9 +1174,26 @@
       var atBottom = (window.innerHeight + afterY) >= afterHeight - 140;
       if (atBottom && Math.abs(afterY - beforeY) < 2 && afterHeight === beforeHeight && processedThisStep === 0 &&
           pendingRetryCount(state) === 0 && !hasActiveLoadIndicator() &&
-          Date.now() - state.lastNewProductAt >= 9000) bottomStable++;
+          Date.now() - state.lastNewProductAt >= pageEndQuietWindowMs(state)) bottomStable++;
       else bottomStable = 0;
-      if (bottomStable >= 5) { state.reason='PAGE_END_CONFIRMED'; break; }
+      if (bottomStable >= 5) {
+        state.pageEndEvidence = {
+          backgroundMode:state.backgroundMode,
+          quietWindowMs:pageEndQuietWindowMs(state),
+          quietSinceLastProductMs:Date.now()-state.lastNewProductAt,
+          loadedProductIds:loadedProductIdCount(),
+          discovered:state.discovered.size,
+          extracted:state.extracted,
+          steps:state.sessionSteps,
+          scrollY:Math.max(0,Math.floor(afterY)),
+          scrollHeight:Math.max(0,Math.floor(afterHeight)),
+          elapsedMs:Date.now()-state.startedAt,
+          loadIndicatorVisible:hasActiveLoadIndicator()
+        };
+        event('page-end-confirmed',state.pageEndEvidence);
+        state.reason='PAGE_END_CONFIRMED';
+        break;
+      }
       event('progress',progressPayload(state));
     }
     if (buffer.length && state.reason !== 'BATCH_UPLOAD_FAILED') await flushBuffer(buffer,state);
@@ -1169,7 +1201,7 @@
     state.running = false;
     if (state.reason === 'PAGE_END_CONFIRMED' || state.reason === 'PRODUCT_DETAIL_COMPLETED') clearScanCheckpoint(state);
     else persistScanCheckpoint(state,true);
-    event('finished',Object.assign({reason:state.reason || 'COMPLETED',uploadError:state.uploadError || '',unresolvedSamples:state.unresolvedSamples},progressPayload(state)));
+    event('finished',Object.assign({reason:state.reason || 'COMPLETED',uploadError:state.uploadError || '',unresolvedSamples:state.unresolvedSamples,pageEndEvidence:state.pageEndEvidence || null},progressPayload(state)));
     cleanup();
   }
   function start(options) {
@@ -1219,7 +1251,7 @@
       steps:checkpointNumber('steps'),cardNotFound:checkpointNumber('cardNotFound'),
       priceNotFound:checkpointNumber('priceNotFound'),otherRejected:checkpointNumber('otherRejected'),
       discountUnknown:checkpointNumber('discountUnknown'),duplicateAnchors:checkpointNumber('duplicateAnchors'),
-      uploadFailed:0,reason:'',paused:false,resumeWaiter:null
+      uploadFailed:0,reason:'',pageEndEvidence:null,paused:false,resumeWaiter:null
     };
     if (!backgroundMode) document.addEventListener('visibilitychange',onVisibilityChange);
     event('started',{sessionId:run.sessionId,backgroundMode:backgroundMode,speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
@@ -1240,7 +1272,7 @@
     readDiscountBadgeForTest:function (card) { return readBadge(card); },
     findProductCardForTest:function (anchor,id) { return findProductCard(anchor,id); },
     extractProductCardForTest:function (anchor,id) { return extractCard(anchor,id); },
-    version:'0.2.3',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    version:'0.2.3',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,pageEndQuietWindowForTest:pageEndQuietWindowMs,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }
