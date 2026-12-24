@@ -14,9 +14,9 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * WorkManager scheduling and one-session coordination for phone-owned Trendyol search.
- * A link is complete only after PAGE_END_CONFIRMED. A time/scroll budget schedules a
- * continuation for the same link/session and never advances the saved-link cursor.
+ * WorkManager scheduling and per-link session coordination for phone-owned Trendyol search.
+ * A saved URL is complete only after PAGE_END_CONFIRMED. Partial slices preserve that URL's
+ * checkpoint, yield to the next enabled URL, and continue at a paced interval.
  */
 internal object BackgroundSearchScheduler {
     const val PREFS = "trend2_background_search"
