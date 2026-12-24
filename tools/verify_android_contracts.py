@@ -191,7 +191,7 @@ checks = {
     "android_status_notification_reports_blocked_channel_and_post_errors": "NotificationManager.IMPORTANCE_NONE" in background_status_notification and "STATUS_NOTIFICATION_CHANNEL_BLOCKED" in background_status_notification and "status_notification_last_error" in background_status_notification and "fun diagnostics(context: Context)" in background_status_notification,
     "android_notification_diagnostics_is_available_in_more_tab": "تشخيص حالة إشعارات الهاتف" in source and "BackgroundSearchStatusNotification.diagnostics(context)" in source,
     "android_product_notification_delivery_records_channel_permission_and_runtime_failures": "PRODUCT_NOTIFICATION_CHANNEL_BLOCKED" in new_product_notifications and "POST_NOTIFICATIONS_PERMISSION_DENIED" in new_product_notifications and "last_delivery_error" in new_product_notifications and "catch (error: RuntimeException)" in new_product_notifications,
-    "android_default_version_is_newer_than_previous_delivery": "?: 35" in build and '?: "0.2.33"' in build,
+    "android_default_version_is_newer_than_previous_delivery": "?: 36" in build and '?: "0.2.34"' in build,
     "app_update_increments_version_code_by_release_input": 'APP_VERSION_CODE' in build and 'APP_VERSION_NAME' in build,
     "app_update_route_runs_before_static_asset_fallback": '"/app-updates/*"' in wrangler and 'run_worker_first' in wrangler,
     "panel_width_can_shrink_below_legacy_minimum": 'getFloat("widthDp", 320f).coerceIn(190f, 420f)' in source and "minPanelWidthDp = 190f" in source,
