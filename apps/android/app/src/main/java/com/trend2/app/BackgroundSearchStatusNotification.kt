@@ -281,4 +281,15 @@ internal object BackgroundSearchStatusNotification {
 internal object BackgroundSearchNotificationText {
     const val START = "ابدأ الآن"
     const val STOP = "إيقاف"
+    const val START_COMPACT = START
+    const val START_EXPANDED = START
+    const val STOP_COMPACT = STOP
+    const val STOP_EXPANDED = STOP
+
+    fun metrics(scanned: Int, matched: Int, newProducts: Int, stored: Int): String =
+        "مفحوصة ${scanned.coerceAtLeast(0)} • مطابقة ${matched.coerceAtLeast(0)}\n" +
+            "جديدة ${newProducts.coerceAtLeast(0)} • محفوظة ${stored.coerceAtLeast(0)}"
+
+    fun footer(nextRun: String, pendingAlerts: Int): String =
+        "البحث القادم $nextRun • تنبيهات ${pendingAlerts.coerceAtLeast(0)}"
 }
