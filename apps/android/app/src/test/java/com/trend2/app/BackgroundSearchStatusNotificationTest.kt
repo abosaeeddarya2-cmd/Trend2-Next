@@ -58,6 +58,14 @@ class BackgroundSearchStatusNotificationTest {
     }
 
     @Test
+    fun challengeCooldownKeepsUsingInterruptedLiveCountersInsteadOfStaleLastResult() {
+        assertTrue(BackgroundSearchNotificationProgressPolicy.useLiveProgress(false, false, true))
+        assertTrue(BackgroundSearchNotificationProgressPolicy.useLiveProgress(true, false, false))
+        assertTrue(BackgroundSearchNotificationProgressPolicy.useLiveProgress(false, true, false))
+        assertFalse(BackgroundSearchNotificationProgressPolicy.useLiveProgress(false, false, false))
+    }
+
+    @Test
     fun statusNotificationUsesOneStableIdAcrossAllSearchStates() {
         assertEquals(23_020, BackgroundSearchStatusNotification.STATUS_NOTIFICATION_ID)
     }
