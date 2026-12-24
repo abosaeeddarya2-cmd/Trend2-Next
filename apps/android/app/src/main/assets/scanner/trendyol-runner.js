@@ -1020,7 +1020,7 @@
   }
   // Detached background WebViews need a longer quiet window for Trendyol's
   // infinite-scroll requests and DOM hydration than the attached manual WebView.
-  function pageEndQuietWindowMs(state) { return state.backgroundMode ? 30000 : 9000; }
+  function pageEndQuietWindowMs(state) { return state.backgroundMode ? 45000 : 9000; }
   function loadedProductIdCount() {
     var anchors = [];
     try { anchors = Array.from(document.querySelectorAll(PRODUCT_LINK_SELECTOR)); } catch (_) {}
