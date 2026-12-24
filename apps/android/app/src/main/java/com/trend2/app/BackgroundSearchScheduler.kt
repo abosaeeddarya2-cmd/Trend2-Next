@@ -204,6 +204,15 @@ internal object BackgroundSearchScheduler {
     fun isChallengeCooldownActive(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_CHALLENGE_BLOCKED_UNTIL, 0L) > nowMs
 
+    fun recordInterruptedResult(context: Context, url: String, result: org.json.JSONObject) {
+        // Preserve partial counters from a challenge-interrupted page without moving
+        // the six-hour protection cooldown or marking the saved link complete.
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_LAST_URL, url.take(500))
+            .putString(KEY_LAST_RESULT, result.toString().take(20_000))
+            .commit()
+    }
+
     fun blockAfterChallenge(context: Context, reason: String, nowMs: Long = System.currentTimeMillis()) {
         val until = nowMs + 6 * 60 * 60_000L
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
