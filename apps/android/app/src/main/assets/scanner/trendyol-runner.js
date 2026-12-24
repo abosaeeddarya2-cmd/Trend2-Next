@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.2.1') return;
+  if (window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.version === '0.2.5') return;
 
   var PRODUCT_LINK_SELECTOR = 'a[href*="-p-"]';
   var CARD_SELECTOR = '.p-card,.product-card,.product-card-wrapper,.productCard,.productCardWrapper,.p-card-chldrn-cntnr,.prdct-cntnr-wrppr,.p-card-wrppr,[data-testid="product-card"],[data-testid*="product-card"],article';
@@ -25,6 +25,50 @@
   var NON_DISCOUNT_CONTEXT = /\b(?:cotton|polyester|elastane|elastan|viscose|lycra|spandex|wool|linen|fabric|material|composition|pamuk|polyamid|poliamid|yün|yun|keten|kumaş|kumas|likra)\b/i;
   var run = null;
   var pending = new Map();
+  // The Android JavascriptInterface rejects strings above 32 Ki UTF-16 code units,
+  // while Room has a separate 64 KiB UTF-8 ceiling. Stay below both with a 28 KiB
+  // full-envelope UTF-8 budget; UTF-8 bytes are never fewer than JS UTF-16 code units.
+  var MAX_BATCH_WIRE_BYTES = 28 * 1024;
+  function utf8ByteLength(value) {
+    var text = String(value == null ? '' : value);
+    var bytes = 0;
+    for (var i = 0; i < text.length; i++) {
+      var code = text.charCodeAt(i);
+      if (code < 0x80) bytes += 1;
+      else if (code < 0x800) bytes += 2;
+      else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length &&
+          text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else bytes += 3;
+    }
+    return bytes;
+  }
+  function buildBatchPayload(batchId, items, state) {
+    return {
+      batchId:batchId,
+      mode:state.backgroundMode ? 'background_periodic' : 'visible_page_manual',
+      pageVisible:state.backgroundMode ? false : document.visibilityState === 'visible',
+      backgroundIntervalMinutes:state.backgroundMode ? state.backgroundIntervalMinutes : null,
+      sessionId:state.sessionId,pageUrl:location.href.split('#')[0],
+      cardsScanned:state.scanned,productsInBatch:items.length,items:items
+    };
+  }
+  function batchWireBytes(items, state) {
+    // A UUID is 36 characters; measuring with this fixed ID is conservative
+    // for the timestamp/random fallback too.
+    return utf8ByteLength(JSON.stringify(buildBatchPayload(
+      '00000000-0000-4000-8000-000000000000', items, state
+    )));
+  }
+  function compactOversizedItem(item) {
+    var compact = Object.assign({}, item || {});
+    if (Array.isArray(compact.imageUrls)) compact.imageUrls = compact.imageUrls.slice(0, 2);
+    ['priceContextText','priceLabelContextText','priceEvidenceText'].forEach(function (key) {
+      if (typeof compact[key] === 'string' && compact[key].length > 160) compact[key] = compact[key].slice(0,160);
+    });
+    return compact;
+  }
 
   function normalizeDigits(value) {
     return String(value == null ? '' : value).replace(/[٠-٩۰-۹]/g, function (digit) {
@@ -280,6 +324,22 @@
   function productIdFromUrl(url) {
     var match = String(url || '').match(/-p-(\d+)/i);
     return match ? match[1] : '';
+  }
+  // Match Room's seller-aware offer identity without changing the public listing ID.
+  function offerScanKey(productUrl) {
+    if (!productUrl) return '';
+    var productId = productIdFromUrl(productUrl.pathname);
+    if (!productId) return '';
+    var sellerId = '';
+    try { sellerId = String(productUrl.searchParams.get('merchantId') || '').trim(); } catch (_) {}
+    return productId + '|seller=' + (sellerId || 'unknown');
+  }
+  function offerScanKeyFromItem(item) {
+    var parsed = allowedProductUrl(item && (item.productUrl || item.url));
+    if (parsed) return offerScanKey(parsed);
+    var productId = String(item && item.listingId || '').trim();
+    var sellerId = String(item && item.sellerKey || 'unknown').trim() || 'unknown';
+    return productId ? productId + '|seller=' + sellerId : '';
   }
   function allowedProductUrl(raw) {
     try {
@@ -702,16 +762,91 @@
   function event(type, extra) {
     try {
       if (window.Trend2NativeScanner && typeof window.Trend2NativeScanner.onEvent === 'function') {
-        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.2.2'},extra || {})));
+        window.Trend2NativeScanner.onEvent(JSON.stringify(Object.assign({type:type,version:'0.2.5'},extra || {})));
       }
     } catch (_) {}
+  }
+  // Durable checkpoint keyed by the saved-link ID, not by a volatile WebView instance.
+  function checkpointStorageKey(raw) {
+    var key = String(raw || (location.pathname + location.search)).slice(0,320);
+    return 'trend2.scan.session.v4:' + encodeURIComponent(key);
+  }
+  function legacyCheckpointStorageKey(raw) {
+    var key = String(raw || (location.pathname + location.search)).slice(0,320);
+    return 'trend2.scan.session.v3:' + encodeURIComponent(key);
+  }
+  function loadScanCheckpoint(raw) {
+    try {
+      var data = JSON.parse(localStorage.getItem(checkpointStorageKey(raw)) || 'null');
+      if (data && data.version === 4) return data;
+      var legacyKey = legacyCheckpointStorageKey(raw);
+      var legacy = JSON.parse(localStorage.getItem(legacyKey) || 'null');
+      if (!legacy || legacy.version !== 3) return null;
+      // v3 only stored product IDs. Preserve progress and migrate them to the
+      // unknown-seller namespace; known merchant offers can then refresh individually.
+      var migrateIds = function (values) {
+        return Array.isArray(values) ? values.map(function (id) { return String(id) + '|seller=unknown'; }) : [];
+      };
+      var migrated = Object.assign({},legacy,{
+        version:4, completed:migrateIds(legacy.completed), ignored:migrateIds(legacy.ignored)
+      });
+      localStorage.setItem(checkpointStorageKey(raw),JSON.stringify(migrated));
+      localStorage.removeItem(legacyKey);
+      return migrated;
+    } catch (_) { return null; }
+  }
+  function persistScanCheckpoint(state, force) {
+    if (!state || !state.backgroundMode || !state.checkpointStorageKey) return;
+    var now = Date.now();
+    if (!force && state.checkpointDirty < 10 && now - state.checkpointSavedAt < 5000 &&
+        state.sessionSteps % 4 !== 0) return;
+    try {
+      localStorage.setItem(state.checkpointStorageKey, JSON.stringify({
+        version:4, sessionId:state.sessionId, startedAt:state.sessionStartedAt,
+        scrollY:Math.max(0,Math.floor(window.scrollY || window.pageYOffset || 0)),
+        completed:Array.from(state.durableCompleted || state.completed).slice(-5000),
+        ignored:Array.from(state.ignored).slice(-2000),
+        scanned:state.scanned, attempted:state.attempted, extracted:state.extracted,
+        thresholdMatched:state.thresholdMatched, belowThreshold:state.belowThreshold,
+        discountUnknownFiltered:state.discountUnknownFiltered, discountUnknown:state.discountUnknown,
+        cardNotFound:state.cardNotFound, priceNotFound:state.priceNotFound,
+        otherRejected:state.otherRejected, duplicateAnchors:state.duplicateAnchors,
+        stored:state.stored, serverStored:state.serverStored, qualified:state.qualified,
+        enqueued:state.enqueued, newlyDiscovered:state.newlyDiscovered, steps:state.steps,
+        savedAt:now
+      }));
+      state.checkpointDirty = 0;
+      state.checkpointSavedAt = now;
+    } catch (_) {
+      // Storage quota/private browsing must not crash an otherwise valid scan.
+    }
+  }
+  function clearScanCheckpoint(state) {
+    if (!state || !state.checkpointStorageKey) return;
+    try { localStorage.removeItem(state.checkpointStorageKey); } catch (_) {}
+  }
+  function hasActiveLoadIndicator() {
+    try {
+      var nodes = document.querySelectorAll('[aria-busy="true"], [data-testid*="loading"], [class*="infinite-scroll-spinner"]');
+      for (var i = 0; i < nodes.length; i++) {
+        if (!isHidden(nodes[i])) return true;
+      }
+    } catch (_) {}
+    return false;
   }
   function challengeDetected() {
     var path = String(location.pathname || '').toLowerCase();
     if (/captcha|challenge|robot|verify/.test(path)) return true;
     var body = String((document.body && document.body.innerText) || '').slice(0,2500).toLowerCase();
     if (/verify you are human|robot olmadığınızı|robot olmadigimizi|captcha|güvenlik doğrulaması|guvenlik dogrulamasi/.test(body)) return true;
-    try { if (document.querySelector('iframe[src*="captcha"],[id*="captcha"],[class*="captcha"],[data-testid*="captcha"]')) return true; } catch (_) {}
+    // Trendyol and third-party analytics may mount invisible CAPTCHA helpers during
+    // ordinary browsing. Only a visible challenge element should stop the scan.
+    try {
+      var nodes = document.querySelectorAll('iframe[src*="captcha"],[id*="captcha"],[class*="captcha"],[data-testid*="captcha"]');
+      for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i] && !isHidden(nodes[i])) return true;
+      }
+    } catch (_) {}
     return false;
   }
   function visibleProductAnchorCount() {
@@ -729,19 +864,23 @@
     var bridge = window.Trend2NativeScanner;
     if (!bridge || typeof bridge.onBatch !== 'function') return Promise.reject(new Error('NATIVE_BRIDGE_UNAVAILABLE'));
     var batchId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + '-' + String(Math.random()).slice(2);
-    var payload = {
-      batchId: batchId, mode:state.backgroundMode ? 'background_periodic' : 'visible_page_manual', pageVisible:state.backgroundMode ? false : document.visibilityState === 'visible', backgroundIntervalMinutes:state.backgroundMode ? state.backgroundIntervalMinutes : null,
-      sessionId:state.sessionId, pageUrl:location.href.split('#')[0],
-      cardsScanned:state.scanned, productsInBatch:items.length, items:items
-    };
+    var serialized;
+    try {
+      serialized = JSON.stringify(buildBatchPayload(batchId, items, state));
+      if (utf8ByteLength(serialized) > MAX_BATCH_WIRE_BYTES) {
+        return Promise.reject(new Error('NATIVE_BATCH_TOO_LARGE'));
+      }
+    } catch (error) {
+      return Promise.reject(error);
+    }
     return new Promise(function (resolve,reject) {
       var timeout = setTimeout(function () {
         pending.delete(batchId);
         reject(new Error('NATIVE_BATCH_ACK_TIMEOUT'));
-      },18000);
+      },30000);
       pending.set(batchId,{resolve:resolve,reject:reject,timeout:timeout});
       var accepted = false;
-      try { accepted = bridge.onBatch(JSON.stringify(payload)) === true; } catch (_) {}
+      try { accepted = bridge.onBatch(serialized) === true; } catch (_) {}
       if (!accepted) {
         clearTimeout(timeout);
         pending.delete(batchId);
@@ -760,14 +899,34 @@
   }
   async function flushBuffer(buffer, state) {
     if (!buffer.length) return true;
-    var batch = buffer.slice(0,10);
+    var batch = buffer.slice(0,20);
     try {
+      // Measure the complete JSON envelope as UTF-8 bytes, not only the item
+      // array's JavaScript character count. This is the same payload Android
+      // validates against Room's 64 KiB hard limit.
+      while (batch.length > 1 && batchWireBytes(batch,state) > MAX_BATCH_WIRE_BYTES) {
+        batch = batch.slice(0, Math.max(1, Math.floor(batch.length / 2)));
+      }
+      if (batch.length === 1 && batchWireBytes(batch,state) > MAX_BATCH_WIRE_BYTES) {
+        batch = [compactOversizedItem(batch[0])];
+      }
+      if (batchWireBytes(batch,state) > MAX_BATCH_WIRE_BYTES) {
+        throw new Error('NATIVE_BATCH_ITEM_TOO_LARGE');
+      }
       var outcome = await sendBatch(batch,state);
       buffer.splice(0,batch.length);
+      if (!state.durableCompleted) state.durableCompleted = new Set();
+      batch.forEach(function (item) {
+        var durableId = offerScanKeyFromItem(item);
+        if (durableId) state.durableCompleted.add(durableId);
+      });
+      state.checkpointDirty += batch.length;
+      persistScanCheckpoint(state,true);
       state.stored += Number(outcome.stored || 0);
       state.serverStored += Number(outcome.serverStored || 0);
       state.qualified += Number(outcome.qualified || 0);
       state.enqueued += Number(outcome.enqueued || 0);
+      state.newlyDiscovered += Number(outcome.newlyDiscovered || 0);
       event('batch-saved',Object.assign({
         batchSize:batch.length,localStored:Number(outcome.stored || 0),
         serverStored:Number(outcome.serverStored || 0),qualified:Number(outcome.qualified || 0),
@@ -854,13 +1013,28 @@
       minimumDiscountPercent:state.minimumDiscountPercent,thresholdMatched:state.thresholdMatched,
       belowThreshold:state.belowThreshold,discountUnknownFiltered:state.discountUnknownFiltered,
       lastFailureReason:state.lastFailureReason || '',extracted:state.extracted,stored:state.stored,
-      serverStored:state.serverStored,qualified:state.qualified,enqueued:state.enqueued,steps:state.steps,
+      serverStored:state.serverStored,qualified:state.qualified,enqueued:state.enqueued,newlyDiscovered:state.newlyDiscovered,steps:state.steps,
       cardNotFound:state.cardNotFound,priceNotFound:state.priceNotFound,otherRejected:state.otherRejected,
       discountUnknown:state.discountUnknown,duplicateAnchors:state.duplicateAnchors,uploadFailed:state.uploadFailed
     };
   }
+  // Detached background WebViews need a longer quiet window for Trendyol's
+  // infinite-scroll requests and DOM hydration than the attached manual WebView.
+  function pageEndQuietWindowMs(state) { return state.backgroundMode ? 45000 : 9000; }
+  function loadedProductIdCount() {
+    var anchors = [];
+    try { anchors = Array.from(document.querySelectorAll(PRODUCT_LINK_SELECTOR)); } catch (_) {}
+    var ids = new Set();
+    for (var i = 0; i < anchors.length && i < 3000; i++) {
+      var anchor = anchors[i];
+      if (!anchor || isHidden(anchor)) continue;
+      var parsed = allowedProductUrl(anchor.href || anchor.getAttribute('href'));
+      if (parsed) ids.add(productIdFromUrl(parsed.pathname));
+    }
+    return ids.size;
+  }
   async function runLoop(state) {
-    var delays = [1700,1500,1350,1200,1100,1000,925,875,825,800];
+    var delays = [1500,1250,1100,950,850,750,650,550,475,425];
     var stepHeight = Math.max(360,Math.min(900,Math.floor((window.innerHeight || 700) * 0.72)));
     var buffer = [];
     var bottomStable = 0;
@@ -905,10 +1079,20 @@
         }
       }
 
+      if (state.resumePending) {
+        state.resumePending = false;
+        var resumeY = Math.max(0, Number(state.resumeScrollY || 0));
+        if (resumeY > 0) {
+          try { window.scrollTo(0, resumeY); } catch (_) {}
+          await delay(450);
+          event('checkpoint-resumed',{sessionId:state.sessionId,scrollY:resumeY,completed:state.completed.size,scanned:state.scanned});
+        }
+      }
       var uniqueAnchors = new Map();
       if (state.productDetailMode) {
         var detailUrl = allowedProductUrl(location.href);
-        var detailId = detailUrl ? productIdFromUrl(detailUrl.pathname) : '';
+        var detailProductId = detailUrl ? productIdFromUrl(detailUrl.pathname) : '';
+        var detailId = offerScanKey(detailUrl);
         if (detailId && !state.completed.has(detailId) && !state.ignored.has(detailId)) {
           if (!state.discovered.has(detailId)) {
             state.discovered.add(detailId);
@@ -916,7 +1100,7 @@
             state.lastNewProductAt = Date.now();
             state.scanned++;
           }
-          state.anchorById.set(detailId,{detailScope:findProductDetailScope(detailId),productUrl:detailUrl.href});
+          state.anchorById.set(detailId,{productId:detailProductId,detailScope:findProductDetailScope(detailProductId),productUrl:detailUrl.href});
         }
       } else {
         var anchors = [];
@@ -926,8 +1110,9 @@
           if (!candidateAnchor || state.knownAnchors.has(candidateAnchor)) continue;
           if (isHidden(candidateAnchor)) continue;
           var candidateUrl = allowedProductUrl(candidateAnchor.href || candidateAnchor.getAttribute('href'));
-          var candidateId = candidateUrl ? productIdFromUrl(candidateUrl.pathname) : '';
-          if (!candidateId) {
+          var candidateProductId = candidateUrl ? productIdFromUrl(candidateUrl.pathname) : '';
+          var candidateId = offerScanKey(candidateUrl);
+          if (!candidateProductId || !candidateId) {
             state.knownAnchors.add(candidateAnchor);
             continue;
           }
@@ -963,11 +1148,16 @@
         state.lastAttemptAt.set(id,now);
         state.attempted++;
         processedThisStep++;
+        var extractProductId = anchor && anchor.productId
+          ? anchor.productId
+          : (state.productDetailMode ? productIdFromUrl(location.pathname) : productIdFromUrl(anchor && (anchor.href || anchor.getAttribute('href'))));
         var result = anchor && anchor.detailScope
-          ? extractCard(null,id,anchor.detailScope,anchor.productUrl)
-          : (state.productDetailMode ? extractCard(null,id,null,location.href) : extractCard(anchor,id));
+          ? extractCard(null,extractProductId,anchor.detailScope,anchor.productUrl)
+          : (state.productDetailMode ? extractCard(null,extractProductId,null,location.href) : extractCard(anchor,extractProductId));
         if (result && result.item) {
           state.completed.add(id);
+          state.checkpointDirty++;
+          persistScanCheckpoint(state,false);
           state.anchorById.delete(id);
           state.extracted++;
           if (result.item.advertisedDiscountPercent == null || result.item.referencePriceMinor == null) state.discountUnknown++;
@@ -989,7 +1179,7 @@
           var thresholdPassed = !state.applyDiscountThreshold || state.minimumDiscountPercent <= 0 ||
             (filterPercent != null && filterPercent >= state.minimumDiscountPercent);
           event('product-extracted',{
-            listingId:id,currentPriceMinor:result.item.currentPriceMinor,
+            listingId:result.item.listingId,currentPriceMinor:result.item.currentPriceMinor,
             referencePriceMinor:result.item.referencePriceMinor,
             advertisedDiscountPercent:badgePercent,calculatedDiscountPercent:pairPercent,
             badgePriceMismatch:badgePriceMismatch,thresholdMetric:filterPercent,thresholdPassed:thresholdPassed,
@@ -1016,21 +1206,23 @@
             var retryDelays = [700,1300,2100,3200];
             var retryDelay = retryDelays[Math.min(attemptNo - 1,retryDelays.length - 1)];
             state.nextAttemptAt.set(id,now + retryDelay);
-            if (attemptNo === 1 || attemptNo === 4) event('retry-scheduled',{listingId:id,reason:reason,attempt:attemptNo,nextRetryMs:retryDelay});
+            if (attemptNo === 1 || attemptNo === 4) event('retry-scheduled',{listingId:extractProductId,reason:reason,attempt:attemptNo,nextRetryMs:retryDelay});
           } else {
             if (reason === 'CARD_NOT_FOUND') state.cardNotFound++;
             else if (reason === 'PRICE_NOT_FOUND') state.priceNotFound++;
             else state.otherRejected++;
             state.ignored.add(id);
+            state.checkpointDirty++;
+            persistScanCheckpoint(state,false);
             state.anchorById.delete(id);
             state.unresolved.set(id,reason);
-            var sample = {listingId:id,reason:reason,attempts:attemptNo,
+            var sample = {listingId:extractProductId,reason:reason,attempts:attemptNo,
               url:String((anchor && anchor.productUrl) || (anchor && anchor.href) ||
                 (anchor && typeof anchor.getAttribute === 'function' ? anchor.getAttribute('href') : '') ||
                 (state.productDetailMode ? location.href : '')).slice(0,180),
               diagnostic:result && result.diagnostic ? result.diagnostic : null};
             if (state.unresolvedSamples.length < 8) {
-              state.unresolvedSamples.push({listingId:id,reason:reason,attempts:attemptNo,url:sample.url});
+              state.unresolvedSamples.push({listingId:extractProductId,reason:reason,attempts:attemptNo,url:sample.url});
             }
             // The detailed DOM snapshot is emitted per rejected product. The compact
             // finished summary stays below the native bridge payload bound.
@@ -1040,16 +1232,17 @@
         // Yield regularly so WebView can draw and respond while large cards batches are parsed.
         if (processedThisStep > 0 && processedThisStep % 8 === 0) await delay(24);
 
-        if (buffer.length >= 10 && !(await flushBuffer(buffer,state))) break;
+        if (buffer.length >= 20 && !(await flushBuffer(buffer,state))) break;
       }
       if (state.paused) continue;
             if (state.paused) continue;
       if (state.reason === 'BATCH_UPLOAD_FAILED') break;
-      // Flush a small partial batch before the next scroll. One to nine matching
-      // products become locally durable without waiting for page end.
+      // Keep the efficient 20-item batch path, but persist every partial remainder before
+      // scrolling again. If Android interrupts this WebView between scrolls, no extracted
+      // product can be lost while waiting for a larger batch to fill.
       if (buffer.length && !(await flushBuffer(buffer,state))) break;
       if (state.productDetailMode) {
-        var detailProductId = productIdFromUrl(location.pathname);
+        var detailProductId = offerScanKey(allowedProductUrl(location.href));
         if (state.completed.has(detailProductId) || state.ignored.has(detailProductId) || state.reason === 'BATCH_UPLOAD_FAILED') {
           if (!state.reason) state.reason = 'PRODUCT_DETAIL_COMPLETED';
           break;
@@ -1058,7 +1251,7 @@
         await delay(250);
         continue;
       }
-      if (state.steps >= state.maxScrollSteps) {
+      if (state.sessionSteps >= state.maxScrollSteps) {
         var pendingRetry = pendingRetryCount(state);
         if (pendingRetry > 0 && Date.now() - state.startedAt < state.maxDurationMs) {
           // Do not end a page while discovered cards still have scheduled extraction retries.
@@ -1073,21 +1266,43 @@
       var beforeHeight = document.documentElement ? document.documentElement.scrollHeight : 0;
       window.scrollBy({top:stepHeight,left:0,behavior:'auto'});
       state.steps++;
+      state.sessionSteps++;
       await delay(delays[state.speedLevel - 1]);
+      persistScanCheckpoint(state,false);
       if (!state.running) break;
       var afterY = window.scrollY || window.pageYOffset || 0;
       var afterHeight = document.documentElement ? document.documentElement.scrollHeight : beforeHeight;
       var atBottom = (window.innerHeight + afterY) >= afterHeight - 140;
       if (atBottom && Math.abs(afterY - beforeY) < 2 && afterHeight === beforeHeight && processedThisStep === 0 &&
-          pendingRetryCount(state) === 0 && Date.now() - state.lastNewProductAt >= 2500) bottomStable++;
+          pendingRetryCount(state) === 0 && !hasActiveLoadIndicator() &&
+          Date.now() - state.lastNewProductAt >= pageEndQuietWindowMs(state)) bottomStable++;
       else bottomStable = 0;
-      if (bottomStable >= 4) { state.reason='PAGE_END_CONFIRMED'; break; }
+      if (bottomStable >= 5) {
+        state.pageEndEvidence = {
+          backgroundMode:state.backgroundMode,
+          quietWindowMs:pageEndQuietWindowMs(state),
+          quietSinceLastProductMs:Date.now()-state.lastNewProductAt,
+          loadedProductIds:loadedProductIdCount(),
+          discovered:state.discovered.size,
+          extracted:state.extracted,
+          steps:state.sessionSteps,
+          scrollY:Math.max(0,Math.floor(afterY)),
+          scrollHeight:Math.max(0,Math.floor(afterHeight)),
+          elapsedMs:Date.now()-state.startedAt,
+          loadIndicatorVisible:hasActiveLoadIndicator()
+        };
+        event('page-end-confirmed',state.pageEndEvidence);
+        state.reason='PAGE_END_CONFIRMED';
+        break;
+      }
       event('progress',progressPayload(state));
     }
     if (buffer.length && state.reason !== 'BATCH_UPLOAD_FAILED') await flushBuffer(buffer,state);
     state.uploadFailed = buffer.length;
     state.running = false;
-    event('finished',Object.assign({reason:state.reason || 'COMPLETED',uploadError:state.uploadError || '',unresolvedSamples:state.unresolvedSamples},progressPayload(state)));
+    if (state.reason === 'PAGE_END_CONFIRMED' || state.reason === 'PRODUCT_DETAIL_COMPLETED') clearScanCheckpoint(state);
+    else persistScanCheckpoint(state,true);
+    event('finished',Object.assign({reason:state.reason || 'COMPLETED',uploadError:state.uploadError || '',unresolvedSamples:state.unresolvedSamples,pageEndEvidence:state.pageEndEvidence || null},progressPayload(state)));
     cleanup();
   }
   function start(options) {
@@ -1100,23 +1315,47 @@
     if (challengeDetected()) return {ok:false,error:'CHALLENGE_DETECTED'};
     var speed = Math.floor(Number(config.speedLevel) || 5);
     speed = Math.max(1,Math.min(10,speed));
-    var maxSteps = Math.floor(Number(config.maxScrollSteps) || 200);
-    maxSteps = Math.max(1,Math.min(250,maxSteps));
+    var maxSteps = Math.floor(Number(config.maxScrollSteps) || 1200);
+    maxSteps = Math.max(1,Math.min(3000,maxSteps));
     var initialContentGrace = Math.floor(Number(config.initialContentGraceMs) || 18000);
     initialContentGrace = Math.max(5000,Math.min(45000,initialContentGrace));
-    var duration = Math.floor(Number(config.maxDurationMs) || 600000);
-    duration = Math.max(10000,Math.min(600000,duration));
+    var duration = Math.floor(Number(config.maxDurationMs) || 720000);
+    duration = Math.max(10000,Math.min(1200000,duration));
+    var checkpointRaw = backgroundMode ? loadScanCheckpoint(config.checkpointKey || '') : null;
+    var sessionId = String(config.sessionId || (checkpointRaw && checkpointRaw.sessionId) ||
+      ((window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now()));
+    var checkpointNumber = function (key) { return Math.max(0, Number(checkpointRaw && checkpointRaw[key]) || 0); };
     run = {
-      running:true,sessionId:(window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'session-' + Date.now(),
+      running:true,sessionId:sessionId,
       speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
       initialContentWaitLogged:false,initialProductAnchorCount:0,firstProductAnchorAt:0,productDetailMode:/-p-\d+/i.test(location.pathname),
-      startedAt:Date.now(),lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,backgroundMode:backgroundMode,backgroundIntervalMinutes:Number(config.backgroundIntervalMinutes || 30),
+      startedAt:Date.now(),sessionStartedAt:checkpointRaw ? checkpointNumber('startedAt') : Date.now(),
+      lastNewProductAt:Date.now(),pauseStartedAt:0,pauseReason:'',manualPaused:false,visibilityPaused:false,
+      backgroundMode:backgroundMode,backgroundIntervalMinutes:Number(config.backgroundIntervalMinutes || 30),
+      checkpointStorageKey:backgroundMode ? checkpointStorageKey(config.checkpointKey || '') : '',
+      checkpointDirty:0,checkpointSavedAt:Date.now(),resumePending:!!checkpointRaw,
+      resumeScrollY:checkpointRaw ? checkpointNumber('scrollY') : 0,
+      sessionSteps:0,
       minimumDiscountPercent:normalizeDiscountPercent(config.minimumDiscountPercent),
-      applyDiscountThreshold:config.applyDiscountThreshold !== false,thresholdMatched:0,belowThreshold:0,discountUnknownFiltered:0,
-      discovered:new Set(),discoveredAt:new Map(),completed:new Set(),ignored:new Set(),anchorById:new Map(),knownAnchors:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),unresolved:new Map(),unresolvedSamples:[],scanned:0,attempted:0,lastFailureReason:'',extracted:0,stored:0,serverStored:0,qualified:0,enqueued:0,steps:0,cardNotFound:0,priceNotFound:0,otherRejected:0,discountUnknown:0,duplicateAnchors:0,uploadFailed:0,reason:'',paused:false,resumeWaiter:null
+      applyDiscountThreshold:config.applyDiscountThreshold !== false,
+      thresholdMatched:checkpointNumber('thresholdMatched'),belowThreshold:checkpointNumber('belowThreshold'),
+      discountUnknownFiltered:checkpointNumber('discountUnknownFiltered'),
+      discovered:new Set(),discoveredAt:new Map(),
+      durableCompleted:new Set(checkpointRaw && Array.isArray(checkpointRaw.completed) ? checkpointRaw.completed : []),
+      completed:new Set(checkpointRaw && Array.isArray(checkpointRaw.completed) ? checkpointRaw.completed : []),
+      ignored:new Set(checkpointRaw && Array.isArray(checkpointRaw.ignored) ? checkpointRaw.ignored : []),
+      anchorById:new Map(),knownAnchors:new Set(),attempts:new Map(),lastAttemptAt:new Map(),nextAttemptAt:new Map(),
+      unresolved:new Map(),unresolvedSamples:[],scanned:checkpointNumber('scanned'),attempted:checkpointNumber('attempted'),
+      lastFailureReason:'',extracted:checkpointNumber('extracted'),stored:checkpointNumber('stored'),
+      serverStored:checkpointNumber('serverStored'),qualified:checkpointNumber('qualified'),
+      enqueued:checkpointNumber('enqueued'),newlyDiscovered:checkpointNumber('newlyDiscovered'),
+      steps:checkpointNumber('steps'),cardNotFound:checkpointNumber('cardNotFound'),
+      priceNotFound:checkpointNumber('priceNotFound'),otherRejected:checkpointNumber('otherRejected'),
+      discountUnknown:checkpointNumber('discountUnknown'),duplicateAnchors:checkpointNumber('duplicateAnchors'),
+      uploadFailed:0,reason:'',pageEndEvidence:null,paused:false,resumeWaiter:null
     };
     if (!backgroundMode) document.addEventListener('visibilitychange',onVisibilityChange);
-    event('started',{sessionId:run.sessionId,speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
+    event('started',{sessionId:run.sessionId,backgroundMode:backgroundMode,speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
       minimumDiscountPercent:run.minimumDiscountPercent,applyDiscountThreshold:run.applyDiscountThreshold,
       scanMode:run.productDetailMode ? 'single_product_detail' : 'search_or_category',pageUrl:String(location.href || '').slice(0,240)});
     runLoop(run).catch(function (error) {
@@ -1129,12 +1368,15 @@
   }
 
   window.Trend2TrendyolScanner = {
+    offerScanKeyForTest:function (url) { var parsed = allowedProductUrl(url); return parsed ? offerScanKey(parsed) : ''; },
     parsePriceMinorForTest:function (value) { return amountMinor(value,false); },
     parseDiscountBadgeForTest:function (value) { return parseBadge(value); },
     readDiscountBadgeForTest:function (card) { return readBadge(card); },
     findProductCardForTest:function (anchor,id) { return findProductCard(anchor,id); },
     extractProductCardForTest:function (anchor,id) { return extractCard(anchor,id); },
-    version:'0.2.2',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    version:'0.2.5',start:start,pause:pause,resume:resume,stop:stop,ackBatch:ackBatch,
+    pageEndQuietWindowForTest:pageEndQuietWindowMs,utf8ByteLengthForTest:utf8ByteLength,
+    maxBatchWireBytesForTest:MAX_BATCH_WIRE_BYTES,
     snapshot:function () {
       return run ? {running:run.running,paused:run.paused,pauseReason:run.pauseReason,scanned:run.scanned,attempted:run.attempted,pendingRetry:pendingRetryCount(run),extracted:run.extracted,stored:run.stored,qualified:run.qualified,enqueued:run.enqueued,steps:run.steps,reason:run.reason} : {running:false};
     }

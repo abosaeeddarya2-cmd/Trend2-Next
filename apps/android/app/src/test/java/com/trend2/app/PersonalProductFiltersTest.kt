@@ -12,7 +12,7 @@ class PersonalProductFiltersTest {
     private val cutoff = Instant.parse("2026-12-21T18:00:00Z").toEpochMilli()
 
     @Test
-    fun reopeningNewOffersReusesTheLastPersistedSearchEpoch() {
+    fun reopeningNewOffersReusesTheLastUserRefreshWindow() {
         val lastSearchStartedAt = Instant.parse("2026-12-22T00:30:00Z").toEpochMilli()
         val reopenedLater = Instant.parse("2026-12-22T01:45:00Z").toEpochMilli()
 
@@ -78,21 +78,52 @@ class PersonalProductFiltersTest {
     }
 
     @Test
-    fun newOffersRestartAtTheLatestSearchEpochInsteadOfKeepingEarlierOffers() {
-        val previousSearchStart = Instant.parse("2026-12-21T17:30:00Z").toEpochMilli()
-        val latestSearchStart = Instant.parse("2026-12-21T19:00:00Z").toEpochMilli()
-        val oldOfferFromEarlierSearch = "2026-12-21T18:00:00Z"
-        val productDiscoveredInLatestSearch = "2026-12-21T19:00:01Z"
-        val repeatDropBeforeLatestSearch = "2026-12-21T18:59:59Z"
-        val repeatDropInLatestSearch = "2026-12-21T19:00:02Z"
+    fun newOffersAccumulateAcrossSearchesUntilTheUserRefreshesTheWindow() {
+        val userRefreshAt = Instant.parse("2026-12-21T17:30:00Z").toEpochMilli()
+        val firstSearchDiscovery = "2026-12-21T18:00:00Z"
+        val secondSearchDiscovery = "2026-12-21T19:00:01Z"
+        val oldDiscoveryBeforeRefresh = "2026-12-21T17:29:59Z"
 
-        assertTrue(isNewPersonalProduct(oldOfferFromEarlierSearch, "", previousSearchStart))
-        assertFalse(isNewPersonalProduct(oldOfferFromEarlierSearch, "", latestSearchStart))
-        assertFalse(isNewPersonalProduct("2026-12-19T10:00:00Z", "", latestSearchStart,
-            2, repeatDropBeforeLatestSearch, "PRICE_DROP"))
-        assertTrue(isNewPersonalProduct("2026-12-19T10:00:00Z", "", latestSearchStart,
-            2, repeatDropInLatestSearch, "PRICE_DROP"))
-        assertTrue(isNewPersonalProduct(productDiscoveredInLatestSearch, "", latestSearchStart))
+        // Multiple search cycles share one window; starting another search must not hide
+        // products found during the earlier cycle.
+        assertTrue(isNewPersonalProduct(firstSearchDiscovery, "", userRefreshAt))
+        assertTrue(isNewPersonalProduct(secondSearchDiscovery, "", userRefreshAt))
+        assertFalse(isNewPersonalProduct(oldDiscoveryBeforeRefresh, "", userRefreshAt))
+
+        // Only the user's explicit Refresh advances the cutoff and clears the old window.
+        val nextUserRefreshAt = Instant.parse("2026-12-21T20:00:00Z").toEpochMilli()
+        assertFalse(isNewPersonalProduct(firstSearchDiscovery, "", nextUserRefreshAt))
+        assertFalse(isNewPersonalProduct(secondSearchDiscovery, "", nextUserRefreshAt))
+        assertTrue(isNewPersonalProduct("2026-12-21T20:00:01Z", "", nextUserRefreshAt))
+    }
+
+    @Test
+    fun legacyPerSearchEpochMigratesOnceToShowAllPreviouslyDiscoveredProducts() {
+        val oldPerSearchCutoff = Instant.parse("2026-12-21T19:00:00Z").toEpochMilli()
+        val migrated = resolveNewProductWindowEpoch(
+            currentEpochMillis = oldPerSearchCutoff,
+            persistedEpochMillis = oldPerSearchCutoff,
+            storedSchemaVersion = 1,
+            nowMillis = Instant.parse("2026-12-22T12:00:00Z").toEpochMilli()
+        )
+        assertEquals(1L, migrated)
+        assertTrue(isNewPersonalProduct("2026-12-21T18:00:00Z", "", migrated))
+        assertTrue(isNewPersonalProduct("2026-12-21T19:30:00Z", "", migrated))
+    }
+
+    @Test
+    fun versionTwoPreservesTheLastExplicitRefreshCutoffAcrossSearchesAndReopens() {
+        val lastUserRefresh = Instant.parse("2026-12-21T17:30:00Z").toEpochMilli()
+        val later = Instant.parse("2026-12-22T12:00:00Z").toEpochMilli()
+        assertEquals(
+            lastUserRefresh,
+            resolveNewProductWindowEpoch(
+                currentEpochMillis = 0L,
+                persistedEpochMillis = lastUserRefresh,
+                storedSchemaVersion = NEW_PRODUCT_WINDOW_SCHEMA_VERSION,
+                nowMillis = later
+            )
+        )
     }
 
     @Test

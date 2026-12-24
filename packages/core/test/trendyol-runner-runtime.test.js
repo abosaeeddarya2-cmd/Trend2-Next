@@ -15,8 +15,171 @@ class N{
 function match(n,s){const b=s.split(/\s+/).filter(Boolean);if(b.length>1){let c=n;if(!match(c,b.at(-1)))return false;for(let i=b.length-2;i>=0;i--){c=c.parentElement;while(c&&!match(c,b[i]))c=c.parentElement;if(!c)return false;}return true;}const q=b[0],tag=q.match(/^[a-z][a-z0-9-]*/i)?.[0];if(tag&&n.tagName!==tag.toLowerCase())return false;for(const x of q.matchAll(/\.([a-zA-Z0-9_-]+)/g))if(!String(n.className).split(/\s+/).includes(x[1]))return false;for(const x of q.matchAll(/\[([^\]=~*^$|]+)(?:([*^$~|]?=)["']?([^\]"']*)["']?)?\]/g)){const v=n.getAttribute(x[1].trim());if(v==null)return false;if(x[2]==='='&&v!==x[3])return false;if(x[2]==='*='&&!v.includes(x[3]))return false;if(x[2]==='^='&&!v.startsWith(x[3]))return false;if(x[2]==='$='&&!v.endsWith(x[3]))return false;}return true;}
 function card(id='123456789',price=true,badge=80,current=129990,original=649950){const w=new N('div',{class:'p-card-wrppr with-campaign-view'}),inner=w.append(new N('div',{class:'p-card-chldrn-cntnr card-border'})),a=inner.append(new N('a',{href:'https://www.trendyol.com/ornek-p-'+id}));a.append(new N('img',{src:'https://cdn.dsmcdn.com/product.jpg'}));a.append(new N('span',{class:'prdct-desc-cntnr-name hasRatings'},'Örnek ürün başlığı'));if(price){const p=a.append(new N('div',{class:'price-promotion-container'}));p.append(new N('div',{class:'prc-box-dscntd'},(current/100).toFixed(2).replace('.',',')+' TL'));p.append(new N('div',{class:'prc-box-orgnl'},(original/100).toFixed(2).replace('.',',')+' TL'));}if(badge!=null)w.append(new N('div',{class:'product-flash-badge'},'-%'+badge));return w;}
 function productDetail(id='1205987790',badge=80,current=129990,original=649950){const root=new N('body');const scope=root.append(new N('section',{class:'product-detail-container'}));scope.append(new N('h1',{},'Çizgili İp Tül Perde Kalın Gramajlı'));const price=scope.append(new N('div',{class:'product-price-container'}));price.append(new N('div',{class:'prc-box-dscntd'},(current/100).toFixed(2).replace('.',',')+' TL'));price.append(new N('div',{class:'prc-box-orgnl'},(original/100).toFixed(2).replace('.',',')+' TL'));scope.append(new N('span',{class:'product-discount-badge'},'-%'+badge));scope.append(new N('img',{src:'https://cdn.dsmcdn.com/product-detail.jpg',alt:'Çizgili İp Tül Perde'}));return root;}
-function env(root,onScroll,pageUrl='https://www.trendyol.com/sr?q=fixture'){let visibility='visible';const parsedUrl=new URL(pageUrl),listeners=new Map(),events=[],batches=[];const doc={body:root,documentElement:{scrollHeight:5000},get visibilityState(){return visibility;},addEventListener(k,f){if(!listeners.has(k))listeners.set(k,new Set());listeners.get(k).add(f);},removeEventListener(k,f){listeners.get(k)?.delete(f);},dispatchEvent(k){for(const f of listeners.get(k)||[])f();},querySelectorAll(s){return root.querySelectorAll(s);},querySelector(){return null;}};const win={innerHeight:800,scrollY:0,pageYOffset:0,getComputedStyle(){return{display:'block',visibility:'visible',contentVisibility:'visible',opacity:'1'};},scrollBy({top}){this.scrollY+=top;this.pageYOffset=this.scrollY;onScroll?.();}};win.Trend2NativeScanner={onEvent(raw){events.push(JSON.parse(raw));},onBatch(raw){const b=JSON.parse(raw);batches.push(b);win.Trend2TrendyolScanner.ackBatch(b.batchId,{ok:true,stored:b.items.length,serverStored:0});return true;}};vm.runInNewContext(source,{window:win,document:doc,location:{hostname:parsedUrl.hostname,pathname:parsedUrl.pathname,href:parsedUrl.href},URL,Set,Map,Math,Date,Number,String,RegExp,Promise,Array,Object,JSON,Error,setTimeout,clearTimeout});return{window:win,events,batches,visibility(v){visibility=v;doc.dispatchEvent('visibilitychange');}};}
+function env(root,onScroll,pageUrl='https://www.trendyol.com/sr?q=fixture',storage=new Map()){let visibility='visible';const parsedUrl=new URL(pageUrl),listeners=new Map(),events=[],batches=[];const localStore={getItem(k){return storage.has(k)?storage.get(k):null;},setItem(k,v){storage.set(k,String(v));},removeItem(k){storage.delete(k);}};const doc={body:root,documentElement:{scrollHeight:5000},get visibilityState(){return visibility;},addEventListener(k,f){if(!listeners.has(k))listeners.set(k,new Set());listeners.get(k).add(f);},removeEventListener(k,f){listeners.get(k)?.delete(f);},dispatchEvent(k){for(const f of listeners.get(k)||[])f();},querySelectorAll(s){return root.querySelectorAll(s);},querySelector(){return null;}};const win={innerHeight:800,scrollY:0,pageYOffset:0,localStorage:localStore,getComputedStyle(){return{display:'block',visibility:'visible',contentVisibility:'visible',opacity:'1'};},scrollTo(x,y){this.scrollY=Number(y)||0;this.pageYOffset=this.scrollY;},scrollBy({top}){this.scrollY+=top;this.pageYOffset=this.scrollY;onScroll?.();}};win.Trend2NativeScanner={onEvent(raw){events.push(JSON.parse(raw));},onBatch(raw){const b=JSON.parse(raw);batches.push(b);win.Trend2TrendyolScanner.ackBatch(b.batchId,{ok:true,stored:b.items.length,serverStored:0,newlyDiscovered:b.items.length,enqueued:b.items.length});return true;}};vm.runInNewContext(source,{window:win,document:doc,location:{hostname:parsedUrl.hostname,pathname:parsedUrl.pathname,href:parsedUrl.href},localStorage:localStore,URL,Set,Map,Math,Date,Number,String,RegExp,Promise,Array,Object,JSON,Error,setTimeout,clearTimeout});return{window:win,events,batches,storage,visibility(v){visibility=v;doc.dispatchEvent('visibilitychange');}};}
 function done(e){const old=e.events.find(x=>x.type==='finished');if(old)return Promise.resolve(old);return new Promise((resolve,reject)=>{const start=Date.now();const poll=()=>{const x=e.events.find(y=>y.type==='finished');if(x)return resolve(x);if(Date.now()-start>15000)return reject(Error('scanner finished timeout'));setTimeout(poll,25);};poll();});}
+
+test('UTF-8 byte measurement matches the native byte representation',()=>{
+ const e=env(new N('body'));
+ const sample='Trend2 منتج عربي Türkçe 🛍️';
+ assert.equal(e.window.Trend2TrendyolScanner.utf8ByteLengthForTest(sample),Buffer.byteLength(sample,'utf8'));
+ assert.equal(e.window.Trend2TrendyolScanner.maxBatchWireBytesForTest,28*1024);
+});
+
+test('splits large multi-image batches using complete UTF-8 payload bytes',async()=>{
+ const root=new N('body');
+ const imageAttributes=['data-zoom-image','data-original','data-src','data-lazy-src',
+   'data-image','data-original-src','data-product-image','data-t2-gate-src'];
+ for(let i=0;i<7;i++){
+   const product=card(String(800000000+i),true,80);
+   const img=product.querySelector('img');
+   imageAttributes.forEach((key,j)=>{
+     img.attributes[key]='https://cdn.dsmcdn.com/mnresize/600/-/ty1/product/media/'+i+'-'+j+'-'+('x'.repeat(900))+'.jpg';
+   });
+   root.append(product);
+ }
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({
+   speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,
+   minimumDiscountPercent:70,applyDiscountThreshold:true
+ }).ok,true);
+ const result=await done(e);
+ assert.equal(result.extracted,7);
+ assert.equal(e.batches.flatMap(batch=>batch.items).length,7);
+ assert.ok(e.batches.length>1,'large payload should be split into smaller native batches');
+ for(const batch of e.batches){
+   assert.ok(Buffer.byteLength(JSON.stringify(batch),'utf8')<=e.window.Trend2TrendyolScanner.maxBatchWireBytesForTest,
+     'native payload must stay below the safe UTF-8 byte limit');
+ }
+});
+
+test('resumes the same long listing session from a durable checkpoint without re-saving completed products',async()=>{
+ const url='https://www.trendyol.com/sr?q=long-listing&prc=0-10000&dcr=70';
+ const storage=new Map();
+ const root1=new N('body');root1.append(card('111111111',true,80,49900,249900));
+ const first=env(root1,null,url,storage);
+ assert.equal(first.window.Trend2TrendyolScanner.start({
+   speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,backgroundMode:true,
+   checkpointKey:'saved-link-17',sessionId:'logical-session-17',minimumDiscountPercent:70,applyDiscountThreshold:true
+ }).ok,true);
+ const firstResult=await done(first);
+ assert.equal(firstResult.reason,'SCROLL_BUDGET_REACHED');
+ assert.equal(first.batches.flatMap(b=>b.items).length,1);
+ const checkpointEntry=Array.from(storage.entries()).find(([k])=>k.startsWith('trend2.scan.session.v4:'));
+ assert.ok(checkpointEntry);
+ const checkpoint=JSON.parse(checkpointEntry[1]);
+ assert.deepEqual(checkpoint.completed,['111111111|seller=unknown']);
+ assert.equal(checkpoint.sessionId,'logical-session-17');
+
+ const root2=new N('body');
+ root2.append(card('111111111',true,80,49900,249900));
+ root2.append(card('222222222',true,85,39900,249900));
+ const second=env(root2,null,url,storage);
+ assert.equal(second.window.Trend2TrendyolScanner.start({
+   speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,backgroundMode:true,
+   checkpointKey:'saved-link-17',sessionId:'logical-session-17',minimumDiscountPercent:70,applyDiscountThreshold:true
+ }).ok,true);
+ const secondResult=await done(second);
+ assert.equal(secondResult.reason,'SCROLL_BUDGET_REACHED');
+ assert.equal(secondResult.scanned,2);
+ assert.deepEqual(second.batches.flatMap(b=>b.items).map(x=>x.listingId),['222222222']);
+ assert.ok(second.events.some(x=>x.type==='checkpoint-resumed'));
+});
+test('scans the same product ID separately when seller merchantId differs',async()=>{
+ const root=new N('body');
+ const first=card('555555555',true,80);
+ const second=card('555555555',true,82);
+ const firstAnchor=first.querySelector('a');
+ const secondAnchor=second.querySelector('a');
+ firstAnchor.href='https://www.trendyol.com/ornek-p-555555555?merchantId=merchant-101';
+ firstAnchor.attributes.href=firstAnchor.href;
+ secondAnchor.href='https://www.trendyol.com/ornek-p-555555555?merchantId=merchant-202';
+ secondAnchor.attributes.href=secondAnchor.href;
+ root.append(first);
+ root.append(second);
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({
+   speedLevel:10,maxScrollSteps:1,maxDurationMs:10000,minimumDiscountPercent:70,applyDiscountThreshold:true
+ }).ok,true);
+ const result=await done(e);
+ const items=e.batches.flatMap(batch=>batch.items);
+ assert.equal(result.extracted,2);
+ assert.equal(items.length,2);
+ assert.deepEqual(items.map(item=>item.sellerKey).sort(),['merchant-101','merchant-202']);
+ assert.equal(items[0].listingId,items[1].listingId);
+});
+
+test('migrates v3 checkpoints into v4 seller-aware keys without losing scan progress',()=>{
+ const storage=new Map();
+ const savedLink='legacy-saved-link';
+ storage.set('trend2.scan.session.v3:'+encodeURIComponent(savedLink),JSON.stringify({
+   version:3,sessionId:'legacy-session',startedAt:123,scrollY:900,
+   completed:['111111111'],ignored:['222222222'],scanned:14,steps:9
+ }));
+ const root=new N('body');
+ const e=env(root,null,'https://www.trendyol.com/sr?q=legacy',storage);
+ assert.equal(e.window.Trend2TrendyolScanner.start({
+   speedLevel:3,maxScrollSteps:1,maxDurationMs:10000,backgroundMode:true,
+   checkpointKey:savedLink,sessionId:'legacy-session',initialContentGraceMs:5000
+ }).ok,true);
+ const migrated=JSON.parse(storage.get('trend2.scan.session.v4:'+encodeURIComponent(savedLink)));
+ assert.equal(migrated.version,4);
+ assert.equal(migrated.sessionId,'legacy-session');
+ assert.equal(migrated.scrollY,900);
+ assert.equal(migrated.scanned,14);
+ assert.deepEqual(migrated.completed,['111111111|seller=unknown']);
+ assert.deepEqual(migrated.ignored,['222222222|seller=unknown']);
+ assert.equal(storage.has('trend2.scan.session.v3:'+encodeURIComponent(savedLink)),false);
+});
+
+test('hidden CAPTCHA helper elements do not stop a normal Trendyol search page',async()=>{
+ const root=new N('body');
+ const hiddenCaptcha=root.append(new N('iframe',{src:'https://captcha.example/widget'}));
+ hiddenCaptcha.hidden=true;
+ root.append(card('987654320',true,80,10000,50000));
+ const e=env(root);
+ assert.equal(e.window.Trend2TrendyolScanner.start({backgroundMode:true,speedLevel:10,maxScrollSteps:1,maxDurationMs:10000}).ok,true);
+ const result=await done(e);
+ assert.notEqual(result.reason,'CHALLENGE_DETECTED');
+ assert.equal(result.extracted,1);
+});
+test('visible CAPTCHA challenge elements are rejected before scanning starts',()=>{
+ const root=new N('body');
+ root.append(new N('iframe',{src:'https://captcha.example/verify'}));
+ const e=env(root);
+ const started=e.window.Trend2TrendyolScanner.start({backgroundMode:true,speedLevel:10,maxScrollSteps:1,maxDurationMs:10000});
+ assert.equal(started.ok,false);
+ assert.equal(started.error,'CHALLENGE_DETECTED');
+});
+test('continues scanning newly appended infinite-scroll products instead of ending after the first loaded batch',async()=>{
+ const root=new N('body');
+ for(let i=0;i<225;i++)root.append(card(String(700000000+i),true,80,49900,249900));
+ let appended=false;
+ const e=env(root,()=>{
+   if(appended)return;
+   appended=true;
+   for(let i=225;i<500;i++)root.append(card(String(700000000+i),true,80,49900,249900));
+ });
+ assert.equal(e.window.Trend2TrendyolScanner.start({
+   backgroundMode:true,speedLevel:10,maxScrollSteps:2,maxDurationMs:10000,
+   minimumDiscountPercent:70,applyDiscountThreshold:true
+ }).ok,true);
+ const result=await done(e);
+ const items=e.batches.flatMap(batch=>batch.items);
+ assert.equal(appended,true);
+ assert.equal(result.reason,'SCROLL_BUDGET_REACHED');
+ assert.equal(result.scanned,500);
+ assert.equal(result.extracted,500);
+ assert.equal(result.stored,500);
+ assert.equal(items.length,500);
+ assert.equal(new Set(items.map(item=>item.listingId)).size,500);
+});
+
+test('background scanning waits longer than the visible manual WebView before confirming page end',()=>{
+ const e=env(new N('body'));
+ const quiet=e.window.Trend2TrendyolScanner.pageEndQuietWindowForTest;
+ assert.equal(quiet({backgroundMode:false}),9000);
+ assert.equal(quiet({backgroundMode:true}),45000);
+});
 test('reads Trendyol discount badges from 1 through 100 percent',()=>{
  const root=new N('body');const e=env(root);const parse=e.window.Trend2TrendyolScanner.parseDiscountBadgeForTest;
  assert.equal(parse('-%70'),70);assert.equal(parse('78%'),78);assert.equal(parse('90 %'),90);
@@ -295,7 +458,7 @@ test('scans more than 100 products in one visible-page session',async()=>{
  assert.equal(result.reason,'SCROLL_BUDGET_REACHED');
  const submitted=e.batches.flatMap(batch=>batch.items);
  assert.equal(submitted.length,125);
- assert.equal(e.batches.length,13);
+ assert.deepEqual(e.batches.map(batch=>batch.items.length),[20,20,20,20,20,20,5]);
 });
 test('background worker scans while its dedicated WebView is hidden',async()=>{
   const root=new N('body');root.append(card('987654321',true,80,10000,50000));

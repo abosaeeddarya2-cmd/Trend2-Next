@@ -6,9 +6,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -28,8 +30,11 @@ internal object Trend2NewProductNotifications {
     private const val CHANNEL_ID = "trend2_personal_product_updates"
     private const val SUMMARY_NOTIFICATION_ID = 22010
     private const val NOTIFICATION_GROUP = "trend2_discovered_products"
-    private const val MAX_PENDING = 40
+    private const val MAX_PENDING = 1_000
     private const val MAX_SUMMARIES = 5
+    private const val LAST_DELIVERY_ERROR_KEY = "last_delivery_error"
+    private const val LAST_DELIVERY_SUCCESS_KEY = "last_delivery_success_at"
+    private const val TAG = "Trend2ProductNotifications"
 
     fun notifyDiscovered(context: Context, products: JSONArray?) {
         if (products == null || products.length() == 0) return
@@ -41,12 +46,12 @@ internal object Trend2NewProductNotifications {
         for (index in 0 until existing.length()) {
             val item = existing.optJSONObject(index) ?: continue
             val key = item.optString("listingKey")
-            if (key.isNotBlank()) pending[key] = JSONObject(item.toString())
+            if (key.isNotBlank()) pending[key] = notificationRecord(item)
         }
         for (index in 0 until products.length()) {
             val item = products.optJSONObject(index) ?: continue
             val key = item.optString("listingKey")
-            if (key.isNotBlank()) pending[key] = JSONObject(item.toString())
+            if (key.isNotBlank()) pending[key] = notificationRecord(item)
         }
         val queued = JSONArray()
         pending.values.toList().takeLast(MAX_PENDING).forEach { queued.put(it) }
@@ -67,7 +72,10 @@ internal object Trend2NewProductNotifications {
     fun flushPending(context: Context): Boolean {
         val appContext = context.applicationContext
         val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("enabled", true)) return false
+        if (!prefs.getBoolean("enabled", true)) {
+            recordDeliveryFailure(prefs, "PRODUCT_NOTIFICATIONS_DISABLED_BY_USER")
+            return false
+        }
         val pending = runCatching { JSONArray(prefs.getString(PENDING_KEY, "[]")) }.getOrNull() ?: JSONArray()
         if (pending.length() == 0) return true
 
@@ -76,12 +84,21 @@ internal object Trend2NewProductNotifications {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "تنبيهات المنتجات والأسعار", NotificationManager.IMPORTANCE_DEFAULT)
             )
-            if (manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) return false
+            if (manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) {
+                recordDeliveryFailure(prefs, "PRODUCT_NOTIFICATION_CHANNEL_BLOCKED")
+                return false
+            }
         }
-        if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) return false
+        if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) {
+            recordDeliveryFailure(prefs, "APP_NOTIFICATIONS_DISABLED")
+            return false
+        }
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(
                 appContext, Manifest.permission.POST_NOTIFICATIONS
-            ) != PackageManager.PERMISSION_GRANTED) return false
+            ) != PackageManager.PERMISSION_GRANTED) {
+            recordDeliveryFailure(prefs, "POST_NOTIFICATIONS_PERMISSION_DENIED")
+            return false
+        }
 
         val items = (0 until pending.length()).mapNotNull { pending.optJSONObject(it) }
         if (items.isEmpty()) {
@@ -119,13 +136,14 @@ internal object Trend2NewProductNotifications {
                 val title = item.optString("title").ifBlank { "منتج جديد" }.take(64)
                 val content = formatProductContent(item)
                 val notificationId = notificationIdFor(listingKey)
+                val productPendingIntent = productPendingIntent(appContext, item, notificationId)
                 val child = NotificationCompat.Builder(appContext, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
                     .setContentTitle("Trend2 · $title")
                     .setContentText(content)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(formatProductSummary(item)))
                     .setGroup(NOTIFICATION_GROUP)
-                    .setContentIntent(pendingIntent)
+                    .setContentIntent(productPendingIntent)
                     .setAutoCancel(true)
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .setOnlyAlertOnce(true)
@@ -136,17 +154,46 @@ internal object Trend2NewProductNotifications {
                     CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                         val bitmap = Trend2ProductImages.loadFirst(imageUrls) ?: return@launch
                         val imageNotification = buildPictureNotification(
-                            appContext, pendingIntent, title, content, formatProductSummary(item), bitmap
+                            appContext, productPendingIntent, title, content, formatProductSummary(item), bitmap
                         )
                         runCatching { NotificationManagerCompat.from(appContext).notify(notificationId, imageNotification) }
                     }
                 }
             }
-            prefs.edit().remove(PENDING_KEY).commit()
-        } catch (_: SecurityException) {
+            prefs.edit().remove(PENDING_KEY)
+                .putLong(LAST_DELIVERY_SUCCESS_KEY, System.currentTimeMillis())
+                .remove(LAST_DELIVERY_ERROR_KEY).commit()
+        } catch (error: SecurityException) {
+            recordDeliveryFailure(prefs, "SECURITY_EXCEPTION:" + (error.message ?: "permission denied"))
+            return false
+        } catch (error: RuntimeException) {
+            recordDeliveryFailure(prefs, error.javaClass.simpleName + ":" + (error.message ?: "notification delivery failed"))
             return false
         }
         return true
+    }
+
+    private fun recordDeliveryFailure(prefs: android.content.SharedPreferences, reason: String) {
+        prefs.edit().putString(LAST_DELIVERY_ERROR_KEY, reason.take(300)).apply()
+        Log.w(TAG, reason)
+    }
+
+    /** Persist only fields required to deliver a future per-product alert; avoid storing full scan payloads. */
+    private fun notificationRecord(item: JSONObject): JSONObject {
+        val keys = listOf(
+            "listingKey", "title", "currency", "currentPriceMinor", "previousPriceMinor",
+            "referencePriceMinor", "advertisedDiscountPercent", "calculatedDiscountPercent",
+            "discountPercent", "productUrl", "url", "imageUrl", "thumbnailUrl"
+        )
+        val result = JSONObject()
+        keys.forEach { key -> if (item.has(key) && !item.isNull(key)) result.put(key, item.opt(key)) }
+        listOf("imageUrls", "images").forEach { key ->
+            val source = item.optJSONArray(key) ?: return@forEach
+            val limited = JSONArray()
+            for (index in 0 until minOf(source.length(), 3)) limited.put(source.opt(index))
+            result.put(key, limited)
+        }
+        return result
     }
 
     private fun productImageCandidates(item: JSONObject): List<String> {
@@ -167,6 +214,25 @@ internal object Trend2NewProductNotifications {
         return ProductImageSourcePolicy.prioritize(values.toList())
     }
 
+    private fun productPendingIntent(context: Context, item: JSONObject, requestCode: Int): PendingIntent {
+        val productUrl = item.optString("productUrl").ifBlank {
+            item.optString("url")
+        }.trim()
+        val listingKey = item.optString("listingKey").ifBlank { requestCode.toString() }
+        val intent = Intent(context, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_OPEN_PRODUCT_FROM_NOTIFICATION
+            data = Uri.Builder().scheme("trend2").authority("product").appendPath(listingKey).build()
+            putExtra(MainActivity.EXTRA_OPEN_PRODUCT_URL, productUrl)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     private fun notificationIdFor(listingKey: String): Int {
         val stableHash = (listingKey.ifBlank { "trend2-new-product" }).hashCode() and 0x7fffffff
         return 30_000 + (stableHash % 100_000_000)
@@ -179,22 +245,30 @@ internal object Trend2NewProductNotifications {
         content: String,
         summary: String,
         bitmap: Bitmap
-    ) = NotificationCompat.Builder(context, CHANNEL_ID)
-        .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
-        .setContentTitle("Trend2 · $title")
-        .setContentText(content)
-        .setLargeIcon(bitmap)
-        .setStyle(NotificationCompat.BigPictureStyle()
+    ): android.app.Notification {
+        val pictureStyle = NotificationCompat.BigPictureStyle()
             .bigPicture(bitmap)
             .bigLargeIcon(bitmap)
             .setBigContentTitle("Trend2 · $title")
-            .setSummaryText(summary))
-        .setContentIntent(pendingIntent)
-        .setAutoCancel(true)
-        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-        .setGroup(NOTIFICATION_GROUP)
-        .setOnlyAlertOnce(true)
-        .build()
+            .setSummaryText(summary)
+        // Android 12+ can promote the product picture into the collapsed notification
+        // instead of keeping it as the usual small right-side large icon.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            pictureStyle.showBigPictureWhenCollapsed(true)
+        }
+        return NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+            .setContentTitle("Trend2 · $title")
+            .setContentText(content)
+            .setLargeIcon(bitmap)
+            .setStyle(pictureStyle)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setGroup(NOTIFICATION_GROUP)
+            .setOnlyAlertOnce(true)
+            .build()
+    }
 
     private fun visibleDiscount(item: JSONObject): Double =
         personalProductDiscountPercent(item, item.optLong("currentPriceMinor", 0L))
@@ -238,6 +312,13 @@ internal object Trend2NewProductNotifications {
     fun clearRecentlyNotifiedListingKeys(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(RECENTLY_NOTIFIED_KEY).apply()
     }
+
+    /** Number of first-discovery alerts waiting for permission/channel availability. */
+    fun pendingCount(context: Context): Int = runCatching {
+        val raw = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(PENDING_KEY, "[]")
+        (JSONArray(raw ?: "[]")).length()
+    }.getOrDefault(0)
 
     fun clearPending(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(PENDING_KEY).apply()

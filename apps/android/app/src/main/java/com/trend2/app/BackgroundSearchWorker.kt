@@ -15,11 +15,13 @@ import android.webkit.WebViewClient
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,6 +59,17 @@ internal class BackgroundSearchWorker(
         }
         if (!BackgroundSearchScheduler.acquireRunLease(app)) return Result.success()
 
+        val leaseHeartbeatScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val leaseHeartbeat = leaseHeartbeatScope.launch {
+            while (isActive) {
+                delay(60_000L)
+                BackgroundSearchScheduler.renewRunLease(app)
+            }
+        }
+        var target = ""
+        var sessionId = ""
+        var currentLinkId = ""
+        var cycleLinkCount = 1
         return try {
             val local = LocalFirstStore(app)
             val links = withContext(Dispatchers.IO) {
@@ -67,40 +80,74 @@ internal class BackgroundSearchWorker(
                 reportStatus()
                 return Result.success()
             }
+            cycleLinkCount = links.size
             val selected = selectNextLink(links)
-            val target = selected.optString("url")
+            target = selected.optString("url")
             require(isAllowedUrl(target)) { "BACKGROUND_SEARCH_URL_NOT_ALLOWED" }
+            val linkId = selected.optString("localId")
+            currentLinkId = linkId
+            sessionId = BackgroundSearchScheduler.beginOrResumeSession(app, linkId)
+            val continuationDelay = BackgroundScanSessionPolicy.continuationDelaySeconds(
+                BackgroundSearchScheduler.intervalMinutes(app), links.size
+            )
+            val options = buildOptions(linkId, sessionId)
 
             BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_RUNNING, null)
             BackgroundSearchScheduler.recordProgress(app, JSONObject()
                 .put("type", "started").put("background", true).put("pageUrl", target)
-                .put("startedAt", System.currentTimeMillis()))
+                .put("sessionId", sessionId).put("startedAt", System.currentTimeMillis()))
+            // The periodic scan remains deferrable WorkManager work. Its persistent
+            // status notification is posted independently and is never swapped/cancelled.
             reportStatus()
 
-            val result = scanInWebView(target, buildOptions())
-            BackgroundSearchScheduler.updateResult(app, target, result)
+            val result = scanInWebView(target, options)
             val reason = result.optString("reason", "BACKGROUND_SCAN_UNKNOWN")
             val failedBatches = result.optInt("uploadFailed", 0)
             val challenge = reason == "CHALLENGE_DETECTED" || reason.contains("CAPTCHA", true) ||
                 reason == "BACKGROUND_HTTP_403" || reason == "BACKGROUND_HTTP_429"
-            val completed = reason in setOf("PAGE_END_CONFIRMED", "SCROLL_BUDGET_REACHED", "TIME_BUDGET_REACHED", "COMPLETED", "PRODUCT_DETAIL_COMPLETED")
+            val pageComplete = BackgroundScanSessionPolicy.isPageComplete(reason)
+            val partialBudget = BackgroundScanSessionPolicy.needsContinuation(reason)
 
             when {
-                challenge -> BackgroundSearchScheduler.blockAfterChallenge(app, reason)
-                failedBatches > 0 || reason == "BATCH_UPLOAD_FAILED" ->
-                    BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_FAILED, "BACKGROUND_BATCH_PERSISTENCE_FAILED")
-                completed -> {
-                    app.getSharedPreferences(BackgroundSearchScheduler.PREFS, Context.MODE_PRIVATE).edit()
-                        .putString(BackgroundSearchScheduler.KEY_BACKGROUND_LAST_LINK_ID, selected.optString("localId"))
-                        .commit()
-                    BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_COMPLETED, null)
+                challenge -> {
+                    BackgroundSearchScheduler.recordInterruptedResult(app, target, result)
+                    BackgroundSearchScheduler.blockAfterChallenge(app, reason)
+                    reportStatus()
+                    Result.success()
                 }
-                else -> BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_FAILED, reason)
-            }
-            reportStatus()
-            when {
-                challenge || (completed && failedBatches == 0) -> Result.success()
-                else -> Result.retry()
+                failedBatches > 0 || reason == "BATCH_UPLOAD_FAILED" -> {
+                    BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_FAILED, "BACKGROUND_BATCH_PERSISTENCE_FAILED")
+                    reportStatus()
+                    Result.retry()
+                }
+                pageComplete -> {
+                    BackgroundSearchScheduler.completeSession(app, linkId)
+                    val moreLinksInCycle = BackgroundSearchScheduler.recordPageComplete(
+                        app, linkId, links.map { it.optString("localId") }.filter { it.isNotBlank() }.toSet()
+                    )
+                    BackgroundSearchScheduler.updateResult(app, target, result)
+                    if (moreLinksInCycle) {
+                        BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_CONTINUING, "SAVED_LINK_CYCLE_ADVANCING")
+                        BackgroundSearchScheduler.enqueueContinuation(app, continuationDelay)
+                    } else {
+                        BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_COMPLETED, null)
+                    }
+                    reportStatus()
+                    Result.success()
+                }
+                partialBudget -> {
+                    // Save this URL's cursor, then let the next enabled URL take a bounded slice.
+                    BackgroundSearchScheduler.markSliceYielded(app, linkId)
+                    BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_CONTINUING, reason)
+                    BackgroundSearchScheduler.enqueueContinuation(app, continuationDelay)
+                    reportStatus()
+                    Result.success()
+                }
+                else -> {
+                    BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_FAILED, reason)
+                    reportStatus()
+                    Result.retry()
+                }
             }
         } catch (cancelled: CancellationException) {
             if (!BackgroundSearchScheduler.isEnabled(app)) {
@@ -108,31 +155,48 @@ internal class BackgroundSearchWorker(
                 throw cancelled
             }
             if (isStopped) {
-                BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_FAILED, "BACKGROUND_SCAN_STOPPED_BY_ANDROID")
+                if (currentLinkId.isNotBlank()) BackgroundSearchScheduler.markSliceYielded(app, currentLinkId)
+                BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_CONTINUING, "BACKGROUND_WORK_INTERRUPTED_BY_ANDROID")
+                BackgroundSearchScheduler.enqueueContinuation(
+                    app, BackgroundScanSessionPolicy.continuationDelaySeconds(BackgroundSearchScheduler.intervalMinutes(app), cycleLinkCount)
+                )
                 throw cancelled
             }
-            // A scanner watchdog timeout is retryable; an explicit WorkManager stop is not.
-            BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_FAILED, "BACKGROUND_SCAN_TIMEOUT")
-            reportStatus()
-            Result.retry()
+            if (currentLinkId.isNotBlank()) BackgroundSearchScheduler.markSliceYielded(app, currentLinkId)
+            BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_CONTINUING, "BACKGROUND_SCAN_WATCHDOG")
+            BackgroundSearchScheduler.enqueueContinuation(
+                app, BackgroundScanSessionPolicy.continuationDelaySeconds(BackgroundSearchScheduler.intervalMinutes(app), cycleLinkCount)
+            )
+            Result.success()
         } catch (error: Exception) {
             val message = (error.message ?: error.javaClass.simpleName).take(400)
-            val protected = message.contains("403") || message.contains("429") || message.contains("CAPTCHA", true) || message.contains("CHALLENGE", true)
+            val protected = message.contains("403") || message.contains("429") ||
+                message.contains("CAPTCHA", true) || message.contains("CHALLENGE", true)
             if (protected) BackgroundSearchScheduler.blockAfterChallenge(app, message)
             else BackgroundSearchScheduler.updateState(app, BackgroundSearchScheduler.STATE_FAILED, message)
             reportStatus()
             if (protected || message.contains("401") || message.contains("BACKGROUND_SEARCH_URL_NOT_ALLOWED")) Result.success()
             else Result.retry()
         } finally {
+            leaseHeartbeat.cancel()
+            leaseHeartbeatScope.cancel()
             BackgroundSearchScheduler.releaseRunLease(app)
         }
     }
 
     private fun selectNextLink(links: List<JSONObject>): JSONObject {
+        require(links.isNotEmpty()) { "NO_ENABLED_TRENDYOL_SEARCH_LINKS" }
         val prefs = app.getSharedPreferences(BackgroundSearchScheduler.PREFS, Context.MODE_PRIVATE)
         val previousId = prefs.getString(BackgroundSearchScheduler.KEY_BACKGROUND_LAST_LINK_ID, "").orEmpty()
-        val previous = links.indexOfFirst { it.optString("localId") == previousId }
-        return JSONObject(links[if (previous < 0) 0 else (previous + 1) % links.size].toString())
+        val ids = links.map { it.optString("localId") }
+        val completed = BackgroundSearchScheduler.completedLinksInCycle(app, ids.filter { it.isNotBlank() }.toSet())
+        var index = BackgroundScanSessionPolicy.nextLinkIndex(ids, previousId, completed)
+        if (index < 0) {
+            // Preferences can outlive link deletion. Start a clean pass for current links.
+            prefs.edit().remove(BackgroundSearchScheduler.KEY_CYCLE_COMPLETED_LINK_IDS).commit()
+            index = BackgroundScanSessionPolicy.nextLinkIndex(ids, previousId)
+        }
+        return JSONObject(links[index.coerceAtLeast(0)].toString())
     }
 
     private fun isAllowedUrl(raw: String): Boolean = runCatching {
@@ -141,7 +205,12 @@ internal class BackgroundSearchWorker(
             uri.userInfo == null && uri.fragment == null
     }.getOrDefault(false)
 
-    private fun buildOptions(): JSONObject {
+    private fun isTrendyolOwnedHost(rawUrl: String): Boolean = runCatching {
+        val host = URI(rawUrl).host?.lowercase().orEmpty()
+        host == "trendyol.com" || host.endsWith(".trendyol.com")
+    }.getOrDefault(false)
+
+    private fun buildOptions(linkId: String, sessionId: String): JSONObject {
         val raw = app.getSharedPreferences("trend2_store_settings", Context.MODE_PRIVATE)
             .getString("trendyol.settings", null)
         val settings = runCatching {
@@ -165,9 +234,12 @@ internal class BackgroundSearchWorker(
         return JSONObject()
             .put("backgroundMode", true)
             .put("backgroundIntervalMinutes", BackgroundSearchScheduler.intervalMinutes(app))
-            .put("speedLevel", settings.optInt("speedLevel", 6).coerceIn(1, 10))
-            .put("maxScrollSteps", 120)
-            .put("maxDurationMs", 150_000)
+            .put("speedLevel", settings.optInt("speedLevel", BackgroundScanSessionPolicy.MAX_BACKGROUND_SPEED_LEVEL)
+                .coerceIn(1, BackgroundScanSessionPolicy.MAX_BACKGROUND_SPEED_LEVEL))
+            .put("maxScrollSteps", BackgroundScanSessionPolicy.MAX_BACKGROUND_SLICE_SCROLL_STEPS)
+            .put("maxDurationMs", BackgroundScanSessionPolicy.MAX_BACKGROUND_SLICE_DURATION_MS)
+            .put("checkpointKey", linkId)
+            .put("sessionId", sessionId)
             .put("initialContentGraceMs", 18_000)
             .put("minimumDiscountPercent", threshold)
             .put("applyDiscountThreshold", settings.optString("monitorMode", "advertised_discount") == "advertised_discount")
@@ -196,7 +268,11 @@ internal class BackgroundSearchWorker(
                             val stored = LocalFirstStore(app).enqueueScanBatch(raw)
                             Trend2NewProductNotifications.notifyDiscovered(app, stored.optJSONArray("newProducts"))
                             ScanOutboxScheduler.enqueueNow(app)
+                            val newCount = stored.optJSONArray("newProducts")?.length() ?: 0
                             JSONObject().put("ok", true).put("stored", stored.optInt("stored"))
+                                .put("qualified", payload.optJSONArray("items")?.length() ?: 0)
+                                .put("newlyDiscovered", newCount)
+                                .put("enqueued", newCount)
                                 .put("serverStored", 0).put("queuedLocal", true)
                         } catch (error: Exception) {
                             JSONObject().put("ok", false).put("error", error.message ?: "BACKGROUND_BATCH_SAVE_FAILED")
@@ -278,8 +354,15 @@ internal class BackgroundSearchWorker(
                         }
                         override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, response: android.webkit.WebResourceResponse?) {
                             super.onReceivedHttpError(view, request, response)
-                            if (request?.isForMainFrame == true && !done.isCompleted) {
-                                done.complete(JSONObject().put("reason", "BACKGROUND_HTTP_${response?.statusCode ?: 0}"))
+                            val statusCode = response?.statusCode ?: 0
+                            val mainFrame = request?.isForMainFrame == true
+                            // Ignore unrelated CDN failures, but stop on 403/429 from Trendyol-owned APIs.
+                            val protectedTrendyolResource = statusCode in setOf(403, 429) &&
+                                isTrendyolOwnedHost(request?.url?.toString().orEmpty())
+                            if (!done.isCompleted && (mainFrame || protectedTrendyolResource)) {
+                                done.complete(JSONObject().put("reason", "BACKGROUND_HTTP_$statusCode")
+                                    .put("resourceHost", request?.url?.host.orEmpty())
+                                    .put("mainFrame", mainFrame))
                             }
                         }
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -300,7 +383,7 @@ internal class BackgroundSearchWorker(
                 }
             }
             if (!accepted) done.complete(JSONObject().put("reason", "BACKGROUND_MAIN_THREAD_UNAVAILABLE"))
-            return withTimeout(180_000L) { done.await() }
+            return withTimeout(540_000L) { done.await() }
         } finally {
             bridgeScope.cancel()
             withContext(NonCancellable + Dispatchers.Main.immediate) {
@@ -337,7 +420,7 @@ private class BackgroundSearchJavascriptBridge(
     private val onEvent: (String) -> Unit
 ) {
     @android.webkit.JavascriptInterface
-    fun onBatch(payload: String): Boolean = if (payload.length > 32 * 1024) false
+    fun onBatch(payload: String): Boolean = if (payload.length > 72 * 1024) false
         else runCatching { onBatch.invoke(payload) }.getOrDefault(false)
 
     @android.webkit.JavascriptInterface

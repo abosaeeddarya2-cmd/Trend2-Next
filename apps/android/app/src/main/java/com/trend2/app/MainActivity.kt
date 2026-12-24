@@ -54,6 +54,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -80,6 +81,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -109,7 +111,7 @@ private class Trend2NativeScannerBridge(
 ) {
     @JavascriptInterface
     fun onBatch(payload: String): Boolean {
-        if (payload.length > 32 * 1024) return false
+        if (payload.length > 72 * 1024) return false
         return try { onBatch.invoke(payload) } catch (_: Exception) { false }
     }
     @JavascriptInterface
@@ -371,9 +373,12 @@ private fun normalizeDiscountPercent(raw: Double): Double {
 
 class MainActivity : ComponentActivity() {
     private var savedLinksScanRequest by mutableIntStateOf(0)
+    private var notificationProductUrl by mutableStateOf<String?>(null)
+    private var notificationProductRequestId by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Trend2LauncherIcons.ensureDefault(this)
         ScanOutboxScheduler.ensurePeriodic(this)
         ScanOutboxScheduler.ensureNotificationChecks(this)
         BackgroundSearchScheduler.ensureCommandPolling(this)
@@ -386,11 +391,16 @@ class MainActivity : ComponentActivity() {
         }
         Trend2HomeActions.publishSavedLinksShortcut(this)
         if (intent?.action == Trend2HomeActions.ACTION_START_SAVED_LINK_SCAN) savedLinksScanRequest += 1
+        consumeProductNotificationIntent(intent)
         setContent {
             val baseDensity = LocalDensity.current
             val compactDensity = Density(baseDensity.density, fontScale = (baseDensity.fontScale * 0.92f).coerceAtLeast(0.85f))
             CompositionLocalProvider(LocalDensity provides compactDensity) {
-                Trend2Browser(startSavedLinksRequest = savedLinksScanRequest)
+                Trend2Browser(
+                    startSavedLinksRequest = savedLinksScanRequest,
+                    notificationProductUrl = notificationProductUrl,
+                    notificationProductRequestId = notificationProductRequestId
+                )
             }
         }
     }
@@ -399,13 +409,42 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == Trend2HomeActions.ACTION_START_SAVED_LINK_SCAN) savedLinksScanRequest += 1
+        consumeProductNotificationIntent(intent)
+    }
+
+    private fun consumeProductNotificationIntent(source: Intent?) {
+        if (source?.action != ACTION_OPEN_PRODUCT_FROM_NOTIFICATION) return
+        val rawUrl = source.getStringExtra(EXTRA_OPEN_PRODUCT_URL).orEmpty()
+        val allowedOrigins = runCatching {
+            val root = org.json.JSONObject(assets.open("store-catalog.json").bufferedReader().use { it.readText() })
+            val stores = root.optJSONArray("stores") ?: org.json.JSONArray()
+            buildList {
+                for (index in 0 until stores.length()) {
+                    val origins = stores.optJSONObject(index)?.optJSONArray("origins") ?: continue
+                    for (originIndex in 0 until origins.length()) {
+                        origins.optString(originIndex).takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+        val safeUrl = resolveNotificationProductUrl(rawUrl, allowedOrigins)
+        if (safeUrl != null) {
+            notificationProductUrl = safeUrl
+            notificationProductRequestId += 1
+        }
+        source.removeExtra(EXTRA_OPEN_PRODUCT_URL)
+    }
+
+    companion object {
+        const val ACTION_OPEN_PRODUCT_FROM_NOTIFICATION = "com.trend2.app.action.OPEN_PRODUCT_FROM_NOTIFICATION"
+        const val EXTRA_OPEN_PRODUCT_URL = "com.trend2.app.extra.NOTIFICATION_PRODUCT_URL"
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Trend2Browser(startSavedLinksRequest: Int) {
+private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: String?, notificationProductRequestId: Int) {
     val context = LocalContext.current
     val notificationPrefs = remember(context) { context.getSharedPreferences("trend2_notification_state", Context.MODE_PRIVATE) }
     var backgroundIntervalMinutes by remember(context) { mutableIntStateOf(BackgroundSearchScheduler.intervalMinutes(context)) }
@@ -438,6 +477,16 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var currentUrl by remember { mutableStateOf(address) }
     var loading by remember { mutableStateOf(false) }
     var navigationError by remember { mutableStateOf("") }
+
+    LaunchedEffect(notificationProductRequestId, webView) {
+        if (notificationProductRequestId <= 0) return@LaunchedEffect
+        val target = notificationProductUrl ?: return@LaunchedEffect
+        address = target
+        currentUrl = target
+        pageTitle = "فتح المنتج من الإشعار…"
+        navigationError = ""
+        webView?.post { webView?.loadUrl(target) }
+    }
     val panelPrefs = remember(context) { context.getSharedPreferences("trend2_panel_state", 0) }
     var expanded by remember { mutableStateOf(panelPrefs.getBoolean("expanded", true)) }
     var showSettings by remember { mutableStateOf(false) }
@@ -459,6 +508,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var devicePreferencesRevision by remember { mutableIntStateOf(0) }
     var devicePreferencesMessage by remember { mutableStateOf("إعدادات هذا الجهاز محفوظة محليًا حتى تتم مزامنتها.") }
     var selectedPanelTab by remember { mutableStateOf(panelPrefs.getString("activeTab", "control") ?: "control") }
+    var selectedLauncherIconId by remember(context) { mutableStateOf(Trend2LauncherIcons.selectedId(context)) }
+    var launcherIconMessage by remember { mutableStateOf("اختر أيقونة التطبيق التي تريد ظهورها في الشاشة الرئيسية.") }
     var bulkLinkUrls by remember { mutableStateOf("") }
     var bulkLinkLabels by remember { mutableStateOf("") }
     var linksMessage by remember { mutableStateOf("اختر المتجر ثم أضف روابط البحث، رابطًا في كل سطر.") }
@@ -517,30 +568,49 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
     var productLibraryNextCursor by remember { mutableStateOf<String?>(null) }
     var productLibraryLocalOffset by remember { mutableIntStateOf(100) }
     var productLibraryHasMoreLocal by remember { mutableStateOf(false) }
-    fun beginNewProductScanEpoch() {
-        val startedAt = System.currentTimeMillis()
-        productLibraryNewSinceMillis = startedAt
-        context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
-            .edit().putLong("new_since_millis", startedAt).apply()
-        productLibraryNextCursor = null
-        // A new scan epoch invalidates cached list snapshots, especially the strict New list.
-        personalProductModeCache.clear()
-        if (personalProductsMode == "new") {
-            remoteListings = emptyList()
-            productLibraryNextCursor = null
-            productLibraryLocalOffset = 0
-            productLibraryHasMoreLocal = false
-            productLibraryMessage = "بدأ فحص جديد؛ ستظهر هنا المنتجات المكتشفة خلال هذا الفحص فقط، إضافة إلى انخفاض السعر المتكرر المؤكد."
-        }
-    }
     fun ensureNewProductEpoch(): Long {
-        productLibraryNewSinceMillis.takeIf { it > 0L }?.let { return it }
         val preferences = context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
         val persistedEpoch = preferences.getLong("new_since_millis", 0L)
-        val resolvedEpoch = resolveNewProductEpoch(productLibraryNewSinceMillis, persistedEpoch, System.currentTimeMillis())
+        val schemaVersion = preferences.getInt("new_window_schema_version", 0)
+        val resolvedEpoch = resolveNewProductWindowEpoch(
+            productLibraryNewSinceMillis, persistedEpoch, schemaVersion, System.currentTimeMillis()
+        )
         productLibraryNewSinceMillis = resolvedEpoch
-        if (persistedEpoch != resolvedEpoch) preferences.edit().putLong("new_since_millis", resolvedEpoch).apply()
+        if (schemaVersion < NEW_PRODUCT_WINDOW_SCHEMA_VERSION || persistedEpoch != resolvedEpoch) {
+            check(preferences.edit()
+                .putLong("new_since_millis", resolvedEpoch)
+                .putInt("new_window_schema_version", NEW_PRODUCT_WINDOW_SCHEMA_VERSION)
+                .commit()) { "NEW_PRODUCTS_WINDOW_MIGRATION_SAVE_FAILED" }
+            // The old cache was limited to the previous per-search epoch. Rebuild it from
+            // active Room/server rows using the migrated all-history cutoff.
+            personalProductModeCache.remove("new")
+        }
         return resolvedEpoch
+    }
+
+    /** A search never clears the New list; it only ensures the user's current window exists. */
+    fun beginNewProductScanEpoch() {
+        ensureNewProductEpoch()
+    }
+
+    /** Move the New-list cutoff only after the user explicitly presses a refresh button. */
+    fun advanceNewProductEpochForUserRefresh(): Long {
+        val currentEpoch = ensureNewProductEpoch()
+        val nextEpoch = maxOf(System.currentTimeMillis(), currentEpoch + 1L)
+        val preferences = context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
+        check(preferences.edit()
+            .putLong("new_since_millis", nextEpoch)
+            .putInt("new_window_schema_version", NEW_PRODUCT_WINDOW_SCHEMA_VERSION)
+            .commit()) { "NEW_PRODUCTS_REFRESH_WINDOW_SAVE_FAILED" }
+        productLibraryNewSinceMillis = nextEpoch
+        personalProductModeCache.remove("new")
+        productLibraryNextCursor = null
+        productLibraryLocalOffset = 0
+        productLibraryHasMoreLocal = false
+        remoteListings = emptyList()
+        filteredPersonalListings = emptyList()
+        displayedPersonalListingsCount = 0
+        return nextEpoch
     }
     var dashboardSummary by remember { mutableStateOf<JSONObject?>(null) }
     var serverEvents by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -596,7 +666,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         // Show a previously loaded list immediately. Switching tabs should not trigger
         // another network round-trip or flash the "updating results" state.
         val cached = personalProductModeCache[mode]
-        if (cached != null) {
+        // "New" is a live window spanning every search since the user's last refresh.
+        // Always rebuild it from all Room/server pages when entering the tab; a stale
+        // per-mode cache may predate scans performed while another tab was selected.
+        if (cached != null && mode != "new") {
             remoteListings = cached
             productLibraryMessage = "عرض النتائج المحفوظة لقائمة $label. استخدم زر التحديث عند الحاجة لجلب أحدث البيانات."
             return
@@ -635,7 +708,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             productLibraryBusy = true
             try {
                 val cacheMode = personalProductsMode
-                val cutoffMillis = if (cacheMode == "new") ensureNewProductEpoch() else 0L
+                // Refreshing the New list is the user's explicit action to clear its
+                // previous window. Ordinary scan starts never move this cutoff.
+                val cutoffMillis = if (cacheMode == "new") advanceNewProductEpochForUserRefresh() else 0L
                 val refreshed = loadAllStorePersonalListings(
                     context, stores, cacheMode, cutoffMillis, serverBase, deviceToken
                 )
@@ -649,7 +724,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                     refreshTrend2ProductsWidget(context)
                 }
                 productLibraryMessage = if (cacheMode == "new" && refreshed.isEmpty()) {
-                    "لم يُعثر على منتجات جديدة في هذا الفحص."
+                    "تمت إزالة المنتجات السابقة؛ ستظهر هنا المنتجات التي تُكتشف بعد هذا التحديث."
+                } else if (cacheMode == "new") {
+                    "تم بدء نافذة جديدة؛ هذه المنتجات اكتُشفت بعد آخر تحديث للقائمة."
                 } else {
                     "تم تحديث النتائج المحلية والخادم."
                 }
@@ -669,12 +746,11 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
         productLibraryLocalOffset = 0
         productLibraryHasMoreLocal = false
         remoteListings = emptyList()
-        productLibraryMessage = "جارٍ تحديث قائمة الجديدة من آخر بحث…"
+        productLibraryMessage = "جارٍ تصفير الاكتشافات السابقة وبدء نافذة جديدة…"
         scope.launch {
             productLibraryBusy = true
             try {
-                val cutoffMillis = productLibraryNewSinceMillis.takeIf { it > 0L } ?: ensureNewProductEpoch()
-                productLibraryNewSinceMillis = cutoffMillis
+                val cutoffMillis = advanceNewProductEpochForUserRefresh()
                 val refreshed = loadAllStorePersonalListings(
                     context, stores, "new", cutoffMillis, serverBase, deviceToken
                 )
@@ -685,13 +761,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                 personalProductModeCache["new"] = refreshed
                 productLibraryMessage = when {
                     refreshed.isEmpty() && deviceToken.isNullOrBlank() ->
-                        "لا توجد اكتشافات جديدة محلية منذ آخر بحث."
+                        "تم مسح الاكتشافات السابقة؛ ستظهر المنتجات الجديدة بعد عمليات البحث القادمة."
                     refreshed.isEmpty() ->
-                        "لا توجد منتجات جديدة في آخر بحث؛ بقيت المنتجات القديمة في النشطة."
+                        "لا توجد اكتشافات بعد هذا التحديث؛ ستتجمع نتائج عمليات البحث التالية هنا."
                     deviceToken.isNullOrBlank() ->
-                        "تم تحديث قائمة الجديدة من نتائج الهاتف المحلية."
+                        "بدأت نافذة الجديدة من نتائج الهاتف المحلية."
                     else ->
-                        "تم تحديث قائمة الجديدة من آخر بحث."
+                        "بدأت نافذة جديدة؛ ستظهر فيها اكتشافات جميع عمليات البحث القادمة."
                 }
             } catch (error: Exception) {
                 productLibraryMessage = "تعذر تحديث قائمة الجديدة: " + (error.message ?: "خطأ")
@@ -1003,8 +1079,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             scannerMessage = "ملف محرك هذا المتجر غير موجود في النسخة الحالية."
             return
         }
-        // Keep one shared "last search" cutoff across retailers; do not reset it when
-        // a saved-link cycle advances from one store to another.
+        // Keep the user's New-list refresh window stable across retailers and scan cycles.
+        // Only an explicit New-list refresh advances its persisted cutoff.
         ensureNewProductEpoch()
         val options = JSONObject().put("maxScrollSteps", 120).put("maxDurationMs", 600000).put("initialContentGraceMs", 15000)
         val safeOptions = JSONObject.quote(options.toString())
@@ -1167,7 +1243,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
             return
         }
         val options=JSONObject().put("speedLevel",settings.optInt("speedLevel",5).coerceIn(1,10))
-            .put("maxScrollSteps",200).put("maxDurationMs",600000).put("initialContentGraceMs",18000)
+            .put("maxScrollSteps",2500).put("maxDurationMs",720000).put("initialContentGraceMs",18000)
             .put("minimumDiscountPercent",normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
             .put("applyDiscountThreshold",settings.optString("monitorMode","advertised_discount") == "advertised_discount")
         val safe=JSONObject.quote(options.toString())
@@ -1207,19 +1283,23 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             batchId = batch.optString("batchId", "")
                             val currentHost = try { URI(webView?.url ?: "").host?.lowercase() } catch (_: Exception) { null }
                             if (!scannerBusy || selectedStoreId != "trendyol" ||
+                                (!BackgroundSearchScheduler.isManualScanLeaseActive(context) &&
+                                    !BackgroundSearchScheduler.acquireManualScanLease(context)) ||
                                 currentHost !in setOf("www.trendyol.com", "trendyol.com")) {
                                 error("SCANNER_CONTEXT_CHANGED_OR_UNSUPPORTED_STORE")
                             }
                             // Commit to the local outbox first. A scan batch is only acknowledged
                             // after this durable local write succeeds, even when the server is offline.
                             val local = withContext(Dispatchers.IO) { localFirstStore.enqueueScanBatch(rawPayload) }
+                            val newDiscoveryRows = local.optJSONArray("newProducts")?.let { products ->
+                                (0 until products.length()).mapNotNull { products.optJSONObject(it) }
+                            }.orEmpty()
                             // Notify once, immediately after the first durable local insertion of each product.
                             Trend2NewProductNotifications.notifyDiscovered(context, local.optJSONArray("newProducts"))
                             if (selectedPanelTab == "offers" && personalProductsMode == "new" && productLibraryNewSinceMillis > 0L) {
                                 val cutoff = productLibraryNewSinceMillis
-                                val localRows = withContext(Dispatchers.IO) {
-                                    loadLocalPendingListings(context, "trendyol", 0)
-                                }
+                                // Merge the full just-persisted batch, not only the first 100 Room rows.
+                                val localRows = newDiscoveryRows
                                 val cachedNewRows = withContext(Dispatchers.IO) {
                                     loadPersonalProductsCache(context, "trendyol", "new")
                                 }
@@ -1240,7 +1320,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                             savePersonalWidgetSnapshot(context, mergeLocalPendingListings(activeCacheForWidget, localProductsForWidget))
                             runCatching { refreshTrend2ProductsWidget(context) }
                             val storedLocal = local.optInt("stored", 0)
+                            val newProductsCount = local.optJSONArray("newProducts")?.length() ?: 0
                             acknowledgement = JSONObject().put("ok", true).put("stored", storedLocal)
+                                .put("qualified", batch.optJSONArray("items")?.length() ?: 0)
+                                .put("newlyDiscovered", newProductsCount).put("enqueued", newProductsCount)
                                 .put("serverStored", 0).put("queuedLocal", true)
                                 .put("pendingBatches", local.optInt("pendingBatches"))
                             if (!serverBase.isBlank() && !deviceToken.isNullOrBlank()) {
@@ -1272,9 +1355,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                 fetchPersonalListingsPage(serverBase, deviceToken!!, "trendyol", "active", false,
                                                     discoveredAfter = discoveredAfter)
                                             }
-                                            val localNewRows = withContext(Dispatchers.IO) {
-                                                loadLocalPendingListings(context, "trendyol", 0)
-                                            }
+                                            val localNewRows = newDiscoveryRows
                                             val cachedNewRows = withContext(Dispatchers.IO) {
                                                 loadPersonalProductsCache(context, "trendyol", "new")
                                             }
@@ -1338,11 +1419,44 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                         recordScannerDiagnostic(event)
                         when (event.optString("type")) {
                             "started" -> {
+                                // The first batch can reach this bridge before the queued
+                                // "started" event coroutine acquires the lease. Reuse a lease
+                                // acquired by onBatch instead of treating it as a competing scan.
+                                if (BackgroundSearchScheduler.isManualScanLeaseActive(context) ||
+                                    BackgroundSearchScheduler.acquireManualScanLease(context)) {
+                                    BackgroundSearchScheduler.recordManualProgress(context, event)
+                                } else {
+                                    scannerBusy = false
+                                    scannerMessage = "هناك جلسة فحص أخرى تعمل؛ لن يبدأ فحص يدوي متداخل."
+                                    recordBrowserEvent(scannerMessage)
+                                    webView?.post {
+                                        webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('BACKGROUND_SCAN_ACTIVE')", null)
+                                    }
+                                }
+                            }
+                            "progress", "paused", "resumed", "batch-saved", "upload-error" -> {
+                                BackgroundSearchScheduler.recordManualProgress(context, event)
+                                if (BackgroundSearchScheduler.consumeManualStopRequest(context)) {
+                                    webView?.post {
+                                        webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('NOTIFICATION_STOP')", null)
+                                    }
+                                }
+                            }
+                            "finished" ->
+                                BackgroundSearchScheduler.finishManualScan(context, event.optString("pageUrl", currentUrl), event)
+                        }
+                        when (event.optString("type")) {
+                            "started" -> {
                                 autoScanStartInFlight = false
                                 autoScanGeneration += 1
-                                scannerBusy=true; scannerPaused=false; scannerSessionId=event.optString("sessionId")
-                                scannerMessage="بدأ فحص صفحة Trendyol الظاهرة؛ قراءة المنتجات ونسب الخصم جارية."
-                                postDeviceScanStatus("running",event)
+                                if (BackgroundSearchScheduler.isManualScanLeaseActive(context)) {
+                                    scannerBusy=true; scannerPaused=false; scannerSessionId=event.optString("sessionId")
+                                    scannerMessage="بدأ فحص صفحة Trendyol الظاهرة؛ قراءة المنتجات ونسب الخصم جارية."
+                                    postDeviceScanStatus("running",event)
+                                } else {
+                                    scannerBusy = false
+                                    scannerMessage = "توقف الفحص المرئي لأن جلسة أخرى تملك محرك البحث."
+                                }
                             }
                             "paused" -> {
                                 scannerPaused = true
@@ -1910,6 +2024,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 if (scannerBusy) {
                                     view?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('PAGE_NAVIGATED'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
                                     scannerBusy = false
+                                    BackgroundSearchScheduler.releaseManualScanLease(context)
                                     autoStartLocalEngineAfterNavigation = false
                                     autoAdvanceLocalEngineCycle = false
                                     scannerMessage = "توقف الفحص بسبب الانتقال إلى صفحة أخرى."
@@ -1942,7 +2057,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                             val profile = stores.firstOrNull { it.id == "trendyol" }
                                             val settings = runCatching { JSONObject(profile?.settingsJson ?: "{}") }.getOrDefault(JSONObject())
                                             val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
-                                                .put("maxScrollSteps", 200).put("maxDurationMs", 600000).put("initialContentGraceMs", 18000)
+                                                .put("maxScrollSteps", 2500).put("maxDurationMs", 720000).put("initialContentGraceMs", 18000)
                                                 .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
                                                 .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
                                             val safeOptions = JSONObject.quote(options.toString())
@@ -2170,7 +2285,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                                             scannerMessage = "جارٍ تهيئة ماسح Trendyol والتحقق من جاهزية الصفحة…"
                                                             armAutoScanWatchdog()
                                                             val options = JSONObject().put("speedLevel", settings.optInt("speedLevel", 5).coerceIn(1,10))
-                                                                .put("maxScrollSteps", 200).put("maxDurationMs", 600000).put("initialContentGraceMs", 18000)
+                                                                .put("maxScrollSteps", 2500).put("maxDurationMs", 720000).put("initialContentGraceMs", 18000)
                                                                 .put("minimumDiscountPercent", normalizeDiscountPercent(settings.optDouble("minimumDiscountPercent",70.0)))
                                                                 .put("applyDiscountThreshold", settings.optString("monitorMode","advertised_discount") == "advertised_discount")
                                                             val safeOptions = JSONObject.quote(options.toString())
@@ -2212,6 +2327,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         OutlinedButton(onClick = {
                                             webView?.evaluateJavascript("window.Trend2TrendyolScanner && window.Trend2TrendyolScanner.stop('USER_STOP'); window.Trend2StoreEngine && window.Trend2StoreEngine.stop()", null)
                                             if (linkCursorBusy && autoAdvanceLocalEngineCycle) webView?.stopLoading()
+                                            BackgroundSearchScheduler.releaseManualScanLease(context)
                                             scannerBusy = false; scannerPaused=false
                                             autoStartLocalEngineAfterNavigation = false
                                             autoAdvanceLocalEngineCycle = false
@@ -2644,7 +2760,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     if (displayedPersonalListingsCount == 0) {
                                         when (personalProductsMode) {
                                             "archived" -> "لا توجد منتجات مؤرشفة."
-                                            "new" -> "لا توجد منتجات جديدة في هذا الفحص. المنتجات النشطة تظهر في قائمة «النشطة» ولا تُعرض هنا."
+                                            "new" -> "لا توجد اكتشافات منذ آخر تحديث للقائمة. ستتجمع هنا نتائج جميع عمليات البحث القادمة حتى تضغط تحديثًا جديدًا."
                                             else -> "لا توجد منتجات في هذه القائمة بعد."
                                         }
                                     } else {
@@ -3150,6 +3266,71 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                 }
                             }
                             "more" -> {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF182A42))
+                                ) {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Text("أيقونة التطبيق", color = Color.White, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "اختر الأيقونة التي تريد ظهورها في الشاشة الرئيسية. تبقى أيقونة واحدة فقط مفعّلة.",
+                                            color = Muted,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Trend2LauncherIcons.options.forEach { option ->
+                                            val selected = selectedLauncherIconId == option.id
+                                            Row(
+                                                Modifier.fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (selected) Color(0xFF263D59) else Color(0xFF101D30))
+                                                    .clickable {
+                                                        val applied = Trend2LauncherIcons.apply(context, option.id)
+                                                        if (applied) {
+                                                            selectedLauncherIconId = option.id
+                                                            launcherIconMessage = "تم اختيار أيقونة: ${option.label}. قد يحتاج مشغّل الهاتف لحظات لتحديثها."
+                                                        } else {
+                                                            launcherIconMessage = "تعذر تغيير الأيقونة؛ بقي الاختيار السابق."
+                                                            selectedLauncherIconId = Trend2LauncherIcons.selectedId(context)
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 7.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Image(
+                                                    painter = painterResource(option.previewResource),
+                                                    contentDescription = option.label,
+                                                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
+                                                    contentScale = ContentScale.Crop
+                                                )
+                                                Column(
+                                                    Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(option.label, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                                                    Text(option.description, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                                }
+                                                RadioButton(
+                                                    selected = selected,
+                                                    onClick = {
+                                                        val applied = Trend2LauncherIcons.apply(context, option.id)
+                                                        if (applied) {
+                                                            selectedLauncherIconId = option.id
+                                                            launcherIconMessage = "تم اختيار أيقونة: ${option.label}. قد يحتاج مشغّل الهاتف لحظات لتحديثها."
+                                                        } else {
+                                                            launcherIconMessage = "تعذر تغيير الأيقونة؛ بقي الاختيار السابق."
+                                                            selectedLauncherIconId = Trend2LauncherIcons.selectedId(context)
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        Text(launcherIconMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
                                 Text("مظهر لوحة التحكم", color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("حجم الخط والأزرار والقوائم", color = Muted, style = MaterialTheme.typography.bodySmall)
                                 Slider(value = panelUiScalePercent, onValueChange = { panelUiScalePercent = it }, valueRange = 65f..100f, steps = 6)
@@ -3202,6 +3383,10 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 }
+                                OutlinedButton(
+                                    onClick = { notificationPermissionMessage = BackgroundSearchStatusNotification.diagnostics(context) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("تشخيص حالة إشعارات الهاتف") }
                                 Text(notificationPermissionMessage, color = Muted, style = MaterialTheme.typography.labelSmall)
                                 Text("صحة التخزين والمزامنة", color = Color.White, fontWeight = FontWeight.Bold)
                                 OutlinedButton(
@@ -3631,7 +3816,9 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     shape = RoundedCornerShape(7.dp)
                                 ) {
                                     Text(
-                                        if (productLibraryBusy) "جارٍ التحديث…" else "⟳ تحديث المحلي / الخادم",
+                                        if (productLibraryBusy) "جارٍ التحديث…"
+                                        else if (personalProductsMode == "new") "⟳ مسح القديمة / تحديث الجديدة"
+                                        else "⟳ تحديث المحلي / الخادم",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
                                     )
@@ -3648,7 +3835,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int) {
                                     shape = RoundedCornerShape(7.dp)
                                 ) {
                                     Text(
-                                        "↻ تحديث الجديدة من آخر بحث",
+                                        "↻ تصفير القديمة / تحديث الجديدة",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
                                     )
