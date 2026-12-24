@@ -150,11 +150,35 @@ test('visible CAPTCHA challenge elements are rejected before scanning starts',()
  assert.equal(started.ok,false);
  assert.equal(started.error,'CHALLENGE_DETECTED');
 });
+test('continues scanning newly appended infinite-scroll products instead of ending after the first loaded batch',async()=>{
+ const root=new N('body');
+ for(let i=0;i<225;i++)root.append(card(String(700000000+i),true,80,49900,249900));
+ let appended=false;
+ const e=env(root,()=>{
+   if(appended)return;
+   appended=true;
+   for(let i=225;i<500;i++)root.append(card(String(700000000+i),true,80,49900,249900));
+ });
+ assert.equal(e.window.Trend2TrendyolScanner.start({
+   backgroundMode:true,speedLevel:10,maxScrollSteps:2,maxDurationMs:10000,
+   minimumDiscountPercent:70,applyDiscountThreshold:true
+ }).ok,true);
+ const result=await done(e);
+ const items=e.batches.flatMap(batch=>batch.items);
+ assert.equal(appended,true);
+ assert.equal(result.reason,'SCROLL_BUDGET_REACHED');
+ assert.equal(result.scanned,500);
+ assert.equal(result.extracted,500);
+ assert.equal(result.stored,500);
+ assert.equal(items.length,500);
+ assert.equal(new Set(items.map(item=>item.listingId)).size,500);
+});
+
 test('background scanning waits longer than the visible manual WebView before confirming page end',()=>{
  const e=env(new N('body'));
  const quiet=e.window.Trend2TrendyolScanner.pageEndQuietWindowForTest;
  assert.equal(quiet({backgroundMode:false}),9000);
- assert.equal(quiet({backgroundMode:true}),30000);
+ assert.equal(quiet({backgroundMode:true}),45000);
 });
 test('reads Trendyol discount badges from 1 through 100 percent',()=>{
  const root=new N('body');const e=env(root);const parse=e.window.Trend2TrendyolScanner.parseDiscountBadgeForTest;
