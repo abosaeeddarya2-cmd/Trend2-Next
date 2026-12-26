@@ -10,14 +10,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+internal object WebViewCacheMaintenancePolicy {
+    const val CLEANUP_THRESHOLD_BYTES = 128L * 1024L * 1024L
+    const val CLEANUP_COOLDOWN_MS = 12L * 60L * 60L * 1000L
+
+    fun shouldClear(cacheBytes: Long, lastCleanupAt: Long, nowMs: Long): Boolean {
+        if (cacheBytes < CLEANUP_THRESHOLD_BYTES) return false
+        if (lastCleanupAt <= 0L) return true
+        return nowMs >= lastCleanupAt && nowMs - lastCleanupAt >= CLEANUP_COOLDOWN_MS
+    }
+}
+
 /** Measures and trims only Chromium HTTP/code/GPU caches, never cookies or web storage. */
 internal object WebViewCacheMaintenance {
     private const val PREFS = "trend2_webview_cache_maintenance"
     private const val KEY_LAST_CLEANUP_AT = "last_cleanup_at"
     private const val KEY_LAST_BYTES_BEFORE = "last_bytes_before"
     private const val KEY_LAST_BYTES_AFTER = "last_bytes_after"
-    private const val CLEANUP_THRESHOLD_BYTES = 128L * 1024L * 1024L
-    private const val CLEANUP_COOLDOWN_MS = 12L * 60L * 60L * 1000L
     private const val LOG_TAG = "Trend2Cache"
 
     private val cacheDirectoryNames = setOf("Cache", "Code Cache", "GPUCache", "GrShaderCache")
@@ -58,9 +67,8 @@ internal object WebViewCacheMaintenance {
         val app = context.applicationContext
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             val before = webViewDiskCacheBytes(app)
-            if (before < CLEANUP_THRESHOLD_BYTES) return@launch
             val now = System.currentTimeMillis()
-            if (now - lastCleanupAt(app) < CLEANUP_COOLDOWN_MS) return@launch
+            if (!WebViewCacheMaintenancePolicy.shouldClear(before, lastCleanupAt(app), now)) return@launch
             if (!BackgroundSearchScheduler.acquireCacheMaintenanceLease(app)) return@launch
             try {
                 withContext(Dispatchers.Main.immediate) {
