@@ -1,4 +1,4 @@
-name: Trend2 Next CI and Android debug build
+name: Trend2 Next CI and Android release build
 
 on:
   push:
@@ -43,8 +43,8 @@ jobs:
           git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" --depth=1
           CHANGED="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
           echo "Changed files:"
-          printf '%s\n' "$CHANGED"
-          if printf '%s\n' "$CHANGED" | grep -Eq '^(apps/worker/|apps/miniapp/|packages/core/src/|apps/worker/migrations/|tools/verify_sqlite_migration.py|tools/verify_control_center.py|tools/verify_ops_config.py|apps/worker/wrangler.toml)'; then
+          printf '%s\\n' "$CHANGED"
+          if printf '%s\\n' "$CHANGED" | grep -Eq '^(apps/worker/|apps/miniapp/|packages/core/src/|apps/worker/migrations/|tools/verify_sqlite_migration.py|tools/verify_control_center.py|tools/verify_ops_config.py|apps/worker/wrangler.toml)'; then
             echo "Risky server/database changes detected; running full verification."
             npm run verify
           else
@@ -56,7 +56,7 @@ jobs:
           fi
 
   android-debug:
-    name: Android debug APK build
+    name: Android debug APK build (test only)
     runs-on: ubuntu-latest
     needs: verify
     steps:
@@ -77,9 +77,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Build debug APK
+      - name: Build debug APK for testing
         run: gradle -p apps/android :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
-      - name: Verify APK package metadata and signature
+      - name: Verify debug APK package metadata and signature
         shell: bash
         run: |
           APK="apps/android/app/build/outputs/apk/debug/app-debug.apk"
@@ -92,17 +92,134 @@ jobs:
           test -x "$APKSIGNER"
           "$AAPT" dump badging "$APK" | grep -F "package: name='com.trend2.app'"
           "$APKSIGNER" verify --verbose "$APK"
-      - name: Generate APK checksum
+      - name: Generate debug APK checksum
         run: sha256sum apps/android/app/build/outputs/apk/debug/app-debug.apk > apps/android/app/build/outputs/apk/debug/app-debug.apk.sha256
-      - name: Upload debug APK
+      - name: Upload debug APK for testing only
         uses: actions/upload-artifact@v4
         with:
-          name: trend2-next-debug-apk
+          name: trend2-next-debug-apk-test-only
           path: |
             apps/android/app/build/outputs/apk/debug/app-debug.apk
             apps/android/app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
           retention-days: 14
+
+  android-release:
+    name: Permanent-key signed Android release APK
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Detect release signing secrets
+        id: signing
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          set +x
+          values=("$KEYSTORE_B64" "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD")
+          present=0
+          missing=0
+          for value in "${values[@]}"; do
+            if [ -n "$value" ]; then present=$((present+1)); else missing=$((missing+1)); fi
+          done
+          if [ "$present" -eq 0 ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Release build skipped: permanent signing secrets have not been added to GitHub Actions."
+            exit 0
+          fi
+          if [ "$missing" -ne 0 ]; then
+            echo "Release signing secrets are only partially configured. Add all four required secrets."
+            exit 1
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+      - name: Set up Java 17
+        if: steps.signing.outputs.configured == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK
+        if: steps.signing.outputs.configured == 'true'
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools"
+      - name: Install Android SDK platform and build tools
+        if: steps.signing.outputs.configured == 'true'
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+      - name: Set up Gradle 8.9
+        if: steps.signing.outputs.configured == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Decode and validate permanent release key
+        if: steps.signing.outputs.configured == 'true'
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          set +x
+          KEYSTORE_PATH="$RUNNER_TEMP/trend2-next-release.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          echo "Permanent signing keystore and alias validated."
+      - name: Build and test signed Release APK
+        if: steps.signing.outputs.configured == 'true'
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          set +x
+          gradle -p apps/android \
+            -PAPP_VERSION_CODE=40 \
+            -PAPP_VERSION_NAME=0.2.38 \
+            -PRELEASE_STORE_FILE="$RUNNER_TEMP/trend2-next-release.jks" \
+            -PRELEASE_STORE_PASSWORD="$STORE_PASSWORD" \
+            -PRELEASE_KEY_ALIAS="$KEY_ALIAS" \
+            -PRELEASE_KEY_PASSWORD="$KEY_PASSWORD" \
+            :app:testReleaseUnitTest :app:assembleRelease --no-daemon --stacktrace
+      - name: Verify release package, version, and permanent certificate
+        if: steps.signing.outputs.configured == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="apps/android/app/build/outputs/apk/release/app-release.apk"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          AAPT="$SDK_ROOT/build-tools/35.0.0/aapt"
+          APKSIGNER="$SDK_ROOT/build-tools/35.0.0/apksigner"
+          EXPECTED_CERT="6461d0bfdce4e8920413c49dd39c5f256b078cd139d161dec0698e78a0f93b68"
+          test -s "$APK"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='com.trend2.app' versionCode='40' versionName='0.2.38'"
+          "$APKSIGNER" verify --verbose "$APK"
+          ACTUAL_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1 | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+          test "$ACTUAL_CERT" = "$EXPECTED_CERT"
+          echo "Package ID, version, APK signature, and permanent certificate fingerprint verified."
+      - name: Generate signed Release APK checksum
+        if: steps.signing.outputs.configured == 'true'
+        run: sha256sum apps/android/app/build/outputs/apk/release/app-release.apk > apps/android/app/build/outputs/apk/release/app-release.apk.sha256
+      - name: Upload permanent-key signed Release APK
+        if: steps.signing.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: trend2-next-release-apk
+          path: |
+            apps/android/app/build/outputs/apk/release/app-release.apk
+            apps/android/app/build/outputs/apk/release/app-release.apk.sha256
+          if-no-files-found: error
+          retention-days: 90
+      - name: Report why release was not built
+        if: steps.signing.outputs.configured != 'true'
+        run: echo "No release APK was created. Add the four ANDROID_RELEASE_* repository secrets, then rerun this workflow."
 
   package-deliverables:
     name: Source and Cloudflare server packages

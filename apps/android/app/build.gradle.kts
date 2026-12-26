@@ -13,8 +13,9 @@ android {
         applicationId = "com.trend2.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.gradleProperty("APP_VERSION_CODE").orNull?.toIntOrNull() ?: 28
-        versionName = providers.gradleProperty("APP_VERSION_NAME").orNull ?: "0.2.26"
+        // Increment APP_VERSION_CODE for every installable release.
+        versionCode = providers.gradleProperty("APP_VERSION_CODE").orNull?.toIntOrNull() ?: 40
+        versionName = providers.gradleProperty("APP_VERSION_NAME").orNull ?: "0.2.38"
     }
 
     signingConfigs {
@@ -68,4 +69,22 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     debugImplementation("androidx.compose.ui:ui-tooling")
+}
+
+// Never silently produce an unsigned release APK when release signing is absent.
+tasks.configureEach {
+    if (name == "packageRelease") {
+        doFirst {
+            val requiredSigningProperties = listOf(
+                "RELEASE_STORE_FILE",
+                "RELEASE_STORE_PASSWORD",
+                "RELEASE_KEY_ALIAS",
+                "RELEASE_KEY_PASSWORD"
+            )
+            val missing = requiredSigningProperties.filter { providers.gradleProperty(it).orNull.isNullOrBlank() }
+            if (missing.isNotEmpty()) {
+                throw GradleException("Refusing to package an unsigned Release APK. Missing release signing properties: ${missing.joinToString()}")
+            }
+        }
+    }
 }

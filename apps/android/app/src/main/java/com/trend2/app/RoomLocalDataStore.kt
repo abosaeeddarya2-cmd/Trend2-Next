@@ -512,7 +512,16 @@ internal class RoomLocalDataStore(context: Context) {
                 true
             }
         }
-        val newProducts = JSONArray().apply { newlyDiscovered.forEach { put(it) } }
+        val newProducts = JSONArray().apply {
+            newlyDiscovered.forEach { row ->
+                row.put("storeId", storeId)
+                    .put("latestPriceMinor", row.optLong("currentPriceMinor", 0L))
+                    .put("personalFirstSeenAt", row.optString("firstSeenAt"))
+                put(row)
+            }
+        }
+        // The broadcast is emitted only after the Room transaction has committed.
+        Trend2ProductLibraryEvents.publish(appContext, newProducts)
         return JSONObject().put("duplicate", !inserted).put("stored", items.length())
             .put("newProducts", newProducts).put("pendingBatches", db.pendingBatches().count())
     }
@@ -655,6 +664,9 @@ internal class RoomLocalDataStore(context: Context) {
             File(databaseFile.absolutePath + "-wal"),
             File(databaseFile.absolutePath + "-shm")
         ).filter { it.exists() }.sumOf { it.length() }
+        val webViewCacheBytes = WebViewCacheMaintenance.webViewDiskCacheBytes(appContext)
+        val appCacheBytes = WebViewCacheMaintenance.appCacheBytes(appContext)
+        val lastCacheCleanupAt = WebViewCacheMaintenance.lastCleanupAt(appContext)
         val availableDiskBytes = runCatching {
             StatFs(appContext.filesDir.absolutePath).availableBytes
         }.getOrDefault(0L)
@@ -669,6 +681,9 @@ internal class RoomLocalDataStore(context: Context) {
             .put("localPriceObservationCount", historyCount)
             .put("personalCacheRows", cacheCount)
             .put("databaseAndWalBytes", databaseBytes)
+            .put("webViewDiskCacheBytes", webViewCacheBytes)
+            .put("appCacheBytes", appCacheBytes)
+            .put("lastWebViewCacheCleanupAt", lastCacheCleanupAt.takeIf { it > 0L } ?: JSONObject.NULL)
             .put("availableDiskBytes", availableDiskBytes)
             .put("lastSuccessfulSyncAt", lastSuccess.takeIf { it > 0L } ?: JSONObject.NULL)
     }
@@ -1197,8 +1212,8 @@ private fun writeBackupJsonValue(writer: JsonWriter, value: Any?) {
 private const val LEGACY_PREFS = "trend2_local_first_v1"
         private const val PERSONAL_CACHE_PREFS = "trend2_personal_products_cache_v1"
         private const val LEGACY_MIGRATION = "legacy_shared_preferences_to_room_v1"
-        private const val MAX_BATCH_BYTES = 32 * 1024
-        private const val MAX_PRODUCTS_PER_BATCH = 10
+        private const val MAX_BATCH_BYTES = 64 * 1024
+        private const val MAX_PRODUCTS_PER_BATCH = 20
         private val CACHE_MODES = setOf("active", "favorites", "archived", "new", "all")
     }
 }

@@ -89,11 +89,11 @@ internal fun classifyProductImageFailure(stage: String, error: Throwable): Strin
 
 /** One guarded image loader shared by Compose cards, launcher widgets and notifications. */
 internal object Trend2ProductImages {
-    private const val MAX_BYTES = 8 * 1024 * 1024
+    private const val MAX_BYTES = 6 * 1024 * 1024
     private const val MAX_REDIRECTS = 5
-    private const val TARGET_MAX_DIMENSION = 960
-    private const val MAX_DECODED_PIXELS = 900_000L
-    private const val MAX_CONCURRENT_DOWNLOADS = 4
+    private const val TARGET_MAX_DIMENSION = 800
+    private const val MAX_DECODED_PIXELS = 650_000L
+    private const val MAX_CONCURRENT_DOWNLOADS = 3
     private val imageLoadPermits = Semaphore(MAX_CONCURRENT_DOWNLOADS, true)
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -105,7 +105,7 @@ internal object Trend2ProductImages {
             .followSslRedirects(false)
             .build()
     }
-    private val cache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+    private val cache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
     }
 
