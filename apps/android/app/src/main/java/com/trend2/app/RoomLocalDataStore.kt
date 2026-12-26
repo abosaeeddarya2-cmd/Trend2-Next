@@ -664,6 +664,9 @@ internal class RoomLocalDataStore(context: Context) {
             File(databaseFile.absolutePath + "-wal"),
             File(databaseFile.absolutePath + "-shm")
         ).filter { it.exists() }.sumOf { it.length() }
+        val webViewCacheBytes = WebViewCacheMaintenance.webViewDiskCacheBytes(appContext)
+        val appCacheBytes = WebViewCacheMaintenance.appCacheBytes(appContext)
+        val lastCacheCleanupAt = WebViewCacheMaintenance.lastCleanupAt(appContext)
         val availableDiskBytes = runCatching {
             StatFs(appContext.filesDir.absolutePath).availableBytes
         }.getOrDefault(0L)
@@ -678,6 +681,9 @@ internal class RoomLocalDataStore(context: Context) {
             .put("localPriceObservationCount", historyCount)
             .put("personalCacheRows", cacheCount)
             .put("databaseAndWalBytes", databaseBytes)
+            .put("webViewDiskCacheBytes", webViewCacheBytes)
+            .put("appCacheBytes", appCacheBytes)
+            .put("lastWebViewCacheCleanupAt", lastCacheCleanupAt.takeIf { it > 0L } ?: JSONObject.NULL)
             .put("availableDiskBytes", availableDiskBytes)
             .put("lastSuccessfulSyncAt", lastSuccess.takeIf { it > 0L } ?: JSONObject.NULL)
     }
