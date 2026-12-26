@@ -512,7 +512,16 @@ internal class RoomLocalDataStore(context: Context) {
                 true
             }
         }
-        val newProducts = JSONArray().apply { newlyDiscovered.forEach { put(it) } }
+        val newProducts = JSONArray().apply {
+            newlyDiscovered.forEach { row ->
+                row.put("storeId", storeId)
+                    .put("latestPriceMinor", row.optLong("currentPriceMinor", 0L))
+                    .put("personalFirstSeenAt", row.optString("firstSeenAt"))
+                put(row)
+            }
+        }
+        // The broadcast is emitted only after the Room transaction has committed.
+        Trend2ProductLibraryEvents.publish(appContext, newProducts)
         return JSONObject().put("duplicate", !inserted).put("stored", items.length())
             .put("newProducts", newProducts).put("pendingBatches", db.pendingBatches().count())
     }
