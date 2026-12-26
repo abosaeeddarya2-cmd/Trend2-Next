@@ -314,6 +314,18 @@ internal object BackgroundSearchScheduler {
         if (isEnabled(context)) enqueueNow(context)
     }
 
+    private fun hasRunningSearchWorkForLegacyLease(context: Context): Boolean = runCatching {
+        val manager = WorkManager.getInstance(context.applicationContext)
+        listOf(
+            "$SEARCH_WORK_NAME-now",
+            "$SEARCH_WORK_NAME-continue",
+            SEARCH_WORK_NAME
+        ).any { name ->
+            manager.getWorkInfosForUniqueWork(name).get(4, TimeUnit.SECONDS).orEmpty()
+                .any { it.state == WorkInfo.State.RUNNING }
+        }
+    }.getOrDefault(true)
+
     @Synchronized
     fun acquireCacheMaintenanceLease(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -343,7 +355,9 @@ internal object BackgroundSearchScheduler {
         val leaseUntil = prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L)
         val currentOwner = prefs.getString(KEY_RUN_LEASE_OWNER_ID, "").orEmpty()
         if (leaseUntil > nowMs) {
-            if (currentOwner.isBlank()) return false // Legacy lease: let its bounded TTL expire safely.
+            if (currentOwner.isBlank() && hasRunningSearchWorkForLegacyLease(app)) {
+                return false // Never take a legacy lease from a worker that is still running.
+            }
             if (currentOwner == ownerId.toString()) return true
             val previousOwnerState = runCatching {
                 val previousId = UUID.fromString(currentOwner)
