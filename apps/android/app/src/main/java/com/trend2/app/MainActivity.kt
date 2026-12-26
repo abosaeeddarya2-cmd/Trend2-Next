@@ -385,6 +385,7 @@ class MainActivity : ComponentActivity() {
         ScanOutboxScheduler.ensureNotificationChecks(this)
         BackgroundSearchScheduler.ensureCommandPolling(this)
         BackgroundSearchScheduler.updateSearchSchedule(this)
+        WebViewCacheMaintenance.maybeClear(this)
         BackgroundSearchStatusNotification.refresh(this, force = true)
         Trend2NewProductNotifications.flushPending(this)
         val savedServerBase = getSharedPreferences("trend2_server", Context.MODE_PRIVATE).getString("base", "").orEmpty()
@@ -3463,6 +3464,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
                                 if (localDiagnostics != null) {
                                     val stats = localDiagnostics!!
                                     val dbMb = stats.optLong("databaseAndWalBytes") / (1024.0 * 1024.0)
+                                    val webCacheMb = stats.optLong("webViewDiskCacheBytes") / (1024.0 * 1024.0)
+                                    val appCacheMb = stats.optLong("appCacheBytes") / (1024.0 * 1024.0)
                                     val freeMb = stats.optLong("availableDiskBytes") / (1024.0 * 1024.0)
                                     val pendingAgeMinutes = stats.optLong("oldestPendingAgeMs") / 60_000L
                                     val lastSync = stats.optLong("lastSuccessfulSyncAt")
@@ -3474,8 +3477,13 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
                                         color = if (stats.optInt("pendingOutboxBatches") > 0 && pendingAgeMinutes > 60) Color(0xFFFFB66D) else Muted,
                                         style = MaterialTheme.typography.labelSmall)
                                     Text("أرشيف الرفض: " + stats.optLong("rejectedArchiveBatches") +
-                                        " · ذاكرة قاعدة البيانات وWAL: " + String.format(java.util.Locale.US, "%.1f MB", dbMb),
+                                        " · قاعدة البيانات وWAL: " + String.format(java.util.Locale.US, "%.1f MB", dbMb),
                                         color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    Text(
+                                        "كاش WebView: " + String.format(java.util.Locale.US, "%.1f MB", webCacheMb) +
+                                            " · كاش التطبيق: " + String.format(java.util.Locale.US, "%.1f MB", appCacheMb),
+                                        color = Muted, style = MaterialTheme.typography.labelSmall
+                                    )
                                     Text("المساحة الحرة: " + String.format(java.util.Locale.US, "%.0f MB", freeMb),
                                         color = if (freeMb < 300) Color(0xFFFFB66D) else Muted,
                                         style = MaterialTheme.typography.labelSmall)
