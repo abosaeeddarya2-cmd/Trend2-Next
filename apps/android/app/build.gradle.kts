@@ -14,8 +14,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Increment APP_VERSION_CODE for every installable release.
-        versionCode = providers.gradleProperty("APP_VERSION_CODE").orNull?.toIntOrNull() ?: 39
-        versionName = providers.gradleProperty("APP_VERSION_NAME").orNull ?: "0.2.37"
+        versionCode = providers.gradleProperty("APP_VERSION_CODE").orNull?.toIntOrNull() ?: 40
+        versionName = providers.gradleProperty("APP_VERSION_NAME").orNull ?: "0.2.38"
     }
 
     signingConfigs {
