@@ -241,7 +241,7 @@ internal object BackgroundSearchScheduler {
                 .putLong(KEY_NEXT_RUN_AT, startedAt + intervalMinutes(context) * 60_000L)
         }
         event.optString("pageUrl").takeIf { it.isNotBlank() }?.let { editor.putString(KEY_LAST_URL, it.take(500)) }
-        if (lastState(context) == STATE_RUNNING) editor.putLong(KEY_RUN_LEASE_UNTIL, System.currentTimeMillis() + 4 * 60_000L)
+        // Run-lease renewal belongs exclusively to the worker heartbeat that owns the lease.
         editor.apply()
         BackgroundSearchStatusNotification.refresh(context)
     }
@@ -349,8 +349,12 @@ internal object BackgroundSearchScheduler {
                 val previousId = UUID.fromString(currentOwner)
                 WorkManager.getInstance(app).getWorkInfoById(previousId).get(4, TimeUnit.SECONDS)?.state
             }.getOrNull()
-            if (previousOwnerState == WorkInfo.State.RUNNING || previousOwnerState == null) return false
-            // A terminal, cancelled or merely queued owner no longer protects the lease.
+            if (previousOwnerState in setOf(
+                    WorkInfo.State.RUNNING,
+                    WorkInfo.State.ENQUEUED,
+                    WorkInfo.State.BLOCKED
+                ) || previousOwnerState == null) return false
+            // Only a terminal owner releases its lease before the TTL expires.
         }
 
         return prefs.edit()
