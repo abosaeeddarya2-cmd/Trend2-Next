@@ -57,13 +57,14 @@ internal class BackgroundSearchWorker(
             reportStatus()
             return Result.success()
         }
-        if (!BackgroundSearchScheduler.acquireRunLease(app)) return Result.success()
+        val workId = id
+        if (!BackgroundSearchScheduler.acquireRunLease(app, workId)) return Result.retry()
 
         val leaseHeartbeatScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val leaseHeartbeat = leaseHeartbeatScope.launch {
             while (isActive) {
                 delay(60_000L)
-                BackgroundSearchScheduler.renewRunLease(app)
+                BackgroundSearchScheduler.renewRunLease(app, workId)
             }
         }
         var target = ""
@@ -180,7 +181,7 @@ internal class BackgroundSearchWorker(
         } finally {
             leaseHeartbeat.cancel()
             leaseHeartbeatScope.cancel()
-            BackgroundSearchScheduler.releaseRunLease(app)
+            BackgroundSearchScheduler.releaseRunLease(app, workId)
         }
     }
 
