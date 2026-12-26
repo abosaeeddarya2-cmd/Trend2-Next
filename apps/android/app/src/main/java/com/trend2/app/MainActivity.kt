@@ -5,6 +5,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.app.Activity
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.net.Uri
 import android.provider.Settings
 import android.graphics.Bitmap
@@ -603,6 +605,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
             .putInt("new_window_schema_version", NEW_PRODUCT_WINDOW_SCHEMA_VERSION)
             .commit()) { "NEW_PRODUCTS_REFRESH_WINDOW_SAVE_FAILED" }
         productLibraryNewSinceMillis = nextEpoch
+        liveDiscoveredNewRows = emptyList()
         personalProductModeCache.remove("new")
         productLibraryNextCursor = null
         productLibraryLocalOffset = 0
@@ -654,6 +657,48 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
     var updateBusy by remember { mutableStateOf(false) }
     var updateMessage by remember { mutableStateOf("تحقق من وجود تحديث جديد") }
     val scope = rememberCoroutineScope()
+    var liveDiscoveredNewRows by remember(context) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    val receiveDiscoveredRows by rememberUpdatedState<(String) -> Unit> { payload ->
+        runCatching {
+            val rows = JSONArray(payload)
+            val cutoff = productLibraryNewSinceMillis.takeIf { it > 0L } ?: 1L
+            val incoming = buildList {
+                for (index in 0 until rows.length()) {
+                    val row = rows.optJSONObject(index) ?: continue
+                    if (isNewPersonalProductRow(row, cutoff)) add(JSONObject(row.toString()))
+                }
+            }
+            if (incoming.isNotEmpty()) {
+                val merged = LinkedHashMap<String, JSONObject>()
+                (liveDiscoveredNewRows + incoming).forEach { row ->
+                    val key = row.optString("listingKey").ifBlank {
+                        row.optString("storeId") + ":" + row.optString("listingId")
+                    }
+                    if (key.isNotBlank()) merged[key] = row
+                }
+                liveDiscoveredNewRows = merged.values.toList()
+                if (personalProductsMode == "new") {
+                    productLibraryMessage = "ظهرت منتجات جديدة من الفحص الخلفي؛ تم تحديث القائمة مباشرة."
+                }
+            }
+        }
+    }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                if (intent?.action == Trend2ProductLibraryEvents.ACTION_PRODUCTS_DISCOVERED) {
+                    receiveDiscoveredRows(intent.getStringExtra(Trend2ProductLibraryEvents.EXTRA_ROWS_JSON).orEmpty())
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(Trend2ProductLibraryEvents.ACTION_PRODUCTS_DISCOVERED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
     fun selectPersonalProductsMode(mode: String) {
         val label = personalProductModeOptions.firstOrNull { it.first == mode }?.second ?: "المنتجات"
         val cutoffMillis = if (mode == "new") ensureNewProductEpoch() else 0L
@@ -2733,13 +2778,23 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
                             }
                             "offers" -> {
                                 val newCutoffMillis = productLibraryNewSinceMillis.takeIf { it > 0L } ?: 0L
-                                LaunchedEffect(remoteListings, personalProductsMode, newCutoffMillis, selectedDiscountBand, selectedProductSort) {
-                                    // Filtering and sorting thousands of cached offers must not block Compose's UI thread.
-                                    val rowsSnapshot = remoteListings
+                                LaunchedEffect(remoteListings, liveDiscoveredNewRows, personalProductsMode, newCutoffMillis, selectedDiscountBand, selectedProductSort) {
+                                    // Filtering/sorting runs off the UI thread. Newly committed Room discoveries
+                                    // are merged into the visible New tab without changing its user cutoff.
                                     val modeSnapshot = personalProductsMode
                                     val cutoffSnapshot = newCutoffMillis
                                     val bandSnapshot = selectedDiscountBand
                                     val sortSnapshot = selectedProductSort
+                                    val rowsSnapshot = if (modeSnapshot == "new") {
+                                        val merged = LinkedHashMap<String, JSONObject>()
+                                        (remoteListings + liveDiscoveredNewRows).forEach { row ->
+                                            val key = row.optString("listingKey").ifBlank {
+                                                row.optString("storeId") + ":" + row.optString("listingId")
+                                            }
+                                            if (key.isNotBlank()) merged[key] = row
+                                        }
+                                        merged.values.toList()
+                                    } else remoteListings
                                     val prepared = withContext(Dispatchers.Default) {
                                         val displayed = if (modeSnapshot == "new") filterNewPersonalProducts(rowsSnapshot, cutoffSnapshot)
                                             else rowsSnapshot
@@ -2751,7 +2806,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
                                     displayedPersonalListingsCount = prepared.first
                                     filteredPersonalListings = prepared.second
                                 }
-                                LaunchedEffect(selectedProductSort, selectedDiscountBand, personalProductsMode, filteredPersonalListings) {
+                                LaunchedEffect(selectedProductSort, selectedDiscountBand, personalProductsMode) {
                                     if (offersGridState.firstVisibleItemIndex > 0 || offersGridState.firstVisibleItemScrollOffset > 0) {
                                         offersGridState.animateScrollToItem(0)
                                     }
