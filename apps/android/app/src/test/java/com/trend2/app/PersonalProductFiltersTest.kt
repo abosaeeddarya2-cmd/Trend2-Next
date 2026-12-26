@@ -59,6 +59,23 @@ class PersonalProductFiltersTest {
             visibleNew.first { it.optString("listingKey") == "seller-a" }.optString("imageUrl"))
     }
 
+
+    @Test
+    fun roomDiscoveryPayloadWithPersonalFirstSeenAtEntersTheLiveNewWindow() {
+        val discoveredAt = Instant.parse("2026-12-22T00:31:00Z").toString()
+        val liveRoomRow = JSONObject()
+            .put("storeId", "trendyol")
+            .put("listingKey", "trendyol:seller-90")
+            .put("listingId", "seller-90")
+            .put("firstSeenAt", discoveredAt)
+            .put("personalFirstSeenAt", discoveredAt)
+            .put("latestPriceMinor", 7_500)
+            .put("currentPriceMinor", 7_500)
+
+        assertTrue(isNewPersonalProductRow(liveRoomRow, cutoff))
+        assertEquals(7_500, liveRoomRow.optLong("latestPriceMinor"))
+    }
+
     @Test
     fun productImageExtractionReadsLegacyNestedSourcesFromRawRoomPayload() {
         val item = JSONObject().put("rawProduct", JSONObject().put("evidence",
