@@ -562,6 +562,7 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
         mutableStateOf(context.getSharedPreferences("trend2_product_library", Context.MODE_PRIVATE)
             .getLong("new_since_millis", 0L))
     }
+    var liveDiscoveredNewRows by remember(context) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var productHistoryListing by remember { mutableStateOf<JSONObject?>(null) }
     var productHistoryRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var productHistoryNextCursor by remember { mutableStateOf<String?>(null) }
@@ -658,7 +659,6 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
     var updateBusy by remember { mutableStateOf(false) }
     var updateMessage by remember { mutableStateOf("تحقق من وجود تحديث جديد") }
     val scope = rememberCoroutineScope()
-    var liveDiscoveredNewRows by remember(context) { mutableStateOf<List<JSONObject>>(emptyList()) }
     val receiveDiscoveredRows by rememberUpdatedState<(String) -> Unit> { payload ->
         runCatching {
             val rows = JSONArray(payload)
