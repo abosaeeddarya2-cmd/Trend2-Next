@@ -363,11 +363,11 @@ internal object BackgroundSearchScheduler {
                 val previousId = UUID.fromString(currentOwner)
                 WorkManager.getInstance(app).getWorkInfoById(previousId).get(4, TimeUnit.SECONDS)?.state
             }.getOrNull()
-            if (previousOwnerState in setOf(
+            if (previousOwnerState == null || previousOwnerState in setOf(
                     WorkInfo.State.RUNNING,
                     WorkInfo.State.ENQUEUED,
                     WorkInfo.State.BLOCKED
-                ) || previousOwnerState == null) return false
+                )) return false
             // Only a terminal owner releases its lease before the TTL expires.
         }
 
