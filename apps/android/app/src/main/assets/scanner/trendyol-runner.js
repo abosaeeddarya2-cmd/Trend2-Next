@@ -239,20 +239,36 @@
     if (values.size !== 1) return null;
     return values.values().next().value;
   }
+  function pseudoElementText(node, pseudo) {
+    try {
+      if (!window.getComputedStyle) return '';
+      var style = window.getComputedStyle(node, pseudo);
+      var content = String(style && style.content || '').trim();
+      if (!content || content === 'none' || content === 'normal' || content === '""' || content === "''") return '';
+      if ((content.charAt(0) === '"' && content.charAt(content.length - 1) === '"') ||
+          (content.charAt(0) === "'" && content.charAt(content.length - 1) === "'")) {
+        content = content.slice(1, -1);
+      }
+      return content.replace(/\\s+/g, ' ').trim().slice(0, 80);
+    } catch (_) {
+      return '';
+    }
+  }
   function badgeNodeText(node) {
     var parts = [
       String(node.textContent || node.innerText || ''),
       String(node.getAttribute('aria-label') || ''),
       String(node.getAttribute('title') || ''),
-      String(node.getAttribute('aria-description') || '')
+      String(node.getAttribute('aria-description') || ''),
+      pseudoElementText(node, '::before'),
+      pseudoElementText(node, '::after')
     ];
     var attrs = ['data-discount','data-discount-rate','data-discount-percentage','data-discount-percent'];
     for (var i = 0; i < attrs.length; i++) {
       var raw = node.getAttribute(attrs[i]);
       if (raw != null && String(raw).trim()) parts.push(String(raw).trim());
     }
-    // Avoid repeated getComputedStyle(::before/::after) calls for every text node.
-    return parts.filter(Boolean).join(' ').replace(/\\s+/g,' ').trim().slice(0,160);
+    return parts.filter(Boolean).join(' ').replace(/\\s+/g,' ').trim().slice(0,240);
   }
   function readBadge(card) {
     var explicit = [];
@@ -513,6 +529,22 @@
     return found.sort(function (a,b) { return a.minor - b.minor; });
   }
   function fallbackDiscount(card) { return readBadge(card); }
+  function readBadgeInProductScope(card, productId) {
+    var value = readBadge(card);
+    if (value != null) return value;
+    // Some campaign wrappers render the discount badge as a sibling of the inner
+    // product card. Expand only while the ancestor still contains this product alone.
+    var parent = card && card.parentElement;
+    for (var depth = 0; parent && parent !== document.body && depth < 3; depth++, parent = parent.parentElement) {
+      var ids = uniqueProductIds(parent);
+      if (ids.length > 1) break;
+      if (ids.length === 1 && ids[0] === productId) {
+        value = readBadge(parent);
+        if (value != null) return value;
+      }
+    }
+    return null;
+  }
   function extractCard(anchor, expectedId, detailScope, detailUrl) {
     var productUrl = allowedProductUrl(detailUrl || (anchor && (anchor.href || anchor.getAttribute('href'))));
     if (!productUrl) return {item:null,reason:'PRODUCT_URL_INVALID'};
@@ -549,7 +581,7 @@
       currencyCandidates:candidates.slice(0,5).map(function (item) { return item.text; })
     }};
     if (original && original.minor <= current.minor) original = null;
-    var discount = readBadge(card);
+    var discount = readBadgeInProductScope(card, productId);
     if (discount == null) discount = fallbackDiscount(card);
     function validProductTitle(raw) {
       var value = String(raw || '').replace(/\s+/g,' ').trim();
@@ -745,10 +777,14 @@
       diagnostic.badgeEvidence = badgeEvidence;
       diagnostic.cardAncestors = describeCardAncestors(anchor,productId);
     }
+    var calculatedDiscount = original && original.minor > current.minor
+      ? ((original.minor - current.minor) / original.minor) * 100
+      : null;
     var extracted = {item:{
       listingId: productId, title: title, productUrl: productUrl.href.split('#')[0],
       currentPriceMinor: current.minor, referencePriceMinor: original ? original.minor : null,
-      advertisedDiscountPercent: discount, currency: 'TRY', sellerKey: productUrl.searchParams.get('merchantId') || 'unknown',
+      advertisedDiscountPercent: discount, calculatedDiscountPercent: calculatedDiscount,
+      currency: 'TRY', sellerKey: productUrl.searchParams.get('merchantId') || 'unknown',
       variantKey: 'default', condition: 'NEW',
       priceBasis: /sepette|sepet/i.test(currentPriceLabelContext) ? 'CART_CONDITIONAL' : 'STANDARD_BUY_NOW',
       priceContextText: priceContext.slice(0,240),
@@ -1355,9 +1391,9 @@
       uploadFailed:0,reason:'',pageEndEvidence:null,paused:false,resumeWaiter:null
     };
     if (!backgroundMode) document.addEventListener('visibilitychange',onVisibilityChange);
-    event('started',{sessionId:run.sessionId,backgroundMode:backgroundMode,speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
+    event('started',Object.assign({sessionId:run.sessionId,backgroundMode:backgroundMode,speedLevel:speed,maxScrollSteps:maxSteps,maxDurationMs:duration,initialContentGraceMs:initialContentGrace,
       minimumDiscountPercent:run.minimumDiscountPercent,applyDiscountThreshold:run.applyDiscountThreshold,
-      scanMode:run.productDetailMode ? 'single_product_detail' : 'search_or_category',pageUrl:String(location.href || '').slice(0,240)});
+      scanMode:run.productDetailMode ? 'single_product_detail' : 'search_or_category',pageUrl:String(location.href || '').slice(0,240)},progressPayload(run)));
     runLoop(run).catch(function (error) {
       if (run) { run.running=false; run.reason=String(error && error.message || 'SCANNER_ERROR'); }
       cleanup();
