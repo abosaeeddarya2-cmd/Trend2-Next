@@ -38,6 +38,7 @@ internal object BackgroundSearchScheduler {
     const val KEY_ACTIVE_SESSION_ID = "active_session_id"
     const val KEY_RUN_LEASE_UNTIL = "run_lease_until"
     const val KEY_RUN_LEASE_OWNER_ID = "run_lease_owner_id"
+    private const val KEY_CACHE_MAINTENANCE_LEASE_UNTIL = "cache_maintenance_lease_until"
     const val KEY_MANUAL_RUN_LEASE_UNTIL = "manual_run_lease_until"
     const val KEY_MANUAL_STOP_REQUESTED = "manual_stop_requested"
     const val KEY_CHALLENGE_BLOCKED_UNTIL = "challenge_blocked_until"
@@ -264,6 +265,7 @@ internal object BackgroundSearchScheduler {
     fun acquireManualScanLease(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         synchronized(this) {
+            if (prefs.getLong(KEY_CACHE_MAINTENANCE_LEASE_UNTIL, 0L) > nowMs) return false
             if (prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L) > nowMs) return false
             if (prefs.getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) > nowMs) return false
             return prefs.edit().putLong(KEY_MANUAL_RUN_LEASE_UNTIL, nowMs + 4 * 60_000L)
@@ -313,6 +315,21 @@ internal object BackgroundSearchScheduler {
     }
 
     @Synchronized
+    fun acquireCacheMaintenanceLease(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L) > nowMs) return false
+        if (prefs.getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) > nowMs) return false
+        if (prefs.getLong(KEY_CACHE_MAINTENANCE_LEASE_UNTIL, 0L) > nowMs) return false
+        return prefs.edit().putLong(KEY_CACHE_MAINTENANCE_LEASE_UNTIL, nowMs + 90_000L).commit()
+    }
+
+    @Synchronized
+    fun releaseCacheMaintenanceLease(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(KEY_CACHE_MAINTENANCE_LEASE_UNTIL).commit()
+    }
+
+    @Synchronized
     fun acquireRunLease(
         context: Context,
         ownerId: UUID,
@@ -320,6 +337,7 @@ internal object BackgroundSearchScheduler {
     ): Boolean {
         val app = context.applicationContext
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getLong(KEY_CACHE_MAINTENANCE_LEASE_UNTIL, 0L) > nowMs) return false
         if (prefs.getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) > nowMs) return false
 
         val leaseUntil = prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L)
