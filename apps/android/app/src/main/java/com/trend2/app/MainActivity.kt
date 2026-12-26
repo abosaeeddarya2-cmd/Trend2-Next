@@ -2808,6 +2808,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
                                     filteredPersonalListings = prepared.second
                                 }
                                 LaunchedEffect(selectedProductSort, selectedDiscountBand, personalProductsMode) {
+                                    // Reposition only after explicit filter/sort/tab changes. A live product
+                                    // insertion must never steal the user's current scroll position.
                                     if (offersGridState.firstVisibleItemIndex > 0 || offersGridState.firstVisibleItemScrollOffset > 0) {
                                         offersGridState.animateScrollToItem(0)
                                     }
@@ -2888,7 +2890,8 @@ private fun Trend2Browser(startSavedLinksRequest: Int, notificationProductUrl: S
                                     items = filteredPersonalListings,
                                     key = { item -> item.optString("listingKey").ifBlank {
                                         (item.optString("storeId") + ":" + item.optString("listingId")).ifBlank { "row-${item.hashCode()}" }
-                                    } }
+                                    } },
+                                    contentType = { if (offersGridColumns == 1) "offer-large" else "offer-compact" }
                                 ) { item ->
                                     val listingKey = item.optString("listingKey")
                                     val currentMinor = item.optLong("latestPriceMinor", -1L)
