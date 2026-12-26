@@ -37,6 +37,7 @@ internal object BackgroundSearchScheduler {
     const val KEY_ACTIVE_LINK_ID = "active_link_id"
     const val KEY_ACTIVE_SESSION_ID = "active_session_id"
     const val KEY_RUN_LEASE_UNTIL = "run_lease_until"
+    const val KEY_RUN_LEASE_OWNER_ID = "run_lease_owner_id"
     const val KEY_MANUAL_RUN_LEASE_UNTIL = "manual_run_lease_until"
     const val KEY_MANUAL_STOP_REQUESTED = "manual_stop_requested"
     const val KEY_CHALLENGE_BLOCKED_UNTIL = "challenge_blocked_until"
@@ -227,8 +228,12 @@ internal object BackgroundSearchScheduler {
     }
 
     fun recordProgress(context: Context, event: org.json.JSONObject) {
-        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_PROGRESS, event.toString().take(20_000))
+        val progressPrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val previous = runCatching { org.json.JSONObject(progressPrefs.getString(KEY_PROGRESS, null) ?: "{}") }
+            .getOrDefault(org.json.JSONObject())
+        val mergedProgress = BackgroundSearchProgressPolicy.merge(previous, event)
+        val editor = progressPrefs.edit()
+            .putString(KEY_PROGRESS, mergedProgress.toString().take(20_000))
         if (event.optString("type") == "started") {
             val startedAt = event.optLong("startedAt", System.currentTimeMillis())
             editor.putLong(KEY_LAST_STARTED_AT, startedAt)
@@ -308,22 +313,47 @@ internal object BackgroundSearchScheduler {
     }
 
     @Synchronized
-    fun acquireRunLease(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L) > nowMs) return false
+    fun acquireRunLease(
+        context: Context,
+        ownerId: UUID,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getLong(KEY_MANUAL_RUN_LEASE_UNTIL, 0L) > nowMs) return false
-        return prefs.edit().putLong(KEY_RUN_LEASE_UNTIL, nowMs + 4 * 60_000L).commit()
+
+        val leaseUntil = prefs.getLong(KEY_RUN_LEASE_UNTIL, 0L)
+        val currentOwner = prefs.getString(KEY_RUN_LEASE_OWNER_ID, "").orEmpty()
+        if (leaseUntil > nowMs) {
+            if (currentOwner.isBlank()) return false // Legacy lease: let its bounded TTL expire safely.
+            if (currentOwner == ownerId.toString()) return true
+            val previousOwnerState = runCatching {
+                val previousId = UUID.fromString(currentOwner)
+                WorkManager.getInstance(app).getWorkInfoById(previousId).get(4, TimeUnit.SECONDS)?.state
+            }.getOrNull()
+            if (previousOwnerState == WorkInfo.State.RUNNING || previousOwnerState == null) return false
+            // A terminal, cancelled or merely queued owner no longer protects the lease.
+        }
+
+        return prefs.edit()
+            .putString(KEY_RUN_LEASE_OWNER_ID, ownerId.toString())
+            .putLong(KEY_RUN_LEASE_UNTIL, nowMs + 4 * 60_000L)
+            .commit()
     }
 
     @Synchronized
-    fun renewRunLease(context: Context, nowMs: Long = System.currentTimeMillis()) {
+    fun renewRunLease(context: Context, ownerId: UUID, nowMs: Long = System.currentTimeMillis()) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString(KEY_STATE, STATE_DISABLED) != STATE_RUNNING) return
+        if (prefs.getString(KEY_RUN_LEASE_OWNER_ID, "") != ownerId.toString()) return
         prefs.edit().putLong(KEY_RUN_LEASE_UNTIL, nowMs + 4 * 60_000L).apply()
     }
 
-    fun releaseRunLease(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_RUN_LEASE_UNTIL).commit()
+    @Synchronized
+    fun releaseRunLease(context: Context, ownerId: UUID) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_RUN_LEASE_OWNER_ID, "") != ownerId.toString()) return
+        prefs.edit().remove(KEY_RUN_LEASE_UNTIL).remove(KEY_RUN_LEASE_OWNER_ID).commit()
         BackgroundSearchStatusNotification.refresh(context, force = true)
     }
 
