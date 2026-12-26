@@ -37,3 +37,27 @@ internal object BackgroundScanSessionPolicy {
 
     fun needsContinuation(reason: String): Boolean = reason in continuationReasons
 }
+
+/** Merge sparse scanner events without allowing metadata-only events to zero valid counters. */
+internal object BackgroundSearchProgressPolicy {
+    private val counterKeys = setOf(
+        "scanned", "attempted", "pendingRetry", "thresholdMatched", "belowThreshold",
+        "discountUnknownFiltered", "extracted", "stored", "serverStored", "qualified",
+        "enqueued", "newlyDiscovered", "steps", "cardNotFound", "priceNotFound",
+        "otherRejected", "discountUnknown", "duplicateAnchors", "uploadFailed"
+    )
+
+    fun merge(previous: org.json.JSONObject?, event: org.json.JSONObject): org.json.JSONObject {
+        val isNewRun = event.optString("type") == "started"
+        val merged = if (!isNewRun && previous != null) org.json.JSONObject(previous.toString())
+            else org.json.JSONObject()
+        val keys = event.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            merged.put(key, event.opt(key))
+        }
+        // A new run must expose a complete counter snapshot, including legitimate zeros.
+        if (isNewRun) counterKeys.forEach { key -> if (!event.has(key)) merged.put(key, 0) }
+        return merged
+    }
+}
