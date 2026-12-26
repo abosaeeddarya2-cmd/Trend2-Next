@@ -181,8 +181,8 @@ jobs:
         run: |
           set +x
           gradle -p apps/android \
-            -PAPP_VERSION_CODE=39 \
-            -PAPP_VERSION_NAME=0.2.37 \
+            -PAPP_VERSION_CODE=40 \
+            -PAPP_VERSION_NAME=0.2.38 \
             -PRELEASE_STORE_FILE="$RUNNER_TEMP/trend2-next-release.jks" \
             -PRELEASE_STORE_PASSWORD="$STORE_PASSWORD" \
             -PRELEASE_KEY_ALIAS="$KEY_ALIAS" \
@@ -199,7 +199,7 @@ jobs:
           APKSIGNER="$SDK_ROOT/build-tools/35.0.0/apksigner"
           EXPECTED_CERT="6461d0bfdce4e8920413c49dd39c5f256b078cd139d161dec0698e78a0f93b68"
           test -s "$APK"
-          "$AAPT" dump badging "$APK" | grep -F "package: name='com.trend2.app' versionCode='39' versionName='0.2.37'"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='com.trend2.app' versionCode='40' versionName='0.2.38'"
           "$APKSIGNER" verify --verbose "$APK"
           ACTUAL_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1 | tr '[:upper:]' '[:lower:]' | tr -d ':')"
           test "$ACTUAL_CERT" = "$EXPECTED_CERT"
